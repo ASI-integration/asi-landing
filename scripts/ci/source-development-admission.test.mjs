@@ -8,7 +8,8 @@ import {
   assessRoutineSourceFromGithub,
   changedPathsFromCompare,
 } from './source-development-admission.mjs';
-import {CONTRACT} from './routine-source-admission-policy.mjs';
+import {CONTRACT, GOVERNANCE as leafGovernance} from './routine-source-admission-policy.mjs';
+import {GOVERNANCE as engineGovernance} from '../agent-os/check-demo-release.mjs';
 import {readFileSync} from 'node:fs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -38,6 +39,8 @@ test('compare mapping rejects invalid paths, truncation, and captures rename sou
     }],
   });
   assert.deepEqual(renamed.sort(), ['.github/workflows/pr-validation.yml', 'docs/example.md'].sort());
+  assert.equal(changedPathsFromCompare({files:[{filename:'src/a.ts', status:'renamed'}]}), null);
+  assert.equal(changedPathsFromCompare({files:[{filename:'src/a.ts', status:'copied'}]}), null);
 });
 
 test('690-like development UX paths admit routine-source offline', () => {
@@ -93,13 +96,13 @@ test('development mode with protected path fails closed', () => {
   assert.equal(verdict.admit, false);
 });
 
-test('in-stage implementation with null requiredApproval is not routine-source', () => {
-  const changed = ['src/app/page.tsx'];
+test('in-stage milestone file with null requiredApproval is not routine-source', () => {
+  const changed = ['src/app/dashboard/booking-ops/page.tsx'];
   const verdict = assessSourceDevelopmentAdmission({
     contract, changed, prNumber:694, prBody:bodyInStage, headSha:head, baseHasContract:true,
   });
   assert.equal(verdict.admit, false);
-  assert.match(verdict.reason, /RELEASE-EXCEPTION|CURRENT_MILESTONE_SCOPED|NOT_SOURCE_DEVELOPMENT/);
+  assert.equal(verdict.reason, 'CURRENT_MILESTONE_SCOPED');
 });
 
 test('package.json and workflow paths fail closed even in development mode', () => {
@@ -157,6 +160,38 @@ test('github fixture admits development and denies governance', () => {
   const bad = assessRoutineSourceFromGithub({get}, 'ASI-integration/asi-landing', 691, headGov);
   assert.equal(bad.admit, false);
   assert.match(bad.reason, /CONTRACT-CHANGE/);
+});
+
+test('github rename concealing governed path denies via full compare inventory', () => {
+  const contractB64 = Buffer.from(JSON.stringify(contract)).toString('base64');
+  const conceal = 'f'.repeat(40);
+  const pages = {
+    'repos/ASI-integration/asi-landing/pulls/698': {
+      head:{sha:conceal, repo:{full_name:'ASI-integration/asi-landing'}},
+      base:{ref:'main', sha:base},
+      body:body690,
+    },
+    [`repos/ASI-integration/asi-landing/compare/${base}...${conceal}`]: {
+      files:[{
+        filename:'docs/example.md',
+        previous_filename:'scripts/ci/ephemeral-dispatcher.mjs',
+        status:'renamed',
+      }],
+    },
+    [`repos/ASI-integration/asi-landing/contents/${CONTRACT}?ref=${base}`]: {
+      encoding:'base64', content:contractB64,
+    },
+  };
+  const verdict = assessRoutineSourceFromGithub({get:(route) => pages[route] ?? null},
+    'ASI-integration/asi-landing', 698, conceal);
+  assert.equal(verdict.admit, false);
+  assert.match(verdict.reason, /CONTRACT-CHANGE/);
+});
+
+test('leaf GOVERNANCE set matches check-demo-release', () => {
+  const leaf = [...leafGovernance].sort();
+  const engine = [...engineGovernance].sort();
+  assert.deepEqual(leaf, engine);
 });
 
 test('github compare truncation fails closed', () => {

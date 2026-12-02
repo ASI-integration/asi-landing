@@ -23,6 +23,10 @@ export function changedPathsFromCompare(compare) {
   const paths = [];
   const seen = new Set();
   for (const file of compare.files) {
+    const status = file?.status;
+    if ((status === 'renamed' || status === 'copied') && typeof file?.previous_filename !== 'string') {
+      return null;
+    }
     const names = [];
     if (typeof file?.filename === 'string') names.push(file.filename);
     if (typeof file?.previous_filename === 'string') names.push(file.previous_filename);
@@ -52,13 +56,23 @@ export function assessRoutineSourceFromGithub(api, repo, prNumber, headSha) {
   if (!Number.isSafeInteger(prNumber) || prNumber <= 0 || !SHA.test(headSha || '')) {
     return Object.freeze({admit:false, reason:'PR_CONTEXT_INVALID'});
   }
-  const pull = api.get(`repos/${repo}/pulls/${prNumber}`);
+  let pull;
+  try {
+    pull = api.get(`repos/${repo}/pulls/${prNumber}`);
+  } catch {
+    return Object.freeze({admit:false, reason:'PR_READ_FAILED'});
+  }
   if (pull?.head?.sha !== headSha || pull?.base?.ref !== 'main' || pull?.head?.repo?.full_name !== repo) {
     return Object.freeze({admit:false, reason:'PR_HEAD_MISMATCH'});
   }
   const baseSha = pull?.base?.sha;
   if (!SHA.test(baseSha || '')) return Object.freeze({admit:false, reason:'PR_BASE_INVALID'});
-  const compare = api.get(`repos/${repo}/compare/${baseSha}...${headSha}`);
+  let compare;
+  try {
+    compare = api.get(`repos/${repo}/compare/${baseSha}...${headSha}`);
+  } catch {
+    return Object.freeze({admit:false, reason:'COMPARE_INVALID'});
+  }
   const changed = changedPathsFromCompare(compare);
   if (!changed) return Object.freeze({admit:false, reason:'COMPARE_INVALID'});
   let contract = null;

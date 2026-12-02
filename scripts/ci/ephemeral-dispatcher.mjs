@@ -209,7 +209,12 @@ export function pollQueue(api) {
         admission = 'owner-comment';
         exactHead = listedRun.head_sha;
       } else if (known.name === 'PR Validation') {
-        const routine = assessRoutineSourceFromGithub(api, REPO, prNumber, listedRun.head_sha);
+        let routine;
+        try {
+          routine = assessRoutineSourceFromGithub(api, REPO, prNumber, listedRun.head_sha);
+        } catch {
+          continue;
+        }
         if (!routine.admit) continue;
         admission = routine.admission;
         exactHead = listedRun.head_sha;

@@ -134,6 +134,47 @@ test('spend ledger is read from sqlite and json cap is ignored', () => {
   rmSync(dir, {recursive:true, force:true});
 });
 
+test('owner-comment queue entry survives neighbor compare API failure', () => {
+  const base = 'b'.repeat(40);
+  const pages = {
+    'repos/ASI-integration/asi-landing': {full_name:'ASI-integration/asi-landing'},
+    'repos/ASI-integration/asi-landing/actions/workflows/pr-validation.yml': {id:101, name:'PR Validation', path:'.github/workflows/pr-validation.yml'},
+    'repos/ASI-integration/asi-landing/actions/workflows/agent-intake-triage.yml': {id:202, name:'Agent Intake Triage', path:'.github/workflows/agent-intake-triage.yml'},
+    'repos/ASI-integration/asi-landing/actions/runs?status=queued&per_page=20': {workflow_runs:[{
+      id:51, workflow_id:101, event:'pull_request', head_sha:sha, run_attempt:1,
+      head_repository:{full_name:'ASI-integration/asi-landing'}, pull_requests:[{number:688}],
+    }]},
+    'repos/ASI-integration/asi-landing/actions/runs?status=in_progress&per_page=20': {workflow_runs:[{
+      id:40, workflow_id:101, event:'pull_request', head_sha:sha, run_attempt:1,
+      head_repository:{full_name:'ASI-integration/asi-landing'}, pull_requests:[{number:687}],
+    }]},
+    'repos/ASI-integration/asi-landing/actions/runs?status=pending&per_page=20': {workflow_runs:[]},
+    'repos/ASI-integration/asi-landing/actions/runners?per_page=100': {total_count:0, runners:[]},
+    'repos/ASI-integration/asi-landing/commits/main': {sha:base},
+    'repos/ASI-integration/asi-landing/actions/runs/40/jobs?per_page=100': {jobs:[job(7, {}, 40)]},
+    'repos/ASI-integration/asi-landing/actions/runs/51/jobs?per_page=100': {jobs:[job(11, {}, 51)]},
+    'repos/ASI-integration/asi-landing/pulls/687': {head:{sha}, base:{ref:'main', sha:base}},
+    'repos/ASI-integration/asi-landing/pulls/688': {head:{sha}, base:{ref:'main', sha:base}, body:'Release-Mode: development\n'},
+    'repos/ASI-integration/asi-landing/issues/687/comments?per_page=100&page=1': [{
+      user:{id:207600140, type:'User'}, author_association:'OWNER', performed_via_github_app:null,
+      body:`ASI-OWNER-APPROVE:CONTRACT-CHANGE:687:${sha}`,
+    }],
+    'repos/ASI-integration/asi-landing/issues/688/comments?per_page=100&page=1': [],
+  };
+  const polled = pollQueue({get(path) {
+    if (path.includes('/compare/')) throw Object.assign(new Error('COMPARE_DOWN'), {reason:'QUEUE_UNVERIFIED'});
+    if (!(path in pages)) throw new Error(path);
+    return pages[path];
+  }});
+  assert.equal(polled.reason, 'QUEUE_READ');
+  assert.equal(polled.runs.length, 1);
+  assert.equal(polled.runs[0].admission, 'owner-comment');
+  assert.equal(polled.runs[0].prNumber, 687);
+  const selected = selectJob(polled.runs);
+  assert.equal(selected.boot, true);
+  assert.equal(selected.job.jobId, 7);
+});
+
 test('read-only github poll checks repo, workflow, head, owner, labels and job id', () => {
   const pages = {
     'repos/ASI-integration/asi-landing': {full_name:'ASI-integration/asi-landing'},
