@@ -298,7 +298,7 @@ export default function OnboardingPageContent({ rental = false }: { rental?: boo
       const res = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: email.trim(), password, plan: rental ? undefined : selectedPlanValue, debug: debugGoogle }),
+        body: JSON.stringify({ email: email.trim(), password, plan: rental ? undefined : selectedPlanValue }),
       });
       const data = await readResponseJson(
         res,
@@ -319,10 +319,7 @@ export default function OnboardingPageContent({ rental = false }: { rental?: boo
         return;
       }
       if (mode === 'signup' && data.emailVerificationRequired) {
-        const verifyQuery = data.syntheticVerifyPath
-          ? `?syntheticPath=${encodeURIComponent(data.syntheticVerifyPath)}`
-          : '';
-        router.push(`/ru/auth/check-email${verifyQuery}`);
+        router.push('/ru/auth/check-email');
         return;
       }
       if (mode === 'login' && data.emailVerified === false) {

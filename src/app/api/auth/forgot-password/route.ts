@@ -4,6 +4,7 @@ import { supabase } from '@/lib/supabase';
 import { issueAuthEmailToken } from '@/lib/auth/email-tokens';
 import { dispatchAuthTransactionalEmail } from '@/lib/auth/transactional-email';
 import { reserveAuthAttempt } from '@/lib/auth/rate-limit';
+import { clientIpFromRequest } from '@/lib/auth/request-ip';
 
 const GENERIC_OK = {
   ok: true,
@@ -13,7 +14,7 @@ const GENERIC_OK = {
 export async function POST(req: Request) {
   const parsed = await readRequestJson<{ email?: string }>(req);
   const emailRaw = parsed.ok ? parsed.data.email?.trim().toLowerCase() : '';
-  const rate = reserveAuthAttempt('forgot_password', `ip:${req.headers.get('x-forwarded-for') || 'local'}:${emailRaw || 'empty'}`);
+  const rate = reserveAuthAttempt('forgot_password', `ip:${clientIpFromRequest(req)}:${emailRaw || 'empty'}`);
   if (!rate.allowed) {
     return NextResponse.json(GENERIC_OK);
   }

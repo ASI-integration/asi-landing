@@ -3,9 +3,10 @@ import { requireCabinetSession } from '@/lib/cabinet/api-auth';
 import { issueAuthEmailToken } from '@/lib/auth/email-tokens';
 import { dispatchAuthTransactionalEmail } from '@/lib/auth/transactional-email';
 import { reserveAuthAttempt } from '@/lib/auth/rate-limit';
+import { authDebugSyntheticPathsEnabled } from '@/lib/auth/access-policy';
 
 export async function POST(req: Request) {
-  const auth = await requireCabinetSession();
+  const auth = await requireCabinetSession({ requireVerifiedEmail: false });
   if ('error' in auth) return auth.error;
   if (auth.emailVerified) {
     return NextResponse.json({ ok: true, alreadyVerified: true });
@@ -20,6 +21,6 @@ export async function POST(req: Request) {
   return NextResponse.json({
     ok: true,
     noSend: mail.noSend,
-    ...(process.env.NODE_ENV !== 'production' ? { syntheticVerifyPath: mail.previewPath } : {}),
+    ...(authDebugSyntheticPathsEnabled() ? { syntheticVerifyPath: mail.previewPath } : {}),
   });
 }

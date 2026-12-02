@@ -37,7 +37,7 @@ export async function dispatchAuthTransactionalEmail(input: {
     console.info('[AuthEmail][synthetic]', {
       to: input.to,
       template: input.template,
-      previewUrl,
+      path: previewPath.split('?')[0],
     });
     return { noSend: true, previewPath };
   }
@@ -45,7 +45,7 @@ export async function dispatchAuthTransactionalEmail(input: {
   console.info('[AuthEmail][draft]', {
     to: input.to,
     template: input.template,
-    previewUrl,
+    path: previewPath.split('?')[0],
     note: 'EMAIL_AUTO_SEND not enabled — no provider dispatch',
   });
   return { noSend: true, previewPath };

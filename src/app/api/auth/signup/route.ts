@@ -10,40 +10,40 @@ import { reserveAuthAttempt } from '@/lib/auth/rate-limit';
 import { issueAuthEmailToken } from '@/lib/auth/email-tokens';
 import { dispatchAuthTransactionalEmail } from '@/lib/auth/transactional-email';
 import { bindSessionToUser } from '@/lib/auth/session-bindings';
-import { requiresEmailVerification } from '@/lib/auth/access-policy';
+import { requiresEmailVerification, authDebugSyntheticPathsEnabled, authOutboundNoSend } from '@/lib/auth/access-policy';
 import { guardExternalEffect } from '@/lib/safety/no-external-effects';
+import { clientIpFromRequest } from '@/lib/auth/request-ip';
+import { shouldSuppressTelegramOutbound } from '@/lib/communication/telegram-outbound-safe-mode';
 
 export const runtime = 'nodejs';
 
 export async function POST(req: Request) {
   let createdUserId: string | null = null;
-  let debug = false;
   try {
-    const parsed = await readRequestJson<{ email?: string; password?: string; plan?: unknown; debug?: boolean }>(req);
+    const parsed = await readRequestJson<{ email?: string; password?: string; plan?: unknown }>(req);
     if (!parsed.ok) {
       return NextResponse.json(
         { error: 'INVALID_BODY', message: 'Некорректное тело запроса.' },
-        { status: 400 }
+        { status: 400 },
       );
     }
     const body = parsed.data;
     const { email, password, plan } = body;
-    debug = Boolean(body?.debug);
     if (!email?.trim() || !password) {
       return NextResponse.json(
         { error: 'INVALID_INPUT', message: 'Укажите email и пароль.' },
-        { status: 400 }
+        { status: 400 },
       );
     }
     if (password.length < 8) {
       return NextResponse.json(
         { error: 'WEAK_PASSWORD', message: 'Пароль должен быть не короче 8 символов.' },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
     const emailLower = email.trim().toLowerCase();
-    const rate = reserveAuthAttempt('signup', `ip:${req.headers.get('x-forwarded-for') || 'local'}:${emailLower}`);
+    const rate = reserveAuthAttempt('signup', `ip:${clientIpFromRequest(req)}:${emailLower}`);
     if (!rate.allowed) {
       return NextResponse.json(
         { error: 'RATE_LIMITED', message: 'Слишком много попыток. Попробуйте позже.' },
@@ -62,30 +62,37 @@ export async function POST(req: Request) {
     if (userError) {
       if (userError.code === '23505') {
         return NextResponse.json(
-          { error: 'EMAIL_TAKEN', message: 'Этот email уже зарегистрирован. Войдите, пожалуйста.' },
-          { status: 409 }
+          {
+            error: 'SIGNUP_UNAVAILABLE',
+            message:
+              'Не удалось завершить регистрацию. Если вы уже регистрировались — войдите или восстановите пароль.',
+          },
+          { status: 409 },
         );
       }
       throw userError;
     }
     createdUserId = user.id;
 
-    try {
+    if (!authOutboundNoSend() && !shouldSuppressTelegramOutbound(process.env.TELEGRAM_CHAT_ID)) {
       try {
         guardExternalEffect('signup_telegram_notify');
-      } catch {
-        /* synthetic no-send */
+        await sendTelegramMessage(`🆕 New user registered: ${user.email}`);
+      } catch (e) {
+        console.warn('[Signup] telegram notify failed', e);
       }
-      await sendTelegramMessage(`🆕 New user registered: ${user.email}`);
-    } catch (e) {
-      console.warn('[Signup] telegram notify failed', e);
     }
 
     await ensureAccountForUser(
-      { userId: user.id, email: user.email, selectedPlan: plan, ...(await getIsRuHost() ? { ruCommercial: true } : { deferTrial: true }) }
+      {
+        userId: user.id,
+        email: user.email,
+        selectedPlan: plan,
+        ...(await getIsRuHost() ? { ruCommercial: true } : { deferTrial: true }),
+      },
     );
 
-    let verificationRequired = requiresEmailVerification();
+    const verificationRequired = requiresEmailVerification();
     let syntheticVerifyPath: string | undefined;
     if (verificationRequired) {
       const { rawToken } = await issueAuthEmailToken(user.id, 'verify_email');
@@ -97,7 +104,6 @@ export async function POST(req: Request) {
       syntheticVerifyPath = mail.previewPath;
     } else {
       await supabase.from('users').update({ email_verified_at: new Date().toISOString() }).eq('id', user.id);
-      verificationRequired = false;
     }
 
     const session = await getSession();
@@ -107,11 +113,10 @@ export async function POST(req: Request) {
       ok: true,
       userId: user.id,
       emailVerificationRequired: verificationRequired,
-      ...(debug && syntheticVerifyPath ? { syntheticVerifyPath } : {}),
+      ...(authDebugSyntheticPathsEnabled() && syntheticVerifyPath ? { syntheticVerifyPath } : {}),
     });
   } catch (err) {
     console.error('[Signup]', err);
-    const details = err instanceof Error ? err.message : String(err ?? 'unknown_error');
     if (createdUserId) {
       try {
         await supabase.from('subscriptions').delete().eq('user_id', createdUserId);
@@ -130,9 +135,8 @@ export async function POST(req: Request) {
       {
         error: 'SIGNUP_FAILED',
         message: 'Не удалось зарегистрировать аккаунт. Попробуйте ещё раз позже или напишите в поддержку.',
-        ...(debug ? { details } : {}),
       },
-      { status: 500 }
+      { status: 500 },
     );
   }
 }

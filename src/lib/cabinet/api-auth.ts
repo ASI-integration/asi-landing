@@ -37,7 +37,8 @@ export async function requireCabinetSession(
     };
   }
 
-  if (options.requireVerifiedEmail && !validated.fullAccess) {
+  const requireVerifiedEmail = options.requireVerifiedEmail !== false;
+  if (requireVerifiedEmail && !validated.fullAccess) {
     return {
       error: NextResponse.json(
         { ok: false, code: 'EMAIL_VERIFICATION_REQUIRED', message: 'Подтвердите email, чтобы продолжить.' },

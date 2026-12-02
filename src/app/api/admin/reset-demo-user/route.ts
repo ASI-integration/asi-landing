@@ -34,11 +34,22 @@ export async function POST(req: Request) {
   let userId: string;
   const created = !existing;
 
+  const verifiedAt = new Date().toISOString();
+
   if (existing) {
-    // Update password hash only
+    const { data: row } = await supabase
+      .from('users')
+      .select('session_generation')
+      .eq('email', DEMO_EMAIL)
+      .maybeSingle();
+    const nextGen = Number((row as { session_generation?: number } | null)?.session_generation ?? 1) + 1;
     const { error } = await supabase
       .from('users')
-      .update({ password_hash: passwordHash })
+      .update({
+        password_hash: passwordHash,
+        email_verified_at: verifiedAt,
+        session_generation: nextGen,
+      })
       .eq('email', DEMO_EMAIL);
     if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
     userId = (existing as { id: string }).id;
@@ -46,7 +57,12 @@ export async function POST(req: Request) {
     // Insert new user
     const { data: newUser, error } = await supabase
       .from('users')
-      .insert({ email: DEMO_EMAIL, password_hash: passwordHash })
+      .insert({
+        email: DEMO_EMAIL,
+        password_hash: passwordHash,
+        email_verified_at: verifiedAt,
+        session_generation: 1,
+      })
       .select('id')
       .single();
     if (error || !newUser) {

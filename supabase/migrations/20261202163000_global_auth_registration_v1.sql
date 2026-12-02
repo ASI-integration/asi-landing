@@ -5,9 +5,8 @@ ALTER TABLE public.users
   ADD COLUMN IF NOT EXISTS email_verified_at TIMESTAMPTZ,
   ADD COLUMN IF NOT EXISTS session_generation BIGINT NOT NULL DEFAULT 1;
 
-UPDATE public.users
-SET email_verified_at = created_at
-WHERE email_verified_at IS NULL;
+-- email_verified_at is not backfilled here: existing users prove ownership via
+-- email link, password reset, or explicit OAuth link — not inferred from signup age.
 
 CREATE TABLE IF NOT EXISTS public.auth_identities (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -44,3 +43,6 @@ ALTER TABLE public.auth_email_tokens FORCE ROW LEVEL SECURITY;
 
 REVOKE ALL PRIVILEGES ON TABLE public.auth_identities FROM anon, authenticated, PUBLIC;
 REVOKE ALL PRIVILEGES ON TABLE public.auth_email_tokens FROM anon, authenticated, PUBLIC;
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.auth_identities TO service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.auth_email_tokens TO service_role;

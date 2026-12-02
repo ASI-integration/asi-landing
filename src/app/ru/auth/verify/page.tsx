@@ -26,7 +26,7 @@ export default function VerifyEmailPage() {
         return;
       }
       setMessage('Email подтверждён. Перенаправляем…');
-      router.replace('/dashboard');
+      router.replace('/ru/legal-onboarding');
     })();
   }, [searchParams, router]);
 

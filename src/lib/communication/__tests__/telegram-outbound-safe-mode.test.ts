@@ -24,6 +24,11 @@ describe('telegram-outbound-safe-mode', () => {
     expect(isProtectedOwnerChatId('920001')).toBe(false);
   });
 
+  it('honors ASI_SYNTHETIC_NO_SEND for all outbound', () => {
+    vi.stubEnv('ASI_SYNTHETIC_NO_SEND', 'YES');
+    expect(shouldSuppressTelegramOutbound('920001')).toBe(true);
+  });
+
   it('honors DRY_RUN_TELEGRAM_OUTBOUND for outbound dry run', () => {
     vi.stubEnv('DRY_RUN_TELEGRAM_OUTBOUND', 'true');
     expect(isTelegramOutboundDryRun()).toBe(true);

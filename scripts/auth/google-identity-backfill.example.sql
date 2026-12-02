@@ -1,0 +1,8 @@
+-- Owner-only one-time backfill for legacy Google users (no auto-merge by email at runtime).
+-- Run only on disposable/staging after matching each row to a known Google `sub` from OAuth logs.
+--
+-- INSERT INTO public.auth_identities (user_id, provider, provider_subject, email_at_link_time)
+-- SELECT u.id, 'google', '<google-sub-from-logs>', lower(u.email)
+-- FROM public.users u
+-- WHERE lower(u.email) = lower('<verified-email>')
+--   AND NOT EXISTS (SELECT 1 FROM public.auth_identities i WHERE i.user_id = u.id AND i.provider = 'google');

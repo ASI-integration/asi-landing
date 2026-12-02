@@ -44,7 +44,7 @@ export async function resolveGoogleSignIn(profile: GoogleProfile): Promise<Googl
 
   const { data: emailUser, error: lookupErr } = await supabase
     .from('users')
-    .select('id, email')
+    .select('id, email, email_verified_at')
     .eq('email', email)
     .maybeSingle();
   if (lookupErr) throw lookupErr;
@@ -101,13 +101,22 @@ export async function linkGoogleToSessionUser(
     return { ok: false, code: 'GOOGLE_ALREADY_LINKED' };
   }
 
+  const { data: user, error: userErr } = await supabase
+    .from('users')
+    .select('email, email_verified_at')
+    .eq('id', userId)
+    .maybeSingle();
+  if (userErr) throw userErr;
+  const userEmail = String(user?.email || '').trim().toLowerCase();
+  const googleEmail = profile.email.trim().toLowerCase();
+
   await linkIdentity({
     userId,
     provider: 'google',
     providerSubject: profile.sub,
-    emailAtLinkTime: profile.email.trim().toLowerCase(),
+    emailAtLinkTime: googleEmail,
   });
-  if (profile.emailVerified) {
+  if (profile.emailVerified && googleEmail === userEmail && !user?.email_verified_at) {
     await markEmailVerified(userId);
   }
   return { ok: true };

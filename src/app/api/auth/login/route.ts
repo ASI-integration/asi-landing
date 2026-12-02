@@ -6,6 +6,7 @@ import { getSession } from '@/lib/auth';
 import { ensureAccountForUser } from '@/lib/accounts';
 import { readRequestJson } from '@/lib/safeRequestJson';
 import { reserveAuthAttempt } from '@/lib/auth/rate-limit';
+import { clientIpFromRequest } from '@/lib/auth/request-ip';
 import { bindSessionToUser } from '@/lib/auth/session-bindings';
 import { isEmailVerified } from '@/lib/auth/credentials';
 
@@ -23,7 +24,7 @@ export async function POST(req: Request) {
     }
 
     const emailLower = email.trim().toLowerCase();
-    const rate = reserveAuthAttempt('login', `ip:${req.headers.get('x-forwarded-for') || 'local'}:${emailLower}`);
+    const rate = reserveAuthAttempt('login', `ip:${clientIpFromRequest(req)}:${emailLower}`);
     if (!rate.allowed) {
       return NextResponse.json(
         { error: 'RATE_LIMITED', message: 'Слишком много попыток. Попробуйте позже.' },

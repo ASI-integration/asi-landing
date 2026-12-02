@@ -1,9 +1,8 @@
 import { NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { readRequestJson } from '@/lib/safeRequestJson';
-import { supabase } from '@/lib/supabase';
-import { consumeAuthEmailToken } from '@/lib/auth/email-tokens';
-import { bumpSessionGeneration } from '@/lib/auth/credentials';
+import { validateAuthEmailToken, markAuthEmailTokenUsed } from '@/lib/auth/email-tokens';
+import { rotatePasswordAndInvalidateSessions } from '@/lib/auth/credentials';
 import { reserveAuthAttempt } from '@/lib/auth/rate-limit';
 
 export async function POST(req: Request) {
@@ -23,16 +22,19 @@ export async function POST(req: Request) {
   if (!rate.allowed) {
     return NextResponse.json({ ok: false, message: 'Слишком много попыток.' }, { status: 429 });
   }
-  const consumed = await consumeAuthEmailToken(token, 'reset_password');
-  if (!consumed) {
+  const validated = await validateAuthEmailToken(token, 'reset_password');
+  if (!validated) {
     return NextResponse.json({ ok: false, message: 'Ссылка устарела или уже использована.' }, { status: 400 });
   }
   const passwordHash = await bcrypt.hash(password, 10);
-  await bumpSessionGeneration(consumed.userId);
-  const { error } = await supabase
-    .from('users')
-    .update({ password_hash: passwordHash })
-    .eq('id', consumed.userId);
-  if (error) throw error;
+  try {
+    await rotatePasswordAndInvalidateSessions(validated.userId, passwordHash);
+  } catch {
+    return NextResponse.json({ ok: false, message: 'Не удалось сменить пароль. Попробуйте позже.' }, { status: 503 });
+  }
+  const marked = await markAuthEmailTokenUsed(validated.tokenId);
+  if (!marked) {
+    return NextResponse.json({ ok: false, message: 'Ссылка устарела или уже использована.' }, { status: 400 });
+  }
   return NextResponse.json({ ok: true });
 }

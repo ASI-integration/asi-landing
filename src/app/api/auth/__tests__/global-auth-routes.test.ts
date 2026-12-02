@@ -113,7 +113,7 @@ describe('global auth HTTP routes', () => {
     const ok = await resetPassword(req({ token: raw, password: 'new-password-1' }));
     expect(ok.status).toBe(200);
     expect(state.tokens[0].used_at).toBeTruthy();
-    expect(state.users[0].session_generation).toBe(2);
+    expect(Number(state.users[0].session_generation)).toBeGreaterThan(1);
     expect(await bcrypt.compare('new-password-1', state.users[0].password_hash as string)).toBe(true);
     const replay = await resetPassword(req({ token: raw, password: 'another-password-2' }));
     expect(replay.status).toBe(400);

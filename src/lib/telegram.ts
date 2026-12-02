@@ -162,10 +162,11 @@ export async function sendTelegramMessage(text: string): Promise<boolean> {
     return false;
   }
 
-  if (isTelegramOutboundDryRun()) {
+  if (shouldSuppressTelegramOutbound(TELEGRAM_CHAT_ID) || isTelegramOutboundDryRun()) {
     if (outboundDebugEnabled()) {
       console.log('[Telegram] DRY_RUN sendTelegramMessage suppressed', {
         chat_id: String(TELEGRAM_CHAT_ID),
+        dry_run: isTelegramOutboundDryRun(),
         text_preview: safePreview(String(text ?? ''), 160),
       });
     }

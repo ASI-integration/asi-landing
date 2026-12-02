@@ -6,7 +6,7 @@ import { verifyGoogleIdToken } from '@/lib/auth/verify-google-id-token';
 import { reserveAuthAttempt } from '@/lib/auth/rate-limit';
 
 export async function POST(req: Request) {
-  const auth = await requireCabinetSession();
+  const auth = await requireCabinetSession({ requireVerifiedEmail: false });
   if ('error' in auth) return auth.error;
 
   const parsed = await readRequestJson<{ idToken?: string }>(req);

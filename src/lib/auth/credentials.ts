@@ -62,6 +62,27 @@ export async function bumpSessionGeneration(userId: string): Promise<number> {
   return next;
 }
 
+/** Atomically rotates password hash and invalidates all prior iron-session tickets. */
+export async function rotatePasswordAndInvalidateSessions(
+  userId: string,
+  passwordHash: string,
+): Promise<number> {
+  const user = await loadUserById(userId);
+  if (!user) throw new Error('user_not_found');
+  const currentGen = Number(user.session_generation ?? 1);
+  const next = currentGen + 1;
+  const { data, error } = await supabase
+    .from('users')
+    .update({ password_hash: passwordHash, session_generation: next })
+    .eq('id', userId)
+    .eq('session_generation', currentGen)
+    .select('session_generation')
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) throw new Error('session_generation_conflict');
+  return next;
+}
+
 export async function markEmailVerified(userId: string): Promise<void> {
   const { error } = await supabase
     .from('users')

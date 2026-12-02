@@ -10,3 +10,11 @@ export function authOutboundNoSend(
 ): boolean {
   return env.ASI_SYNTHETIC_NO_SEND === 'YES' || env.EMAIL_AUTO_SEND !== 'YES';
 }
+
+/** Local/staging only: expose synthetic verify paths in API JSON (never in production). */
+export function authDebugSyntheticPathsEnabled(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  nodeEnv: string | undefined = env.NODE_ENV,
+): boolean {
+  return nodeEnv !== 'production' && env.ASI_AUTH_DEBUG_SYNTHETIC_PATHS === 'YES';
+}

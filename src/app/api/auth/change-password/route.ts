@@ -2,14 +2,13 @@ import { NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { readRequestJson } from '@/lib/safeRequestJson';
 import { requireCabinetSession } from '@/lib/cabinet/api-auth';
-import { loadUserById, bumpSessionGeneration } from '@/lib/auth/credentials';
-import { supabase } from '@/lib/supabase';
+import { loadUserById, rotatePasswordAndInvalidateSessions } from '@/lib/auth/credentials';
 import { reserveAuthAttempt } from '@/lib/auth/rate-limit';
 import { getSession } from '@/lib/auth';
 import { bindSessionToUser } from '@/lib/auth/session-bindings';
 
 export async function POST(req: Request) {
-  const auth = await requireCabinetSession();
+  const auth = await requireCabinetSession({ requireVerifiedEmail: false });
   if ('error' in auth) return auth.error;
 
   const parsed = await readRequestJson<{ currentPassword?: string; newPassword?: string }>(req);
@@ -35,8 +34,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: false, message: 'Текущий пароль неверен.' }, { status: 401 });
   }
   const passwordHash = await bcrypt.hash(newPassword, 10);
-  await supabase.from('users').update({ password_hash: passwordHash }).eq('id', user.id);
-  const generation = await bumpSessionGeneration(user.id);
+  const generation = await rotatePasswordAndInvalidateSessions(user.id, passwordHash);
   const session = await getSession();
   session.sessionGeneration = generation;
   await bindSessionToUser(session, user.id, user.email);
