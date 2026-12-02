@@ -23,11 +23,18 @@ permissions:
 jobs:
   source_validation:
     name: source_validation
-    runs-on: asi-${{ github.run_id }}-${{ github.run_attempt }}-source_validation
-    # Job-guest cap is KVM launcher `timeout --signal=TERM --kill-after=30s 3300`
-    # (55m before TERM). 45m leaves 10m for boot, registration, and shutdown.
+    runs-on: ubuntu-24.04
+    # GitHub-hosted ubuntu-24.04. Keep the 45m cap; no one.com/KVM/VPS, secrets, or paid APIs.
+    # Third-party fork PRs stay unexecuted (head repo must be this repository and not a fork).
+    # validate is not gated here: a skipped source job remains a red required check.
     timeout-minutes: 45
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false) }}
     steps:
+      - name: Require GitHub-hosted Linux runner
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$RUNNER_OS" = Linux
       - name: Checkout
         uses: actions/checkout@v4
         with:
@@ -459,7 +466,7 @@ jobs:
     name: validate
     needs: [source_validation, channel-manager-recovery-postgres]
     if: ${{ !cancelled() }}
-    runs-on: asi-${{ github.run_id }}-${{ github.run_attempt }}-validate
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Require successful source jobs
@@ -469,6 +476,11 @@ jobs:
         run: |
           test "$SOURCE_RESULT" = success
           test "$RECOVERY_RESULT" = success
+      - name: Require GitHub-hosted Linux runner
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$RUNNER_OS" = Linux
       - name: Checkout
         uses: actions/checkout@v4
         with:
@@ -487,8 +499,10 @@ jobs:
 
   channel-manager-recovery-postgres:
     name: channel-manager-recovery-postgres
-    runs-on: asi-${{ github.run_id }}-${{ github.run_attempt }}-channel-manager-recovery-postgres
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
+    # Third-party fork PRs stay unexecuted. validate still fails closed when this job is skipped.
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false) }}
     # No GitHub API privileges in this job: PR SQL is untrusted test input.
     permissions: {}
     services:
@@ -522,6 +536,11 @@ jobs:
       ASI_DISPOSABLE_POSTGRES_URL: postgresql://postgres:postgres@localhost:5432/asi_recovery_test
       ASI_REQUIRE_DISPOSABLE_PG: "1"
     steps:
+      - name: Require GitHub-hosted Linux runner
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$RUNNER_OS" = Linux
       - name: Checkout
         uses: actions/checkout@v4
         with:
