@@ -69,7 +69,7 @@ export default function RuCapabilitiesPage() {
         brandLabel="ASI Global"
         showContacts={false}
         mainLinks={PAGE_NAV_LINKS}
-        primaryCta={{ href: RU_CONNECT_HREF, label: 'Войти / подключить' }}
+        primaryCta={{ href: RU_CONNECT_HREF, label: 'Подключиться' }}
       />
 
       <main>

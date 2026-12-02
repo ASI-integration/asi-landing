@@ -44,7 +44,7 @@ describe('RU-DESIGN-FINAL acceptance', () => {
     ]);
 
     const header = readSrc('src/components/ru/RuPublicNavHeader.tsx');
-    expect(header).toContain("label: 'Войти / подключить'");
+    expect(header).toContain("label: 'Подключиться'");
     expect(header).toContain('href: RU_CONNECT_HREF');
     expect(header).not.toContain("href: '/ru/early-access'");
     expect(header).not.toMatch(/href=\{?['"]\/pilot['"]\}?/);
@@ -63,7 +63,8 @@ describe('RU-DESIGN-FINAL acceptance', () => {
     expect(home).toContain('RuCommercialTimeline');
     expect(home).not.toContain('COMMUNICATION_PILOT_PRICE_RUB');
     expect(home).toContain('id="pilot-form"');
-    expect(home).not.toContain('Оценка локации — отдельный инструмент');
+    expect(home).toContain('location-precheck');
+    expect(home).toContain('Проверить локацию');
     expect(home).not.toContain('Работает вместе с вашим менеджером каналов');
 
     for (const page of [locationLanding, analysis, methodology, report]) {
@@ -76,7 +77,7 @@ describe('RU-DESIGN-FINAL acceptance', () => {
 
     expect(locationLanding).toContain('Оценить объект по адресу');
     expect(locationLanding).toContain('/ru/location-analysis?mode=residential#location-check');
-    expect(locationLanding).toContain('не входит в пилот');
+    expect(locationLanding).toContain('не входит в бесплатный пилот');
     expect(analysis).toContain('LocationIntelligenceDemo');
     expect(analysis).toContain('LocationTelemetryProvider');
     expect(LOCATION_REPORT_PRODUCT_PATH).toBe('/ru/otchet-po-dohodnosti-obektov');
@@ -90,7 +91,7 @@ describe('RU-DESIGN-FINAL acceptance', () => {
     expect(footer).toContain('BrandShiro');
     expect(footer).toContain('page shells can own the single');
     expect(footer).not.toMatch(/^\s*<footer[\s>]/m);
-    expect(footer).toContain('Политика данных');
+    expect(footer).toContain('Политика конфиденциальности');
     expect(footer).toContain('Оферта');
     expect(footer).not.toContain('>Конфиденциальность<');
     expect(footer).not.toContain('>Условия<');

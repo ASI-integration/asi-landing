@@ -44,7 +44,8 @@ describe('RU how-it-works plain-language copy', () => {
     expect(COMMUNICATION_PILOT_PRICE_RUB).toBe(1000);
     expect(page).not.toContain('COMMUNICATION_PILOT_PRICE_RUB');
     expect(page).toContain('Управлять посуточными квартирами — не значит весь день сидеть в чатах');
-    expect(page).toContain('Подключить объект бесплатно');
+    expect(page).toContain('Подключиться');
+    expect(page).toContain('Один день с ASI');
     expect(page).toContain('RU_CONNECT_HREF');
     expect(page).not.toContain("PILOT_HREF = '/ru/early-access'");
     expect(page).toContain('Чем больше объектов в управлении');
