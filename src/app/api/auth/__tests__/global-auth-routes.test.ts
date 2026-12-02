@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import bcrypt from 'bcryptjs';
-import { resetAuthRateLimitForTests } from '@/lib/auth/rate-limit';
+import { disablePgAuthRateLimitForTests, resetAuthRateLimitForTests } from '@/lib/auth/rate-limit';
 
 const state = vi.hoisted(() => ({
   users: [] as Record<string, unknown>[],
@@ -23,6 +23,25 @@ vi.mock('@/lib/auth', () => ({
 }));
 vi.mock('@/lib/supabase', () => ({
   supabase: {
+    rpc(fn: string, params: Record<string, unknown>) {
+      if (fn === 'auth_reset_password_atomic') {
+        const tokenHash = String(params.p_token_hash || '');
+        const token = state.tokens.find(
+          (t) => t.token_hash === tokenHash && !t.used_at,
+        );
+        if (!token) return Promise.resolve({ data: [], error: null });
+        token.used_at = new Date().toISOString();
+        const user = state.users.find((u) => u.id === token.user_id);
+        if (!user) return Promise.resolve({ data: [], error: null });
+        user.password_hash = params.p_password_hash;
+        user.session_generation = Number(user.session_generation ?? 1) + 1;
+        return Promise.resolve({
+          data: [{ user_id: user.id, new_generation: user.session_generation }],
+          error: null,
+        });
+      }
+      return Promise.resolve({ data: null, error: null });
+    },
     from(table: string) {
       let action = 'select';
       let payload: Record<string, unknown>[] = [];
@@ -65,10 +84,18 @@ import { POST as verifyEmail } from '@/app/api/auth/verify-email/route';
 import { createHash } from 'node:crypto';
 import { generateRawAuthToken } from '@/lib/auth/email-tokens';
 
-function req(body: unknown) {
+function req(body: unknown, opts?: { crossSite?: boolean }) {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (opts?.crossSite) {
+    headers.Origin = 'https://evil.example';
+    headers['Sec-Fetch-Site'] = 'cross-site';
+  } else {
+    headers.Origin = 'http://localhost';
+    headers['Sec-Fetch-Site'] = 'same-origin';
+  }
   return new Request('http://localhost/api/test', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify(body),
   });
 }
@@ -79,6 +106,7 @@ describe('global auth HTTP routes', () => {
     state.tokens = [];
     state.session.userId = '';
     resetAuthRateLimitForTests();
+    disablePgAuthRateLimitForTests();
     vi.stubEnv('ASI_SYNTHETIC_NO_SEND', 'YES');
   });
 
@@ -117,6 +145,11 @@ describe('global auth HTTP routes', () => {
     expect(await bcrypt.compare('new-password-1', state.users[0].password_hash as string)).toBe(true);
     const replay = await resetPassword(req({ token: raw, password: 'another-password-2' }));
     expect(replay.status).toBe(400);
+  });
+
+  it('rejects cross-site password reset attempts', async () => {
+    const res = await resetPassword(req({ token: 'x', password: 'long-password' }, { crossSite: true }));
+    expect(res.status).toBe(403);
   });
 
   it('marks email verified on one-time token use', async () => {

@@ -12,6 +12,7 @@ import {
 describe('telegram-outbound-safe-mode', () => {
   beforeEach(() => {
     vi.unstubAllEnvs();
+    delete process.env.ASI_SYNTHETIC_NO_SEND;
   });
 
   afterEach(() => {

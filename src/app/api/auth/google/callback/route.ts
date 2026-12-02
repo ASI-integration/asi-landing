@@ -4,6 +4,7 @@ import { getSession } from '@/lib/auth';
 import { getGoogleOAuthRedirectUri, safeAuthRedirectPath } from '@/lib/auth/app-url';
 import { ensureAccountForUser } from '@/lib/accounts';
 import { reserveAuthAttempt } from '@/lib/auth/rate-limit';
+import { clientIpFromRequest } from '@/lib/auth/request-ip';
 import { bindSessionToUser } from '@/lib/auth/session-bindings';
 import { linkGoogleToSessionUser, resolveGoogleSignIn } from '@/lib/auth/google-oauth';
 import { verifyGoogleIdToken } from '@/lib/auth/verify-google-id-token';
@@ -84,7 +85,7 @@ export async function GET(req: Request) {
 
   if (!expectedState || expectedState !== state) return fail('bad_state');
 
-  const rate = reserveAuthAttempt('google', `callback:${req.headers.get('x-forwarded-for') || 'local'}`);
+  const rate = await reserveAuthAttempt('google', `callback:${clientIpFromRequest(req)}`);
   if (!rate.allowed) return fail('rate_limited');
 
   try {
@@ -107,7 +108,7 @@ export async function GET(req: Request) {
     }
 
     const resolved = await resolveGoogleSignIn(profile);
-    if (resolved.status !== 'login') return fail('email_exists_need_login');
+    if (resolved.status !== 'login') return fail('google_legacy_recovery');
 
     await bindSessionToUser(session, resolved.userId, resolved.email);
 

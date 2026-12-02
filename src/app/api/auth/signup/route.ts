@@ -13,11 +13,15 @@ import { bindSessionToUser } from '@/lib/auth/session-bindings';
 import { requiresEmailVerification, authDebugSyntheticPathsEnabled, authOutboundNoSend } from '@/lib/auth/access-policy';
 import { guardExternalEffect } from '@/lib/safety/no-external-effects';
 import { clientIpFromRequest } from '@/lib/auth/request-ip';
+import { rejectCrossSiteAuthMutation } from '@/lib/auth/post-origin-guard';
 import { shouldSuppressTelegramOutbound } from '@/lib/communication/telegram-outbound-safe-mode';
 
 export const runtime = 'nodejs';
 
 export async function POST(req: Request) {
+  const blocked = rejectCrossSiteAuthMutation(req);
+  if (blocked) return blocked;
+
   let createdUserId: string | null = null;
   try {
     const parsed = await readRequestJson<{ email?: string; password?: string; plan?: unknown }>(req);
@@ -43,7 +47,7 @@ export async function POST(req: Request) {
     }
 
     const emailLower = email.trim().toLowerCase();
-    const rate = reserveAuthAttempt('signup', `ip:${clientIpFromRequest(req)}:${emailLower}`);
+    const rate = await reserveAuthAttempt('signup', `ip:${clientIpFromRequest(req)}:${emailLower}`);
     if (!rate.allowed) {
       return NextResponse.json(
         { error: 'RATE_LIMITED', message: 'Слишком много попыток. Попробуйте позже.' },

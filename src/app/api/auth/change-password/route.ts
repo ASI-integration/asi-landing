@@ -4,10 +4,14 @@ import { readRequestJson } from '@/lib/safeRequestJson';
 import { requireCabinetSession } from '@/lib/cabinet/api-auth';
 import { loadUserById, rotatePasswordAndInvalidateSessions } from '@/lib/auth/credentials';
 import { reserveAuthAttempt } from '@/lib/auth/rate-limit';
+import { rejectCrossSiteAuthMutation } from '@/lib/auth/post-origin-guard';
 import { getSession } from '@/lib/auth';
 import { bindSessionToUser } from '@/lib/auth/session-bindings';
 
 export async function POST(req: Request) {
+  const blocked = rejectCrossSiteAuthMutation(req);
+  if (blocked) return blocked;
+
   const auth = await requireCabinetSession({ requireVerifiedEmail: false });
   if ('error' in auth) return auth.error;
 
@@ -20,7 +24,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: false, message: 'Проверьте текущий и новый пароль (минимум 8 символов).' }, { status: 400 });
   }
 
-  const rate = reserveAuthAttempt('change_password', `user:${auth.session.userId}`);
+  const rate = await reserveAuthAttempt('change_password', `user:${auth.session.userId}`);
   if (!rate.allowed) {
     return NextResponse.json({ ok: false, message: 'Слишком много попыток.' }, { status: 429 });
   }

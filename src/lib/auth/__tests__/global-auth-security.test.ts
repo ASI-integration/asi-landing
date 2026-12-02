@@ -4,6 +4,7 @@ import { requireCabinetSession } from '@/lib/cabinet/api-auth';
 import { authDebugSyntheticPathsEnabled } from '@/lib/auth/access-policy';
 import { shouldSuppressTelegramOutbound } from '@/lib/communication/telegram-outbound-safe-mode';
 import { GET as verifyEmailGet } from '@/app/api/auth/verify-email/route';
+import { rejectCrossSiteAuthMutation } from '@/lib/auth/post-origin-guard';
 
 const rows = vi.hoisted(() => ({ users: [] as Record<string, unknown>[], identities: [] as Record<string, unknown>[] }));
 
@@ -101,6 +102,23 @@ describe('global auth security remediations', () => {
   it('suppresses Telegram when ASI_SYNTHETIC_NO_SEND=YES', () => {
     vi.stubEnv('ASI_SYNTHETIC_NO_SEND', 'YES');
     expect(shouldSuppressTelegramOutbound('931919812', { syntheticInbound: false })).toBe(true);
+  });
+
+  it('blocks cross-site auth JSON mutations', () => {
+    const blocked = rejectCrossSiteAuthMutation(
+      new Request('http://localhost/api/auth/login', {
+        method: 'POST',
+        headers: { Origin: 'https://evil.example', 'Sec-Fetch-Site': 'cross-site' },
+      }),
+    );
+    expect(blocked?.status).toBe(403);
+    const allowed = rejectCrossSiteAuthMutation(
+      new Request('http://localhost/api/auth/login', {
+        method: 'POST',
+        headers: { Origin: 'http://localhost', 'Sec-Fetch-Site': 'same-origin' },
+      }),
+    );
+    expect(allowed).toBeNull();
   });
 
   it('rejects verify-email GET to avoid prefetch token burn', async () => {

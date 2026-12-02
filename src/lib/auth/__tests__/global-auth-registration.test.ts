@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { resetAuthRateLimitForTests, reserveAuthAttempt } from '@/lib/auth/rate-limit';
+import {
+  disablePgAuthRateLimitForTests,
+  resetAuthRateLimitForTests,
+  reserveAuthAttempt,
+} from '@/lib/auth/rate-limit';
 import { generateRawAuthToken } from '@/lib/auth/email-tokens';
 import { resolveGoogleSignIn, linkGoogleToSessionUser } from '@/lib/auth/google-oauth';
 import { listAuthLoginProviders } from '@/lib/auth/oauth-providers';
@@ -52,11 +56,12 @@ describe('auth security helpers', () => {
     rows.users = [];
     rows.identities = [];
     resetAuthRateLimitForTests();
+    disablePgAuthRateLimitForTests();
   });
 
-  it('rate limits repeated auth actions', () => {
-    for (let i = 0; i < 8; i++) expect(reserveAuthAttempt('signup', 'a@example.test').allowed).toBe(true);
-    const blocked = reserveAuthAttempt('signup', 'a@example.test');
+  it('rate limits repeated auth actions', async () => {
+    for (let i = 0; i < 8; i++) expect((await reserveAuthAttempt('signup', 'a@example.test')).allowed).toBe(true);
+    const blocked = await reserveAuthAttempt('signup', 'a@example.test');
     expect(blocked.allowed).toBe(false);
     if (!blocked.allowed) expect(blocked.retryAfterSeconds).toBeGreaterThan(0);
   });

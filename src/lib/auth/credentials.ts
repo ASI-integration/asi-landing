@@ -90,3 +90,22 @@ export async function markEmailVerified(userId: string): Promise<void> {
     .eq('id', userId);
   if (error) throw error;
 }
+
+export async function applyResetPasswordAtomic(
+  tokenHash: string,
+  passwordHash: string,
+): Promise<{ userId: string; sessionGeneration: number } | null> {
+  const { data, error } = await supabase.rpc('auth_reset_password_atomic', {
+    p_token_hash: tokenHash,
+    p_password_hash: passwordHash,
+  });
+  if (error) throw error;
+  const row = Array.isArray(data)
+    ? (data[0] as { user_id?: string; new_generation?: number } | undefined)
+    : null;
+  if (!row?.user_id) return null;
+  return {
+    userId: String(row.user_id),
+    sessionGeneration: Number(row.new_generation ?? 1),
+  };
+}

@@ -7,12 +7,16 @@ import { ensureAccountForUser } from '@/lib/accounts';
 import { readRequestJson } from '@/lib/safeRequestJson';
 import { reserveAuthAttempt } from '@/lib/auth/rate-limit';
 import { clientIpFromRequest } from '@/lib/auth/request-ip';
+import { rejectCrossSiteAuthMutation } from '@/lib/auth/post-origin-guard';
 import { bindSessionToUser } from '@/lib/auth/session-bindings';
 import { isEmailVerified } from '@/lib/auth/credentials';
 
 const GENERIC_AUTH_FAILURE = 'Неверный email или пароль.';
 
 export async function POST(req: Request) {
+  const blocked = rejectCrossSiteAuthMutation(req);
+  if (blocked) return blocked;
+
   try {
     const parsed = await readRequestJson<{ email?: string; password?: string; plan?: unknown }>(req);
     if (!parsed.ok) {
@@ -24,7 +28,7 @@ export async function POST(req: Request) {
     }
 
     const emailLower = email.trim().toLowerCase();
-    const rate = reserveAuthAttempt('login', `ip:${clientIpFromRequest(req)}:${emailLower}`);
+    const rate = await reserveAuthAttempt('login', `ip:${clientIpFromRequest(req)}:${emailLower}`);
     if (!rate.allowed) {
       return NextResponse.json(
         { error: 'RATE_LIMITED', message: 'Слишком много попыток. Попробуйте позже.' },

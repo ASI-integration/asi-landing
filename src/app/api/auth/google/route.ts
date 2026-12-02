@@ -4,6 +4,8 @@ import { getSession } from '@/lib/auth';
 import { ensureAccountForUser } from '@/lib/accounts';
 import { readRequestJson } from '@/lib/safeRequestJson';
 import { reserveAuthAttempt } from '@/lib/auth/rate-limit';
+import { clientIpFromRequest } from '@/lib/auth/request-ip';
+import { rejectCrossSiteAuthMutation } from '@/lib/auth/post-origin-guard';
 import { bindSessionToUser } from '@/lib/auth/session-bindings';
 import { resolveGoogleSignIn } from '@/lib/auth/google-oauth';
 import { verifyGoogleIdToken } from '@/lib/auth/verify-google-id-token';
@@ -11,6 +13,9 @@ import { verifyGoogleIdToken } from '@/lib/auth/verify-google-id-token';
 export const runtime = 'nodejs';
 
 export async function POST(req: Request) {
+  const blocked = rejectCrossSiteAuthMutation(req);
+  if (blocked) return blocked;
+
   let debug = false;
   try {
     const parsed = await readRequestJson<{ idToken?: string; plan?: unknown; debug?: boolean }>(req);
@@ -24,7 +29,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'idToken required' }, { status: 400 });
     }
 
-    const rate = reserveAuthAttempt('google', `gis:${req.headers.get('x-forwarded-for') || 'local'}`);
+    const rate = await reserveAuthAttempt('google', `gis:${clientIpFromRequest(req)}`);
     if (!rate.allowed) {
       return NextResponse.json({ error: 'RATE_LIMITED', message: 'Слишком много попыток.' }, { status: 429 });
     }
@@ -35,7 +40,9 @@ export async function POST(req: Request) {
       return NextResponse.json(
         {
           error: resolved.code,
-          message: 'Этот email уже зарегистрирован. Войдите по паролю и привяжите Google в настройках.',
+          recovery: 'forgot_password_then_link_google',
+          message:
+            'Аккаунт с таким email уже есть. Восстановите пароль, войдите, затем привяжите Google в настройках (или выполните owner backfill по известному Google sub).',
         },
         { status: 409 },
       );

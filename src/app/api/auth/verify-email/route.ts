@@ -5,6 +5,7 @@ import { markEmailVerified } from '@/lib/auth/credentials';
 import { getSession } from '@/lib/auth';
 import { bindSessionToUser } from '@/lib/auth/session-bindings';
 import { reserveAuthAttempt } from '@/lib/auth/rate-limit';
+import { rejectCrossSiteAuthMutation } from '@/lib/auth/post-origin-guard';
 
 export async function GET() {
   return NextResponse.json(
@@ -14,6 +15,9 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
+  const blocked = rejectCrossSiteAuthMutation(req);
+  if (blocked) return blocked;
+
   const parsed = await readRequestJson<{ token?: string }>(req);
   const token = parsed.ok ? (parsed.data.token || '').trim() : '';
   if (!token) {
@@ -23,7 +27,7 @@ export async function POST(req: Request) {
 }
 
 async function completeVerification(token: string, req: Request) {
-  const rate = reserveAuthAttempt('verify_email', `token:${token.slice(0, 8)}`);
+  const rate = await reserveAuthAttempt('verify_email', `token:${token.slice(0, 8)}`);
   if (!rate.allowed) {
     return NextResponse.json({ ok: false, message: 'Слишком много попыток.' }, { status: 429 });
   }

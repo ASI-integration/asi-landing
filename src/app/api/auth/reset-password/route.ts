@@ -1,11 +1,15 @@
+import { createHash } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { readRequestJson } from '@/lib/safeRequestJson';
-import { validateAuthEmailToken, markAuthEmailTokenUsed } from '@/lib/auth/email-tokens';
-import { rotatePasswordAndInvalidateSessions } from '@/lib/auth/credentials';
 import { reserveAuthAttempt } from '@/lib/auth/rate-limit';
+import { rejectCrossSiteAuthMutation } from '@/lib/auth/post-origin-guard';
+import { applyResetPasswordAtomic } from '@/lib/auth/credentials';
 
 export async function POST(req: Request) {
+  const blocked = rejectCrossSiteAuthMutation(req);
+  if (blocked) return blocked;
+
   const parsed = await readRequestJson<{ token?: string; password?: string }>(req);
   if (!parsed.ok) {
     return NextResponse.json({ ok: false, message: 'Некорректный запрос.' }, { status: 400 });
@@ -18,23 +22,20 @@ export async function POST(req: Request) {
       { status: 400 },
     );
   }
-  const rate = reserveAuthAttempt('reset_password', `token:${token.slice(0, 8)}`);
+  const rate = await reserveAuthAttempt('reset_password', `token:${token.slice(0, 8)}`);
   if (!rate.allowed) {
     return NextResponse.json({ ok: false, message: 'Слишком много попыток.' }, { status: 429 });
   }
-  const validated = await validateAuthEmailToken(token, 'reset_password');
-  if (!validated) {
-    return NextResponse.json({ ok: false, message: 'Ссылка устарела или уже использована.' }, { status: 400 });
-  }
+
+  const tokenHash = createHash('sha256').update(token).digest('hex');
   const passwordHash = await bcrypt.hash(password, 10);
   try {
-    await rotatePasswordAndInvalidateSessions(validated.userId, passwordHash);
+    const applied = await applyResetPasswordAtomic(tokenHash, passwordHash);
+    if (!applied) {
+      return NextResponse.json({ ok: false, message: 'Ссылка устарела или уже использована.' }, { status: 400 });
+    }
   } catch {
     return NextResponse.json({ ok: false, message: 'Не удалось сменить пароль. Попробуйте позже.' }, { status: 503 });
-  }
-  const marked = await markAuthEmailTokenUsed(validated.tokenId);
-  if (!marked) {
-    return NextResponse.json({ ok: false, message: 'Ссылка устарела или уже использована.' }, { status: 400 });
   }
   return NextResponse.json({ ok: true });
 }
