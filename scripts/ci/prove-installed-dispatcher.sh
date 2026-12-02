@@ -162,7 +162,10 @@ grep -q 'device_del' "$ROOT/usr/local/sbin/asi-landing-gold-v33.sh"
 grep -q 'gold-v32' "$ROOT/etc/asi/ephemeral-dispatcher.env"
 grep -q 'asi-landing-gold-v33.sh' "$ROOT/etc/asi/ephemeral-dispatcher.env"
 test -f "$ROOT/usr/local/lib/asi/ephemeral-dispatcher.mjs"
+test -f "$ROOT/usr/local/lib/asi/source-development-admission.mjs"
+test -f "$ROOT/usr/local/lib/asi/routine-source-admission-policy.mjs"
 test ! -e "$ROOT/usr/local/sbin/ephemeral-dispatcher.mjs"
+"$REAL_NODE" -e "import('$ROOT/usr/local/lib/asi/ephemeral-dispatcher.mjs').then(m=>{if(!m.pollQueue) throw new Error('missing');}).catch(e=>{console.error(e);process.exit(1)})"
 test "$("$ROOT/usr/local/sbin/asi-ephemeral-dispatcher.sh" module-path)" = "$ROOT/usr/local/lib/asi/ephemeral-dispatcher.mjs"
 grep -q 'flock -n' "$ROOT/usr/local/sbin/asi-ephemeral-dispatcher.sh"
 grep -q 'timeout --signal=TERM --kill-after=' "$ROOT/usr/local/sbin/asi-ephemeral-dispatcher.sh"
@@ -187,7 +190,7 @@ PY
 
 ROOT2=$(mktemp -d)
 mkdir -p "$ROOT2/usr/local/sbin" "$ROOT2/usr/local/lib/asi" "$ROOT2/etc/systemd/system" "$ROOT2/etc/asi"
-for rel in usr/local/sbin/asi-ephemeral-dispatcher.sh usr/local/sbin/asi-gold-v33-adapter.sh usr/local/sbin/asi-landing-gold-v33.sh usr/local/lib/asi/ephemeral-dispatcher.mjs etc/systemd/system/asi-ephemeral-dispatcher.service etc/asi/ephemeral-dispatcher.env; do
+for rel in usr/local/sbin/asi-ephemeral-dispatcher.sh usr/local/sbin/asi-gold-v33-adapter.sh usr/local/sbin/asi-landing-gold-v33.sh usr/local/lib/asi/ephemeral-dispatcher.mjs usr/local/lib/asi/source-development-admission.mjs usr/local/lib/asi/routine-source-admission-policy.mjs etc/systemd/system/asi-ephemeral-dispatcher.service etc/asi/ephemeral-dispatcher.env; do
   printf 'OLD\n' > "$ROOT2/$rel"
 done
 set +e
@@ -195,7 +198,7 @@ ASI_DISPATCHER_FAIL_POINT=after-shell bash "$SRC/install-ephemeral-dispatcher.sh
 partial=$?
 set -e
 test "$partial" -ne 0
-for rel in usr/local/sbin/asi-ephemeral-dispatcher.sh usr/local/sbin/asi-gold-v33-adapter.sh usr/local/sbin/asi-landing-gold-v33.sh usr/local/lib/asi/ephemeral-dispatcher.mjs etc/systemd/system/asi-ephemeral-dispatcher.service etc/asi/ephemeral-dispatcher.env; do
+for rel in usr/local/sbin/asi-ephemeral-dispatcher.sh usr/local/sbin/asi-gold-v33-adapter.sh usr/local/sbin/asi-landing-gold-v33.sh usr/local/lib/asi/ephemeral-dispatcher.mjs usr/local/lib/asi/source-development-admission.mjs usr/local/lib/asi/routine-source-admission-policy.mjs etc/systemd/system/asi-ephemeral-dispatcher.service etc/asi/ephemeral-dispatcher.env; do
   test "$(cat "$ROOT2/$rel")" = OLD
 done
 rm -rf -- "$ROOT2"
