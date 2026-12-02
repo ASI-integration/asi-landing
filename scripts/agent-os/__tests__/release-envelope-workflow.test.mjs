@@ -44,6 +44,23 @@ test('required validate remains aggregate admission, never a source-only green c
   assert.match(jobs['channel-manager-recovery-postgres'], /permissions: \{\}/);
 });
 
+test('third-party fork pull requests stay unexecuted and cannot turn skipped jobs into a green validate',()=>{
+  const gate="github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false)";
+  for(const id of ['source_validation','channel-manager-recovery-postgres']){
+    assert.match(jobs[id],new RegExp(`if: \\$\\{\\{ ${gate.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')} \\}\\}`));
+  }
+  assert.match(jobs.validate,/if: \$\{\{ !cancelled\(\) \}\}/);
+  assert.doesNotMatch(jobs.validate,/head\.repo|workflow_dispatch/);
+  assert.match(jobs.validate,/test "\$SOURCE_RESULT" = success/);
+  assert.match(jobs.validate,/test "\$RECOVERY_RESULT" = success/);
+  const admit=(eventName,repo)=>eventName==='workflow_dispatch'||(repo?.full_name==='ASI-integration/asi-landing'&&repo?.fork===false);
+  assert.equal(admit('workflow_dispatch',null),true);
+  assert.equal(admit('pull_request',{full_name:'ASI-integration/asi-landing',fork:false}),true);
+  assert.equal(admit('pull_request',{full_name:'other/asi-landing',fork:true}),false);
+  assert.equal(admit('pull_request',{full_name:'other/asi-landing',fork:false}),false);
+  assert.equal(admit('pull_request',{full_name:'ASI-integration/asi-landing',fork:true}),false);
+});
+
 test('v0 scope check runs only after source success and checkout',()=>{
   const marker='- name: Validate demo release milestones and PR scope\n';
   const step=jobs.validate.split(marker)[1];
