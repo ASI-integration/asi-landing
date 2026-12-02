@@ -69,7 +69,9 @@ to modify authorization policy.
 `PR Validation` `pull_request` runs only, when governance would set
 `requiredApproval` to `null` and `checkPr` to `SOURCE_DEVELOPMENT_ONLY`, the
 dispatcher may queue the job with `admission: routine-source` (read-only GitHub
-compare + contract at base `main`). This is **not** an owner exception comment,
+compare + contract at base `main`, via leaf
+`routine-source-admission-policy.mjs` — no standing/Engine imports). This is
+**not** an owner exception comment,
 does not enable merge/deploy, does not set `ASI_DISPATCHER_EXECUTE`, and does
 not spend from the P1 ledger. All other events, workflows, governance changes,
 and non-development PRs still require exact-head `ASI-OWNER-APPROVE:*` or remain

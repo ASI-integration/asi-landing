@@ -103,7 +103,11 @@ export function selectJob(runs, activeJobId = null, deniedIds = []) {
     if (!Object.values(WORKFLOW_FILES).includes(run.workflowFile)) continue;
     if (!Number.isSafeInteger(run.workflowId) || run.workflowId !== run.expectedWorkflowId) continue;
     if (typeof run.headSha !== 'string' || run.headSha !== run.exactHead || !SHA.test(run.headSha)) continue;
-    if (run.event === 'pull_request' && !PULL_REQUEST_ADMISSIONS.includes(run.admission)) continue;
+    if (run.event === 'pull_request') {
+      if (!PULL_REQUEST_ADMISSIONS.includes(run.admission)) continue;
+      if (run.admission === 'routine-source' &&
+          run.workflowFile !== WORKFLOW_FILES['PR Validation']) continue;
+    }
     if (run.event === 'workflow_dispatch' && run.admission !== 'default-branch') continue;
     if (!Array.isArray(run.jobs)) return deny('QUEUE_UNVERIFIED');
     for (const job of run.jobs) {

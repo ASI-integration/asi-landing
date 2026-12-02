@@ -78,6 +78,24 @@ test('routine-source admits PR Validation without owner comment', () => {
   }, 20).reason, 'AUTHORIZED_JOB');
 });
 
+test('selectJob rejects routine-source outside PR Validation and authorize agrees', () => {
+  const intakeRun = {
+    id:88, runAttempt:1, name:'Agent Intake Triage', event:'pull_request',
+    repository:'ASI-integration/asi-landing', fork:false,
+    workflowFile:'.github/workflows/agent-intake-triage.yml', workflowId:202, expectedWorkflowId:202,
+    headSha:sha, exactHead:sha, admission:'routine-source',
+    jobs:[job(21, {name:'triage'}, 88)],
+  };
+  assert.equal(selectJob([intakeRun]).boot, false);
+  assert.equal(authorize({
+    repository:'ASI-integration/asi-landing', jobId:21, runId:88, runAttempt:1, jobName:'triage',
+    routeLabel:'asi-88-1-triage', workflowId:202,
+    workflowFile:'.github/workflows/agent-intake-triage.yml',
+    headSha:sha, event:'pull_request', admission:'routine-source',
+    labels:['asi-88-1-triage'],
+  }, 21).reason, 'UNAUTHORIZED_JOB');
+});
+
 test('only an admitted queued job is selected', () => {
   const runs = [
     admitted({id:11, name:'Deploy to VPS', workflowFile:'.github/workflows/deploy.yml'}),
@@ -227,7 +245,7 @@ test('installed dispatcher tree binds sbin to lib and rolls back a partial copy'
   assert.match(source, /sudo -n/);
   const dir = fileURLToPath(new URL('./prove-installed-dispatcher.sh', import.meta.url));
   if (process.platform === 'win32') {
-    const script = `mkdir -p /mnt/hostc\nmountpoint -q /mnt/hostc || mount -t drvfs C: /mnt/hostc\nexport ASI_NODE=/root/node20/bin/node\nexport SRC=/mnt/hostc/ASI/worktrees/landing/pr-687-standing-gate/scripts/ci\nbash "$SRC/prove-installed-dispatcher.sh"\n`;
+    const script = `mkdir -p /mnt/hostc\nmountpoint -q /mnt/hostc || mount -t drvfs C: /mnt/hostc\nSTAGE=$(mktemp -d /tmp/asi-ci-prove.XXXXXX)\ncp -r /mnt/hostc/asi-landing/scripts/ci/. "$STAGE"\nfind "$STAGE" -type f -name '*.sh' -exec sed -i 's/\\r$//' {} +\nexport ASI_NODE=/root/node20/bin/node\nexport SRC="$STAGE"\nbash "$SRC/prove-installed-dispatcher.sh"\n`;
     const wrapped = spawnSync('wsl.exe', ['-d', 'ASI-Strigunov4-Restore', '-u', 'root', '--', 'bash', '-s'], {
       input:script, encoding:'utf8', timeout:120000,
     });
@@ -246,7 +264,7 @@ test('installed dispatcher tree binds sbin to lib and rolls back a partial copy'
 test('real gold v33 run-one admits one routed job and refuses a foreign job', () => {
   const dir = fileURLToPath(new URL('./prove-gold-v33-run-one.sh', import.meta.url));
   if (process.platform === 'win32') {
-    const script = `mkdir -p /mnt/hostc\nmountpoint -q /mnt/hostc || mount -t drvfs C: /mnt/hostc\nexport SRC=/mnt/hostc/ASI/worktrees/landing/pr-687-standing-gate/scripts/ci\nbash "$SRC/prove-gold-v33-run-one.sh"\n`;
+    const script = `mkdir -p /mnt/hostc\nmountpoint -q /mnt/hostc || mount -t drvfs C: /mnt/hostc\nSTAGE=$(mktemp -d /tmp/asi-ci-prove.XXXXXX)\ncp -r /mnt/hostc/asi-landing/scripts/ci/. "$STAGE"\nfind "$STAGE" -type f -name '*.sh' -exec sed -i 's/\\r$//' {} +\nexport SRC="$STAGE"\nbash "$SRC/prove-gold-v33-run-one.sh"\n`;
     const wrapped = spawnSync('wsl.exe', ['-d', 'ASI-Strigunov4-Restore', '-u', 'root', '--', 'bash', '-s'], {
       input:script, encoding:'utf8', timeout:120000,
     });

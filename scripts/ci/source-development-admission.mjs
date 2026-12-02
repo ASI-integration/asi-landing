@@ -1,60 +1,44 @@
 /**
- * Read-only transport mirror of release governance SOURCE_DEVELOPMENT_ONLY.
- * Never grants merge, deploy, EXECUTE, budgets, or standing authority.
+ * Read-only transport mirror of SOURCE_DEVELOPMENT_ONLY admission.
+ * Policy predicates live in routine-source-admission-policy.mjs (leaf, no Engine imports).
  */
-import {CONTRACT, checkPr, requiredApproval} from '../agent-os/check-demo-release.mjs';
+import {CONTRACT, assessRoutineSourcePolicy} from './routine-source-admission-policy.mjs';
 
 const SHA = /^[a-f0-9]{40}$/;
 const REPO = 'ASI-integration/asi-landing';
+
+export {CONTRACT};
 
 function decodeContent(payload) {
   if (!payload || payload.encoding !== 'base64' || typeof payload.content !== 'string') return null;
   return Buffer.from(payload.content.replace(/\n/g, ''), 'base64').toString('utf8');
 }
 
+/**
+ * Fail-closed compare → path inventory (both rename endpoints, no truncation).
+ */
 export function changedPathsFromCompare(compare) {
-  if (!compare || !Array.isArray(compare.files)) return null;
+  if (!compare || compare.truncated === true) return null;
+  if (!Array.isArray(compare.files)) return null;
   const paths = [];
+  const seen = new Set();
   for (const file of compare.files) {
-    const name = file?.filename;
-    if (typeof name !== 'string' || name.startsWith('/') || name.includes('..')) return null;
-    paths.push(name);
+    const names = [];
+    if (typeof file?.filename === 'string') names.push(file.filename);
+    if (typeof file?.previous_filename === 'string') names.push(file.previous_filename);
+    if (names.length === 0) return null;
+    for (const name of names) {
+      if (typeof name !== 'string' || name.startsWith('/') || name.includes('..')) return null;
+      if (seen.has(name)) continue;
+      seen.add(name);
+      paths.push(name);
+    }
   }
   return paths.length > 0 ? paths : null;
 }
 
-export function assessSourceDevelopmentAdmission({
-  contract,
-  changed,
-  prNumber,
-  prBody,
-  headSha,
-  baseHasContract = true,
-}) {
-  if (contract === null || contract === undefined) {
-    return Object.freeze({admit:false, reason:'CONTRACT_MISSING'});
-  }
-  if (!Array.isArray(changed) || changed.length === 0) {
-    return Object.freeze({admit:false, reason:'CHANGE_PATHS_MISSING'});
-  }
-  if (!Number.isSafeInteger(prNumber) || prNumber <= 0 || typeof prBody !== 'string' || !SHA.test(headSha || '')) {
-    return Object.freeze({admit:false, reason:'PR_CONTEXT_INVALID'});
-  }
-  try {
-    const approval = requiredApproval({contract, changed, prNumber, prBody, headSha});
-    if (approval !== null) {
-      return Object.freeze({admit:false, reason:`APPROVAL_REQUIRED:${approval}`});
-    }
-    const gate = checkPr({
-      contract, changed, prNumber, prBody, headSha, baseHasContract, ownerApproval:false,
-    });
-    if (gate.status !== 'SOURCE_DEVELOPMENT_ONLY' || gate.authority !== 'NONE') {
-      return Object.freeze({admit:false, reason:gate.status || 'NOT_SOURCE_DEVELOPMENT'});
-    }
-    return Object.freeze({admit:true, reason:'ROUTINE_SOURCE', admission:'routine-source', gate});
-  } catch (error) {
-    return Object.freeze({admit:false, reason:error?.message || 'ASSESSMENT_FAILED'});
-  }
+export function assessSourceDevelopmentAdmission(input) {
+  return assessRoutineSourcePolicy(input);
 }
 
 /**
@@ -89,7 +73,7 @@ export function assessRoutineSourceFromGithub(api, repo, prNumber, headSha) {
   } catch {
     return Object.freeze({admit:false, reason:'CONTRACT_READ_FAILED'});
   }
-  return assessSourceDevelopmentAdmission({
+  return assessRoutineSourcePolicy({
     contract,
     changed,
     prNumber,
