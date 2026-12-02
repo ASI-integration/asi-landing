@@ -135,7 +135,7 @@ describe('RU-DESIGN-FINAL acceptance', () => {
     expect(home).toContain('RuCommercialTimeline');
     expect(home).toContain('Без оплаты на старте');
     expect(home).toContain('14 дней');
-    expect(home).toContain('Работы бесплатно');
+    expect(home).toContain('бесплатно подключаем');
     expect(home).not.toContain('Оплата пилота');
     expect(home).not.toContain('Платный MVP');
     expect(home).not.toContain('1 объект · 1 месяц');
