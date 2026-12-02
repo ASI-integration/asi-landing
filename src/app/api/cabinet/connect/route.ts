@@ -8,8 +8,8 @@ import { LEGAL_ACCEPTANCE_REQUIRED_CODE, hasCurrentRuLegalAcceptance } from '@/l
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-async function requireOwner() {
-  const auth = await requireCabinetSession();
+async function requireOwner(options?: Parameters<typeof requireCabinetSession>[0]) {
+  const auth = await requireCabinetSession(options);
   if ('error' in auth) return auth;
   const { data, error } = await supabase.from('account_members').select('account_id')
     .eq('user_id', auth.session.userId).in('role', ['owner', 'manager'])
@@ -31,7 +31,7 @@ export async function GET() {
 
 export async function POST(req: Request) {
   try {
-    const auth = await requireOwner();
+    const auth = await requireOwner({ requireVerifiedEmail: true });
     if ('error' in auth) return auth.error;
     if (!(await hasCurrentRuLegalAcceptance(auth.accountId))) {
       return NextResponse.json(

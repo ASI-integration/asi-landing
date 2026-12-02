@@ -5,6 +5,12 @@ import { readResponseJson } from '@/lib/safeResponseJson';
 
 type Session = {
   user: { id: string; email: string };
+  auth?: {
+    emailVerified: boolean;
+    fullAccess: boolean;
+    identities: { provider: string; linkedAt: string }[];
+    loginProviders?: { id: string; labelRu: string; enabled: boolean }[];
+  } | null;
   subscription: { status: string } | null;
   account: {
     id: string;
@@ -43,6 +49,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       const res = await fetch('/api/auth/session');
       const data = await readResponseJson(res, {
         user: null as Session['user'] | null,
+        auth: null as Session['auth'] | null,
         subscription: null as Session['subscription'] | null,
         account: null as Session['account'] | null,
         ruCommercialPilot: null as Session['ruCommercialPilot'],
@@ -52,6 +59,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       if (data.user) {
         setSession({
           user: data.user,
+          auth: data.auth ?? null,
           subscription: data.subscription,
           account: data.account ?? null,
           ruCommercialPilot: data.ruCommercialPilot ?? null,

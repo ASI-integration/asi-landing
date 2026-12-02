@@ -1,12 +1,13 @@
 import { getIsRuHost } from '@/lib/getIsRuHost';
 import { NextResponse } from 'next/server';
-import { OAuth2Client } from 'google-auth-library';
-import bcrypt from 'bcryptjs';
-import crypto from 'crypto';
-import { supabase } from '@/lib/supabase';
 import { getSession } from '@/lib/auth';
 import { getGoogleOAuthRedirectUri, safeAuthRedirectPath } from '@/lib/auth/app-url';
 import { ensureAccountForUser } from '@/lib/accounts';
+import { reserveAuthAttempt } from '@/lib/auth/rate-limit';
+import { clientIpFromRequest } from '@/lib/auth/request-ip';
+import { bindSessionToUser } from '@/lib/auth/session-bindings';
+import { linkGoogleToSessionUser, resolveGoogleSignIn } from '@/lib/auth/google-oauth';
+import { verifyGoogleIdToken } from '@/lib/auth/verify-google-id-token';
 
 export const runtime = 'nodejs';
 
@@ -35,21 +36,17 @@ async function exchangeCodeForTokens(opts: {
     }).toString(),
   });
 
-  const data = (await res.json().catch(() => ({}))) as any;
+  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   if (!res.ok) {
     const msg =
-      typeof data?.error_description === 'string'
+      typeof data.error_description === 'string'
         ? data.error_description
-        : typeof data?.error === 'string'
+        : typeof data.error === 'string'
           ? data.error
           : 'token_exchange_failed';
     throw new Error(msg);
   }
   return data as { id_token?: string };
-}
-
-function randomPassword(): string {
-  return crypto.randomBytes(24).toString('base64').replace(/[+/=]/g, '').slice(0, 24);
 }
 
 export async function GET(req: Request) {
@@ -69,19 +66,6 @@ export async function GET(req: Request) {
     return NextResponse.redirect(u);
   };
 
-  console.info('[GoogleOAuth][callback] request', {
-    path: url.pathname,
-    hasCode: Boolean(code),
-    hasState: Boolean(state),
-    origin,
-    xfProto: req.headers.get('x-forwarded-proto'),
-    xfHost: req.headers.get('x-forwarded-host'),
-    host: req.headers.get('host'),
-    referer: req.headers.get('referer'),
-    userAgent: req.headers.get('user-agent'),
-    hasCookieHeader: Boolean(req.headers.get('cookie')),
-  });
-
   if (!code || !state) return fail('missing_params');
 
   const clientId = (process.env.GOOGLE_CLIENT_ID || process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || '').trim();
@@ -89,20 +73,20 @@ export async function GET(req: Request) {
   if (!clientId || !clientSecret) return fail('not_configured');
 
   const session = await getSession();
-  console.info('[GoogleOAuth][callback] session pre-check', {
-    hasUserId: Boolean(session.userId),
-    hasExpectedState: Boolean(session.googleOauthState),
-  });
-
   const expectedState = session.googleOauthState;
   const plan = session.googleOauthPlan;
+  const linkMode = session.googleOauthLink === '1';
   redirectPath = safeAuthRedirectPath(session.googleOauthRedirect);
   session.googleOauthState = undefined;
   session.googleOauthPlan = undefined;
   session.googleOauthRedirect = undefined;
+  session.googleOauthLink = undefined;
   await session.save();
 
   if (!expectedState || expectedState !== state) return fail('bad_state');
+
+  const rate = await reserveAuthAttempt('google', `callback:${clientIpFromRequest(req)}`);
+  if (!rate.allowed) return fail('rate_limited');
 
   try {
     const tokenResp = await exchangeCodeForTokens({
@@ -114,55 +98,24 @@ export async function GET(req: Request) {
     const idToken = (tokenResp.id_token || '').trim();
     if (!idToken) return fail('no_id_token');
 
-    const client = new OAuth2Client(clientId);
-    const ticket = await client.verifyIdToken({ idToken, audience: clientId });
-    const payload = ticket.getPayload();
-    const aud = payload?.aud;
-    if (aud && aud !== clientId) return fail('aud_mismatch');
+    const profile = await verifyGoogleIdToken(idToken);
 
-    const email = payload?.email?.toLowerCase();
-    if (!email) return fail('email_missing');
-
-    const { data: existing, error: lookupErr } = await supabase
-      .from('users')
-      .select('id, email')
-      .eq('email', email)
-      .maybeSingle();
-    if (lookupErr) throw lookupErr;
-
-    let userId = existing?.id as string | undefined;
-    if (!userId) {
-      const passwordHash = await bcrypt.hash(randomPassword(), 10);
-      const { data: created, error: createErr } = await supabase
-        .from('users')
-        .insert({ email, password_hash: passwordHash })
-        .select('id, email')
-        .single();
-      if (createErr) throw createErr;
-      userId = created.id;
-
-      // Registration never starts the pilot clock.
+    if (linkMode) {
+      if (!session.userId) return fail('link_requires_login');
+      const link = await linkGoogleToSessionUser(session.userId, profile);
+      if (!link.ok) return fail(link.code === 'GOOGLE_ALREADY_LINKED' ? 'google_already_linked' : 'google_sub_conflict');
+      return NextResponse.redirect(new URL(redirectPath || '/dashboard/settings', origin));
     }
 
-    session.userId = userId!;
-    session.email = email;
-    await session.save();
+    const resolved = await resolveGoogleSignIn(profile);
+    if (resolved.status !== 'login') return fail('google_legacy_recovery');
 
-    console.info('[GoogleOAuth][callback] session created', {
-      userId,
-      email,
-      hasCookieHeaderAfterSave: Boolean(req.headers.get('cookie')),
-    });
+    await bindSessionToUser(session, resolved.userId, resolved.email);
 
     await ensureAccountForUser(
-      { userId: userId!, email, selectedPlan: plan, ...(await getIsRuHost() ? { ruCommercial: true } : { deferTrial: true }) }
+      { userId: resolved.userId, email: resolved.email, selectedPlan: plan, ...(await getIsRuHost() ? { ruCommercial: true } : { deferTrial: true }) }
     );
 
-    console.info('[GoogleOAuth][callback] redirecting to dashboard', {
-      userId,
-      hasCookieHeader: Boolean(req.headers.get('cookie')),
-      redirectPath,
-    });
     return NextResponse.redirect(new URL(redirectPath, origin));
   } catch (err) {
     console.error('[GoogleOAuth][callback]', err);

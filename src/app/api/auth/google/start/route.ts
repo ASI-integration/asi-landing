@@ -50,14 +50,16 @@ export async function GET(req: Request) {
   const origin = getRequestOrigin(req);
   const state = crypto.randomBytes(16).toString('hex');
 
+  const link = new URL(req.url).searchParams.get('link') === '1';
   const session = await getSession();
-  if (session.userId) {
+  if (session.userId && !link) {
     if (debug) console.info('[GoogleOAuth][start] session exists; redirecting', { userId: session.userId, redirectPath });
     return NextResponse.redirect(new URL(redirectPath, origin));
   }
   session.googleOauthState = state;
   session.googleOauthPlan = plan;
   session.googleOauthRedirect = redirectPath;
+  session.googleOauthLink = link ? '1' : undefined;
   await session.save();
 
   const url = googleAuthUrl({

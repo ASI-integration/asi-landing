@@ -5,8 +5,17 @@ import { supabase } from '@/lib/supabase';
 import { isCrmOperatorEmail, isOpsAdminEmail } from '@/lib/crm/access';
 import { isDevelopmentOwnerEmail } from '@/lib/development/access';
 import { getIsRuHost } from '@/lib/getIsRuHost';
+import { validateSessionUser } from '@/lib/auth/credentials';
+import { listIdentitiesForUser } from '@/lib/auth/identities';
+import { listAuthLoginProviders } from '@/lib/auth/oauth-providers';
 
-const emptySessionPayload = { user: null, subscription: null, account: null, ruCommercialPilot: null };
+const emptySessionPayload = {
+  user: null,
+  subscription: null,
+  account: null,
+  ruCommercialPilot: null,
+  auth: null as null,
+};
 
 export async function GET() {
   const cookieHeader = headers().get('cookie') || '';
@@ -28,8 +37,22 @@ export async function GET() {
     hasUserId: Boolean(session.userId),
   });
   if (!session.userId) {
-    return NextResponse.json({ user: null, subscription: null, account: null, ruCommercialPilot: null });
+    return NextResponse.json({
+      ...emptySessionPayload,
+      auth: { loginProviders: listAuthLoginProviders() },
+    });
   }
+
+  const validated = await validateSessionUser(session);
+  if (!validated) {
+    session.destroy();
+    return NextResponse.json({
+      ...emptySessionPayload,
+      auth: { loginProviders: listAuthLoginProviders() },
+    });
+  }
+
+  const identities = await listIdentitiesForUser(validated.user.id);
 
   const { data: sub } = await supabase
     .from('subscriptions')
@@ -50,7 +73,6 @@ export async function GET() {
     account = membership?.accounts ?? null;
     accountId = (membership?.account_id as string | undefined) ?? null;
   } catch (e) {
-    // If the multitenant account layer isn't deployed yet, don't break the entire session endpoint.
     console.warn('[Session] account lookup failed; returning account=null', e);
     account = null;
   }
@@ -82,5 +104,11 @@ export async function GET() {
     isCrmOperator: isCrmOperatorEmail(session.email),
     isOpsAdmin: isOpsAdminEmail(session.email),
     isDevelopmentOwner: isDevelopmentOwnerEmail(session.email),
+    auth: {
+      emailVerified: validated.emailVerified,
+      fullAccess: validated.fullAccess,
+      identities: identities.map((row) => ({ provider: row.provider, linkedAt: row.created_at })),
+      loginProviders: listAuthLoginProviders(),
+    },
   });
 }

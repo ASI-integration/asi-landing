@@ -15,6 +15,13 @@ export function DashboardAuthGuard({ children }: { children: React.ReactNode }) 
       const query = typeof window !== 'undefined' ? window.location.search.replace(/^\?/, '') : '';
       const redirect = `${pathname || '/dashboard'}${query ? `?${query}` : ''}`;
       router.replace(`/connect?redirect=${encodeURIComponent(redirect)}`);
+      return;
+    }
+    const pendingEmail =
+      session.auth && session.auth.emailVerified === false && session.auth.fullAccess === false;
+    const allowedPendingPaths = ['/dashboard/pending-verification', '/dashboard/settings'];
+    if (pendingEmail && pathname && !allowedPendingPaths.includes(pathname)) {
+      router.replace('/dashboard/pending-verification');
     }
   }, [session, loading, router, pathname]);
 

@@ -1,6 +1,7 @@
 'use client';
 
 import { useSession } from '@/contexts/SessionContext';
+import { AccountSecuritySettings } from '@/components/dashboard/AccountSecuritySettings';
 
 export default function SettingsPage() {
   const { session } = useSession();
@@ -17,7 +18,6 @@ export default function SettingsPage() {
         </p>
       </header>
 
-      {/* Account info — read-only for now */}
       <section className="bg-white rounded-xl border border-slate-200 p-7">
         <h2 className="text-xl font-bold text-slate-900">Аккаунт</h2>
         <div className="mt-5 space-y-4">
@@ -36,14 +36,11 @@ export default function SettingsPage() {
         </div>
       </section>
 
-      {/* Sections coming later */}
+      <AccountSecuritySettings />
+
       <section className="bg-slate-50 rounded-xl border border-slate-200 p-7">
         <h2 className="text-lg font-bold text-slate-900">Скоро в этом разделе</h2>
         <ul className="mt-4 space-y-3 text-base text-slate-600 leading-relaxed">
-          <li className="flex gap-3">
-            <span className="shrink-0 mt-1 w-1.5 h-1.5 rounded-full bg-slate-400 inline-block" />
-            <span>Управление паролем и данными аккаунта</span>
-          </li>
           <li className="flex gap-3">
             <span className="shrink-0 mt-1 w-1.5 h-1.5 rounded-full bg-slate-400 inline-block" />
             <span>Настройка рабочего пространства и названия компании</span>

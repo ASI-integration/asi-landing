@@ -5,10 +5,13 @@ import { resolveSessionCookieDomain } from '@/lib/auth/app-url';
 export type SessionData = {
   userId: string;
   email: string;
+  /** Must match users.session_generation; mismatch invalidates iron-session ticket. */
+  sessionGeneration?: number;
   // OAuth transient state (must not be relied on long-term)
   googleOauthState?: string;
   googleOauthPlan?: unknown;
   googleOauthRedirect?: string;
+  googleOauthLink?: '1';
 };
 
 export function getSessionCookieOptions(

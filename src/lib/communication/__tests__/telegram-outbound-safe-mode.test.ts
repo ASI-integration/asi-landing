@@ -12,6 +12,7 @@ import {
 describe('telegram-outbound-safe-mode', () => {
   beforeEach(() => {
     vi.unstubAllEnvs();
+    delete process.env.ASI_SYNTHETIC_NO_SEND;
   });
 
   afterEach(() => {
@@ -22,6 +23,11 @@ describe('telegram-outbound-safe-mode', () => {
     expect(DEFAULT_PROTECTED_TELEGRAM_CHAT_IDS).toContain('931919812');
     expect(isProtectedOwnerChatId(931919812)).toBe(true);
     expect(isProtectedOwnerChatId('920001')).toBe(false);
+  });
+
+  it('honors ASI_SYNTHETIC_NO_SEND for all outbound', () => {
+    vi.stubEnv('ASI_SYNTHETIC_NO_SEND', 'YES');
+    expect(shouldSuppressTelegramOutbound('920001')).toBe(true);
   });
 
   it('honors DRY_RUN_TELEGRAM_OUTBOUND for outbound dry run', () => {

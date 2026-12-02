@@ -132,6 +132,9 @@ export default function OnboardingPageContent({ rental = false }: { rental?: boo
       setError('Не удалось подтвердить вход через Google. Попробуйте ещё раз.');
     } else if (googleErrorParam === 'missing_params') {
       setError('Не удалось начать вход через Google. Попробуйте ещё раз.');
+    } else if (googleErrorParam === 'email_exists_need_login') {
+      setError('Этот email уже зарегистрирован. Войдите по паролю и привяжите Google в настройках кабинета.');
+      setMode('login');
     } else {
       setError('Вход через Google не удался. Используйте email.');
     }
@@ -295,15 +298,32 @@ export default function OnboardingPageContent({ rental = false }: { rental?: boo
       const res = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: email.trim(), password, plan: rental ? undefined : selectedPlanValue, debug: debugGoogle }),
+        body: JSON.stringify({ email: email.trim(), password, plan: rental ? undefined : selectedPlanValue }),
       });
-      const data = await readResponseJson(res, {} as { error?: string; message?: string });
+      const data = await readResponseJson(
+        res,
+        {} as {
+          error?: string;
+          message?: string;
+          emailVerificationRequired?: boolean;
+          syntheticVerifyPath?: string;
+          emailVerified?: boolean;
+        },
+      );
       if (!res.ok) {
         const msg =
           (data && typeof data.message === 'string' && data.message.trim()) ||
           (data && typeof data.error === 'string' && data.error.trim()) ||
           'Ошибка авторизации.';
         setError(rental && res.status === 401 ? 'Неверный email или пароль.' : rental && !data.message ? 'Не удалось войти. Проверьте данные и попробуйте ещё раз.' : msg);
+        return;
+      }
+      if (mode === 'signup' && data.emailVerificationRequired) {
+        router.push('/ru/auth/check-email');
+        return;
+      }
+      if (mode === 'login' && data.emailVerified === false) {
+        router.push('/dashboard/pending-verification');
         return;
       }
       router.push(afterAuthRedirect);
@@ -513,13 +533,13 @@ export default function OnboardingPageContent({ rental = false }: { rental?: boo
                     id="connect-password"
                     name="password"
                     autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
-                    minLength={mode === 'signup' ? 6 : undefined}
+                    minLength={mode === 'signup' ? 8 : undefined}
                     required
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     type="password"
                     className="mt-1 w-full px-4 py-3 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                    placeholder="Минимум 6 символов"
+                    placeholder="Минимум 8 символов"
                     disabled={loading}
                   />
                 </div>
@@ -530,6 +550,13 @@ export default function OnboardingPageContent({ rental = false }: { rental?: boo
                 >
                   {loading ? 'Подождите…' : mode === 'signup' ? (rental ? 'Создать кабинет и продолжить →' : 'Создать аккаунт и начать тест') : 'Войти и продолжить →'}
                 </button>
+                {mode === 'login' ? (
+                  <p className="text-center text-sm text-slate-600">
+                    <a href="/ru/auth/forgot-password" className="underline hover:text-slate-900">
+                      Забыли пароль?
+                    </a>
+                  </p>
+                ) : null}
               </form>
             </div>
           </div>

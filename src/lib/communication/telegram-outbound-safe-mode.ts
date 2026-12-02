@@ -45,6 +45,7 @@ export function shouldSuppressTelegramOutbound(
   chatId: string | number | null | undefined,
   options?: TelegramOutboundSuppressOptions,
 ): boolean {
+  if (process.env.ASI_SYNTHETIC_NO_SEND === 'YES') return true;
   if (isTelegramOutboundDryRun()) return true;
   if (
     options?.syntheticInbound &&

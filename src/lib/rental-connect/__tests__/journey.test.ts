@@ -7,7 +7,7 @@ const fixture = vi.hoisted(() => ({
   failTable: '',
   ruHost: true,
   noLifecycleColumn: true,
-  session: { userId: '', email: '', googleOauthState: undefined as string | undefined, googleOauthPlan: undefined as unknown, googleOauthRedirect: undefined as string | undefined, save: vi.fn(async () => {}) },
+  session: { userId: '', email: '', sessionGeneration: 1, googleOauthState: undefined as string | undefined, googleOauthPlan: undefined as unknown, googleOauthRedirect: undefined as string | undefined, save: vi.fn(async () => {}) },
 }));
 
 vi.mock('@/lib/getIsRuHost', () => ({ getIsRuHost: async () => fixture.ruHost }));
@@ -19,7 +19,20 @@ vi.mock('@/lib/ru-legal', () => ({
   LEGAL_ACCEPTANCE_REQUIRED_CODE: 'LEGAL_ACCEPTANCE_REQUIRED',
   hasCurrentRuLegalAcceptance: async () => true,
 }));
-vi.mock('google-auth-library', () => ({ OAuth2Client: class { async verifyIdToken() { return { getPayload: () => ({ email: 'oauth@example.test', aud: 'fixture-client' }) }; } } }));
+vi.mock('google-auth-library', () => ({
+  OAuth2Client: class {
+    async verifyIdToken() {
+      return {
+        getPayload: () => ({
+          email: 'oauth@example.test',
+          aud: 'fixture-client',
+          sub: 'google-sub-fixture-691',
+          email_verified: true,
+        }),
+      };
+    }
+  },
+}));
 
 // In-memory Data API boundary: real route, password hashing, account service,
 // onboarding service and RU lifecycle execute; no remote DB, email or Telegram calls.
@@ -70,6 +83,7 @@ vi.mock('@/lib/pilot-readiness/repository', () => ({
   getPilotReadinessForProperty: async () => ({ ready: false, checks: [{ id: 'operator', labelRu: 'Проверка ASI', ok: false }] }),
 }));
 
+import { resetAuthRateLimitForTests } from '@/lib/auth/rate-limit';
 import { POST as signup } from '@/app/api/auth/signup/route';
 import { POST as legacyOnboarding } from '@/app/api/auth/onboarding/route';
 import { POST as login } from '@/app/api/auth/login/route';
@@ -90,8 +104,11 @@ async function prepare() { await createOwner(); await saveManager(); await save(
 
 beforeEach(() => {
   fixture.rows = {}; fixture.failTable = ''; fixture.ruHost = true; fixture.noLifecycleColumn = true;
-  Object.assign(fixture.session, { userId: '', email: '', googleOauthState: undefined, googleOauthPlan: undefined, googleOauthRedirect: undefined });
+  Object.assign(fixture.session, { userId: '', email: '', sessionGeneration: 1, googleOauthState: undefined, googleOauthPlan: undefined, googleOauthRedirect: undefined });
   vi.clearAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs();
+  vi.stubEnv('ASI_AUTH_SKIP_EMAIL_VERIFICATION', 'YES');
+  vi.stubEnv('ASI_SYNTHETIC_NO_SEND', 'YES');
+  resetAuthRateLimitForTests();
 });
 
 describe('RU connection route and persistence contracts', () => {
