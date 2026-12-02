@@ -31,9 +31,9 @@ describe('RU-02/RU-03 closed-beta spine + pilot boundary', () => {
     expect(home).toContain('id="pilot-form"');
     expect(home).toContain('RuCommercialTimeline');
     expect(home).toContain('Без оплаты на старте');
-    expect(home).not.toMatch(/COMMUNICATION_PILOT_PRICE_RUB|12 месяцев|Стригунова/);
-    expect(home).not.toContain('RU_LOCATION_CHECK_HREF');
-    expect(home).not.toContain('Оценка локации — отдельный инструмент');
+    expect(home).not.toContain('COMMUNICATION_PILOT_PRICE_RUB');
+    expect(home).toContain('location-precheck');
+    expect(home).toContain('Анализ локации до вложения денег');
   });
 
   it('routes RU acquisition and login CTAs to /ru/connect without moving Пилот or legal/location', () => {
@@ -45,7 +45,7 @@ describe('RU-02/RU-03 closed-beta spine + pilot boundary', () => {
     const mobile = header.slice(header.indexOf('{open ? ('));
 
     expect(header).toContain("href: RU_CONNECT_HREF");
-    expect(header).toContain("label: 'Войти / подключить'");
+    expect(header).toContain("label: 'Подключиться'");
     expect(header).not.toContain("href: '/ru/early-access'");
     expect(desktop).toContain('href={RU_CONNECT_HREF}');
     expect(desktop).toContain('Войти');
@@ -59,10 +59,8 @@ describe('RU-02/RU-03 closed-beta spine + pilot boundary', () => {
     expect(how).not.toContain("PILOT_HREF = '/ru/early-access'");
 
     const home = readSrc('src/app/ru/page.tsx');
-    expect(home.match(/href=\{RU_SPECIAL_OFFER_HREF\}/g) ?? []).toHaveLength(3);
-    expect(home).toContain("href: '/ru#special-offer'");
-    expect(home).toContain('testId="continue-connection"');
-    expect(home).toContain("primaryCta={{ href: RU_CONNECT_HREF, label: 'Войти / подключить' }}");
+    expect(home).toContain('`/ru${RU_SPECIAL_OFFER_HREF}`');
+    expect(home).toContain("primaryCta={{ href: RU_CONNECT_HREF, label: 'Подключиться' }}");
 
     expect(ruNavMainLinks).toContainEqual({ href: '/ru/early-access', label: 'Пилот' });
     expect(ruNavMainLinks.map((link) => link.href)).toEqual([
@@ -100,7 +98,7 @@ describe('RU-02/RU-03 closed-beta spine + pilot boundary', () => {
     expect(header).toContain('ruNavMainLinks');
     expect(header).not.toMatch(/href=["']\/pilot["']/);
     expect(header).toMatch(/Login remains utility/i);
-    expect(header).toContain("label: 'Войти / подключить'");
+    expect(header).toContain("label: 'Подключиться'");
     expect(header).toContain('href: RU_CONNECT_HREF');
     expect(header).not.toContain("href: '/ru/early-access'");
     expect(header).not.toContain('href="/login"');
@@ -124,7 +122,7 @@ describe('RU-02/RU-03 closed-beta spine + pilot boundary', () => {
 
   it('keeps current pilot and future scope explicit on supporting RU pages', () => {
     const how = readSrc('src/app/ru/how-it-works/page.tsx');
-    expect(how).toContain('Подключить объект бесплатно');
+    expect(how).toContain('Подключиться');
     expect(how).toContain('RU_CONNECT_HREF');
     expect(how).not.toContain("PILOT_HREF = '/ru/early-access'");
     expect(how).toContain('Подключение и настройка — 0');

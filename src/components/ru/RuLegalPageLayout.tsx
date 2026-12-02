@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
-import { BrandEyebrow, BrandGoldRule, BrandHeadline, BrandLogoMark } from '@/components/brand';
+import { BrandEyebrow, BrandGoldRule, BrandHeadline } from '@/components/brand';
+import { RuBrandHomeLink } from '@/components/ru/RuBrandHomeLink';
 import { RuBottomQuickLinks } from '@/components/ru/RuBottomQuickLinks';
 import { RuComplianceFooter } from '@/components/ru/RuComplianceFooter';
 import { RuPublicNavHeader } from '@/components/ru/RuPublicNavHeader';
@@ -40,9 +41,8 @@ export function RuLegalPageLayout({
 
       <main className="flex-1 w-full px-5 sm:px-8 py-12 sm:py-16 print:px-0 print:py-0">
         <div className={`mx-auto ${wide ? 'max-w-5xl' : 'max-w-4xl'}`}>
-          <div className="flex items-center gap-3 mb-6">
-            <BrandLogoMark size={28} />
-            <span className="font-serif text-lg text-asi-navy">ASI</span>
+          <div className="mb-6">
+            <RuBrandHomeLink size={28} label="ASI Global" />
           </div>
 
           <BrandEyebrow>ASI · документы и условия</BrandEyebrow>

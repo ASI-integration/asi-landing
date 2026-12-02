@@ -14,6 +14,7 @@ describe('RU owner connection journey — approved 2026-09-21', () => {
     expect(html).toContain('ASI сама ведёт рутину ваших объектов. От и до.');
     const sections = [
       'coordination',
+      'location-precheck',
       'quick-connect-1',
       'how-it-works',
       'quick-connect-2',
@@ -26,7 +27,7 @@ describe('RU owner connection journey — approved 2026-09-21', () => {
     expect(positions.every((position) => position > 0)).toBe(true);
     expect(positions).toEqual([...positions].sort((a, b) => a - b));
 
-    const steps = html.slice(html.indexOf('id="how-it-works"'), html.indexOf('id="quick-connect-2"'));
+    const steps = html.slice(html.indexOf('id="how-it-works"'), html.indexOf('id="one-day-with-asi"'));
     expect(steps.match(/<h3/g)).toHaveLength(4);
     expect(steps).toContain('Bnovo');
     expect(steps).toContain('RealtyCalendar');
@@ -63,7 +64,8 @@ describe('RU owner connection journey — approved 2026-09-21', () => {
     expect(html).toContain('id="special-offer"');
     expect(html).not.toContain('id="pricing"');
     expect(html).not.toContain('href="/ru#pricing"');
-    expect(html).toContain('Войти / подключить');
+    expect(html).toContain('ПОДКЛЮЧИТЬСЯ');
+    expect(html).toContain('Подключиться');
     expect(html).not.toContain('href="/dashboard');
   });
 
@@ -73,10 +75,13 @@ describe('RU owner connection journey — approved 2026-09-21', () => {
       'Условия для сообщества Ярослава Стригунова',
       '0 ₽',
       '14 дней',
-      '1 000 ₽/объект',
+      '1 000 ₽/мес',
       '12 месяцев',
       'Никакого автоматического перехода на оплату',
+      'Без автоматических списаний',
       'полной готовности объекта',
+      'Анализ локации до вложения денег',
+      'Один день с ASI',
     ])
       expect(html).toContain(term);
   });
@@ -85,8 +90,8 @@ describe('RU owner connection journey — approved 2026-09-21', () => {
     const html = render();
     expect(html).toContain('Сейчас — пилот');
     expect(html).toContain('Система сама ведёт повторяемую работу объекта');
-    expect(html).toContain('не публикуется на площадках автоматически');
-    expect(html).toContain('система сразу передаёт диалог вам');
+    expect(html).toContain('в следующих релизах');
+    expect(html).toContain('передаёт человеку ситуации, где нужно решение');
     expect(html).toContain('Как это выглядит на практике');
     expect(html).not.toContain('id="guest-communication"');
     expect(html).not.toContain('id="principle"');
@@ -99,7 +104,7 @@ describe('RU owner connection journey — approved 2026-09-21', () => {
   it('links the pilot capabilities to the ASI Global ecosystem roadmap', () => {
     const html = render();
     const capabilities = html.slice(html.indexOf('id="capabilities"'), html.indexOf('id="special-offer"'));
-    for (const title of ['Ответы гостям', 'Готовность перед заездом', 'Рекомендация цены']) {
+    for (const title of ['Анализ локации', 'Коммуникации с гостями', 'Управление бронированиями']) {
       expect(capabilities).toContain(title);
     }
     expect(capabilities).toContain('href="/ru/capabilities"');
