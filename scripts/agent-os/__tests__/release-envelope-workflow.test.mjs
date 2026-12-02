@@ -29,13 +29,19 @@ test('required validate remains aggregate admission, never a source-only green c
   assert.doesNotMatch(jobs.source_validation,/check-demo-release.mjs --ci/);
   assert.doesNotMatch(jobs.validate,/continue-on-error|\|\| true/);
   assert.match(jobs.source_validation,/timeout-minutes: 45\n/);
-  assert.match(jobs.source_validation, /name: source_validation\n    runs-on: asi-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}-source_validation\n/);
+  assert.match(jobs.validate, /timeout-minutes: 5\n/);
+  assert.match(jobs['channel-manager-recovery-postgres'], /timeout-minutes: 20\n/);
+  assert.match(jobs.source_validation, /name: source_validation\n    runs-on: ubuntu-24\.04\n/);
   assert.match(jobs.validate, /name: validate\n/);
-  assert.match(jobs.validate, /runs-on: asi-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}-validate\n/);
-  assert.match(jobs['channel-manager-recovery-postgres'], /name: channel-manager-recovery-postgres\n    runs-on: asi-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}-channel-manager-recovery-postgres\n/);
+  assert.match(jobs.validate, /runs-on: ubuntu-24\.04\n/);
+  assert.match(jobs['channel-manager-recovery-postgres'], /name: channel-manager-recovery-postgres\n    runs-on: ubuntu-24\.04\n/);
   assert.doesNotMatch(workflow, /github\.job/);
-  assert.doesNotMatch(workflow, /runs-on:.*self-hosted/);
-  assert.match(jobs.source_validation,/timeout --signal=TERM --kill-after=30s 3300/);
+  assert.doesNotMatch(workflow, /runs-on:.*self-hosted|runs-on:.*asi-|pull_request_target|secrets\./);
+  assert.doesNotMatch(workflow, /^    environment:/m);
+  assert.match(jobs.source_validation, /test "\$RUNNER_ENVIRONMENT" = github-hosted/);
+  assert.match(jobs.validate, /test "\$RUNNER_ENVIRONMENT" = github-hosted/);
+  assert.match(jobs['channel-manager-recovery-postgres'], /test "\$RUNNER_ENVIRONMENT" = github-hosted/);
+  assert.match(jobs['channel-manager-recovery-postgres'], /permissions: \{\}/);
 });
 
 test('v0 scope check runs only after source success and checkout',()=>{
@@ -49,7 +55,7 @@ test('v0 scope check runs only after source success and checkout',()=>{
 });
 
 test('aggregate dependency guard rejects failure, cancellation, skipped and unknown results',()=>{
-  const script=jobs.validate.match(/run: \|\n([\s\S]*?)(?=      - name: Checkout)/)[1]
+  const script=jobs.validate.match(/name: Require successful source jobs\n[\s\S]*?run: \|\n([\s\S]*?)(?=      - name:)/)[1]
     .split('\n').map(s=>s.replace(/^          /,'')).join('\n');
   for(const source of ['success','failure','cancelled','skipped','']){
     for(const recovery of ['success','failure','cancelled','skipped','']){
