@@ -6,6 +6,12 @@ import { getSession } from '@/lib/auth';
 import { sendTelegramMessage } from '@/lib/telegram';
 import { ensureAccountForUser } from '@/lib/accounts';
 import { readRequestJson } from '@/lib/safeRequestJson';
+import { reserveAuthAttempt } from '@/lib/auth/rate-limit';
+import { issueAuthEmailToken } from '@/lib/auth/email-tokens';
+import { dispatchAuthTransactionalEmail } from '@/lib/auth/transactional-email';
+import { bindSessionToUser } from '@/lib/auth/session-bindings';
+import { requiresEmailVerification } from '@/lib/auth/access-policy';
+import { guardExternalEffect } from '@/lib/safety/no-external-effects';
 
 export const runtime = 'nodejs';
 
@@ -29,19 +35,27 @@ export async function POST(req: Request) {
         { status: 400 }
       );
     }
-    if (password.length < 6) {
+    if (password.length < 8) {
       return NextResponse.json(
-        { error: 'WEAK_PASSWORD', message: 'Пароль должен быть минимум 6 символов.' },
+        { error: 'WEAK_PASSWORD', message: 'Пароль должен быть не короче 8 символов.' },
         { status: 400 }
       );
     }
 
     const emailLower = email.trim().toLowerCase();
+    const rate = reserveAuthAttempt('signup', `ip:${req.headers.get('x-forwarded-for') || 'local'}:${emailLower}`);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { error: 'RATE_LIMITED', message: 'Слишком много попыток. Попробуйте позже.' },
+        { status: 429, headers: { 'Retry-After': String(rate.retryAfterSeconds) } },
+      );
+    }
+
     const passwordHash = await bcrypt.hash(password, 10);
 
     const { data: user, error: userError } = await supabase
       .from('users')
-      .insert({ email: emailLower, password_hash: passwordHash })
+      .insert({ email: emailLower, password_hash: passwordHash, email_verified_at: null })
       .select('id, email')
       .single();
 
@@ -56,10 +70,12 @@ export async function POST(req: Request) {
     }
     createdUserId = user.id;
 
-    // Registration does not start the RU pilot or the international trial.
-
-    // Best-effort ops notification: must not block signup.
     try {
+      try {
+        guardExternalEffect('signup_telegram_notify');
+      } catch {
+        /* synthetic no-send */
+      }
       await sendTelegramMessage(`🆕 New user registered: ${user.email}`);
     } catch (e) {
       console.warn('[Signup] telegram notify failed', e);
@@ -69,16 +85,33 @@ export async function POST(req: Request) {
       { userId: user.id, email: user.email, selectedPlan: plan, ...(await getIsRuHost() ? { ruCommercial: true } : { deferTrial: true }) }
     );
 
-    const session = await getSession();
-    session.userId = user.id;
-    session.email = user.email;
-    await session.save();
+    let verificationRequired = requiresEmailVerification();
+    let syntheticVerifyPath: string | undefined;
+    if (verificationRequired) {
+      const { rawToken } = await issueAuthEmailToken(user.id, 'verify_email');
+      const mail = await dispatchAuthTransactionalEmail({
+        to: user.email,
+        template: 'verify_email',
+        rawToken,
+      });
+      syntheticVerifyPath = mail.previewPath;
+    } else {
+      await supabase.from('users').update({ email_verified_at: new Date().toISOString() }).eq('id', user.id);
+      verificationRequired = false;
+    }
 
-    return NextResponse.json({ ok: true, userId: user.id });
+    const session = await getSession();
+    await bindSessionToUser(session, user.id, user.email);
+
+    return NextResponse.json({
+      ok: true,
+      userId: user.id,
+      emailVerificationRequired: verificationRequired,
+      ...(debug && syntheticVerifyPath ? { syntheticVerifyPath } : {}),
+    });
   } catch (err) {
     console.error('[Signup]', err);
     const details = err instanceof Error ? err.message : String(err ?? 'unknown_error');
-    // Best-effort cleanup: avoid leaving orphan users if later steps fail (e.g. missing migrations).
     if (createdUserId) {
       try {
         await supabase.from('subscriptions').delete().eq('user_id', createdUserId);
@@ -86,6 +119,8 @@ export async function POST(req: Request) {
         console.error('[Signup] cleanup subscriptions failed', cleanupErr);
       }
       try {
+        await supabase.from('auth_email_tokens').delete().eq('user_id', createdUserId);
+        await supabase.from('auth_identities').delete().eq('user_id', createdUserId);
         await supabase.from('users').delete().eq('id', createdUserId);
       } catch (cleanupErr) {
         console.error('[Signup] cleanup user failed', cleanupErr);
