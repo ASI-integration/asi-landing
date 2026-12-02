@@ -2,12 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {join, resolve, dirname} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {
   GOLD_BYTES, assessHost, authorize, classifyRuntime, pollQueue, readSpendLedger, recover, selectJob,
 } from './ephemeral-dispatcher.mjs';
+import {CONTRACT} from '../agent-os/check-demo-release.mjs';
 
 const sha = 'a'.repeat(40);
 const labels = ['self-hosted', 'linux', 'x64', 'asi-vps-onecom'];
@@ -26,6 +27,56 @@ const admitted = (over = {}) => {
     jobs:[job(3, {}, id, runAttempt)], ...over,
   };
 };
+
+test('routine-source admits PR Validation without owner comment', () => {
+  const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+  const contract = JSON.parse(readFileSync(join(ROOT, CONTRACT), 'utf8'));
+  const contractB64 = Buffer.from(JSON.stringify(contract)).toString('base64');
+  const base = 'b'.repeat(40);
+  const body = 'Release-Mode: development\n';
+  const pages = {
+    'repos/ASI-integration/asi-landing': {full_name:'ASI-integration/asi-landing'},
+    'repos/ASI-integration/asi-landing/actions/workflows/pr-validation.yml': {id:101, name:'PR Validation', path:'.github/workflows/pr-validation.yml'},
+    'repos/ASI-integration/asi-landing/actions/workflows/agent-intake-triage.yml': {id:202, name:'Agent Intake Triage', path:'.github/workflows/agent-intake-triage.yml'},
+    'repos/ASI-integration/asi-landing/actions/runs?status=queued&per_page=20': {workflow_runs:[{
+      id:90, workflow_id:101, event:'pull_request', head_sha:sha, run_attempt:1,
+      head_repository:{full_name:'ASI-integration/asi-landing'}, pull_requests:[{number:690}],
+    }]},
+    'repos/ASI-integration/asi-landing/actions/runs?status=in_progress&per_page=20': {workflow_runs:[]},
+    'repos/ASI-integration/asi-landing/actions/runs?status=pending&per_page=20': {workflow_runs:[]},
+    'repos/ASI-integration/asi-landing/actions/runners?per_page=100': {total_count:0, runners:[]},
+    'repos/ASI-integration/asi-landing/commits/main': {sha:base},
+    'repos/ASI-integration/asi-landing/actions/runs/90/jobs?per_page=100': {jobs:[job(20, {}, 90)]},
+    'repos/ASI-integration/asi-landing/pulls/690': {
+      head:{sha, repo:{full_name:'ASI-integration/asi-landing'}},
+      base:{ref:'main', sha:base},
+      body,
+    },
+    [`repos/ASI-integration/asi-landing/compare/${base}...${sha}`]: {
+      files:[{filename:'src/app/page.tsx'}],
+    },
+    [`repos/ASI-integration/asi-landing/contents/${CONTRACT}?ref=${base}`]: {
+      encoding:'base64', content:contractB64,
+    },
+    'repos/ASI-integration/asi-landing/issues/690/comments?per_page=100&page=1': [],
+  };
+  const polled = pollQueue({get(path) {
+    if (!(path in pages)) throw new Error(path);
+    return pages[path];
+  }});
+  assert.equal(polled.runs.length, 1);
+  assert.equal(polled.runs[0].admission, 'routine-source');
+  const selected = selectJob(polled.runs);
+  assert.equal(selected.boot, true);
+  assert.equal(selected.job.jobId, 20);
+  assert.equal(authorize({
+    repository:'ASI-integration/asi-landing', jobId:20, runId:90, runAttempt:1, jobName:'source_validation',
+    routeLabel:'asi-90-1-source_validation', workflowId:101,
+    workflowFile:'.github/workflows/pr-validation.yml',
+    headSha:sha, event:'pull_request', admission:'routine-source',
+    labels:['asi-90-1-source_validation'],
+  }, 20).reason, 'AUTHORIZED_JOB');
+});
 
 test('only an admitted queued job is selected', () => {
   const runs = [

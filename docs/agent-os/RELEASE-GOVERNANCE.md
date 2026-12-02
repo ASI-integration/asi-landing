@@ -51,19 +51,30 @@ ASI-OWNER-APPROVE:RELEASE-EXCEPTION:<номер_PR>:<40-символьный_HEA
 
 Текущие этапы идут по порядку `S4-G1` → `S4-G6`. После отдельной физической приёмки последнего этапа владелец фиксирует `READY_FOR_DEMO`. Добавление не требовавшихся функций переводится в следующий релиз, а не задерживает показ. Изменение финишной точки само является защищённым решением владельца.
 
-## ASI DEVELOPMENT — source-only workflow (proposal pending governed adoption)
+## ASI DEVELOPMENT — source-only workflow (active on protected `main`)
 
 For routine development PRs, set `Release-Mode: development`. Source changes
-limited to `src/`, `tests/`, `docs/` and `scripts/strigunov4/` may pass
-the milestone gate without owner-per-commit or per-file attestation, provided
-they do not change protected authority, credentials, secrets, governance or
-deployment paths. Missing/unknown paths remain denied, and the independent
-protected-base workflow must retain trusted full diff inventory.
+limited to `src/`, `tests/`, `docs/` and qualifying `scripts/strigunov4/`
+test fixtures may pass the milestone gate without owner-per-commit
+attestation, provided they do not change protected authority, credentials,
+secrets, governance, CI transport, or deployment paths. Missing/unknown paths
+remain denied; the protected-base workflow keeps the trusted full diff inventory.
 
-This mode returns `SOURCE_DEVELOPMENT_ONLY` with `authority: NONE`.
-It **does not grant** protected main merge, production or staging deployment,
-installation, operator privilege, real guest sends, paid effects or authority
-to modify authorization policy. CI, review and branch protections continue
-to apply. Protected releases retain separate signed admission and physical
-isolation requirements. Adoption of this change itself follows protected
-governance; it is NOT active until merged and independently verified.
+`check-demo-release.mjs` returns `SOURCE_DEVELOPMENT_ONLY` with `authority: NONE`.
+It **does not grant** protected `main` merge, production or staging deployment,
+installation, operator privilege, real guest sends, paid effects, or authority
+to modify authorization policy.
+
+**Ephemeral CI transport** (`scripts/ci/ephemeral-dispatcher.mjs`): for
+`PR Validation` `pull_request` runs only, when governance would set
+`requiredApproval` to `null` and `checkPr` to `SOURCE_DEVELOPMENT_ONLY`, the
+dispatcher may queue the job with `admission: routine-source` (read-only GitHub
+compare + contract at base `main`). This is **not** an owner exception comment,
+does not enable merge/deploy, does not set `ASI_DISPATCHER_EXECUTE`, and does
+not spend from the P1 ledger. All other events, workflows, governance changes,
+and non-development PRs still require exact-head `ASI-OWNER-APPROVE:*` or remain
+blocked.
+
+Changes to this transport policy (`scripts/ci/*`, governance docs, workflows)
+follow the ordinary protected `CONTRACT-CHANGE` path; they are **not** admitted
+via `routine-source` (no circular dependency).
