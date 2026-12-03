@@ -16,6 +16,7 @@ describe('RU owner connection journey — approved 2026-09-21', () => {
     expect(html).toContain('Рутину делает система. Вы принимаете только ключевые решения.');
     expect(html).toContain('id="automation-story-preview"');
     expect(html).toContain('Рабочий 1930-х у заводского конвейера снова и снова затягивает гайки');
+    expect(html).toContain('плакат с силуэтом бродяги в котелке');
     expect(html).not.toContain('Широ затягивает гайки на заводском конвейере');
     expect(html).not.toContain('Широ за компьютером');
     expect(html).toContain('/ru/how-it-works#automation-history');

@@ -53,8 +53,11 @@ describe('RU how-it-works plain-language copy', () => {
       expect(story).toContain(item);
     }
     expect(story).toContain('Тот же человек за компьютером 1980-х среди бумаг и расчётов');
+    expect(story).toContain('плакат с силуэтом бродяги в котелке');
     expect(story).toContain('Тот же человек перегружен множеством цифровых сервисов и повторяющимися задачами');
+    expect(story).toContain('ChatGPT, Claude, Grok');
     expect(story).toContain('Тот же человек, освобождённый от рутины, работает над идеями и развитием бизнеса');
+    expect(story).toContain('пока ASI сама ведёт процессы');
     expect(story).toContain('Человек больше не винтик процесса');
     expect(story).not.toContain('Широ за компьютером');
     expect(story).not.toContain('Широ одновременно');
