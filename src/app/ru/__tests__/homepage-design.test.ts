@@ -11,7 +11,12 @@ const render = () => renderToStaticMarkup(React.createElement(HomeRu));
 describe('RU owner connection journey — approved 2026-09-21', () => {
   it('renders the approved problem-to-action flow in order', () => {
     const html = render();
-    expect(html).toContain('ASI сама ведёт рутину ваших объектов. От и до.');
+    expect(html).toContain('ASI сама ведёт рутину по вашим объектам. От и до.');
+    expect(html).toContain('Брони в одной вкладке, чаты с гостями в другой');
+    expect(html).toContain('Рутину делает система. Вы принимаете только ключевые решения.');
+    expect(html).toContain('id="automation-story-preview"');
+    expect(html).toContain('/ru/how-it-works#automation-history');
+    expect(html).toContain('проверка готовности и синхронизация с площадками развиваются');
     const sections = [
       'coordination',
       'location-precheck',

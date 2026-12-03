@@ -12,6 +12,7 @@ import { ConnectCta, RU_CONNECT_HREF, RU_SPECIAL_OFFER_HREF } from '@/components
 import { RuCommercialTimeline } from '@/components/ru/RuCommercialTimeline';
 import { RuComplianceFooter } from '@/components/ru/RuComplianceFooter';
 import { RuPublicNavHeader } from '@/components/ru/RuPublicNavHeader';
+import { RuAutomationStoryPreview } from '@/components/ru/RuAutomationStory';
 
 export const metadata = RU_HOME_METADATA;
 
@@ -170,23 +171,25 @@ export default function HomeRu() {
             <p className="text-sm font-semibold text-asi-gold-text">Один из продуктов ASI Global</p>
             <div className="mt-5 flex items-start justify-between gap-6">
               <BrandHeadline as="h1" className="text-[2.25rem] sm:text-5xl lg:text-[3.75rem] max-w-4xl !leading-[1.08]">
-                ASI сама ведёт рутину ваших объектов. От и до.
+                ASI сама ведёт рутину по вашим объектам. От и до.
               </BrandHeadline>
               <div className="hidden sm:block shrink-0 pt-2"><BrandShiro size={80} /></div>
             </div>
             <p className="mt-6 max-w-3xl text-base sm:text-xl text-asi-navy/75 leading-relaxed">
-              Сейчас управление объектами — это постоянное переключение: брони в одном месте, чаты с гостями в другом, задачи горничным в третьем.
+              Брони в одной вкладке, чаты с гостями в другой, задачи горничным в третьей — обычно управление объектами превращается в бесконечную переписку и контроль мелочей.
             </p>
             <p className="mt-4 max-w-3xl text-base sm:text-xl text-asi-navy/75 leading-relaxed">
-              <strong>ASI связывает эти процессы и ведет их сама:</strong> ответит гостю, проверит готовность объекта к заезду и согласует детали с площадками.
+              <strong>ASI объединяет эти процессы и ведёт их сама:</strong> отвечает гостям, проверяет готовность объекта к заезду и синхронизирует данные с площадками.
             </p>
             <p className="mt-4 text-lg sm:text-xl font-semibold">
-              Рутинную работу делает система. За человеком — только ключевые решения.
+              Рутину делает система. Вы принимаете только ключевые решения.
             </p>
             <p className="mt-4 max-w-3xl text-base text-asi-navy/65 leading-relaxed">
-              ASI Global — платформа автоматизации полного бизнес-цикла посуточного объекта, а не CRM и не
-              отдельный чат-бот.
+              Это целевая схема работы ASI Global, а не обещание, что все функции уже доступны. Сейчас — анализ локации и пилот коммуникаций; проверка готовности и синхронизация с площадками развиваются по мере проверки и подключения интеграций.
             </p>
+            <div className="mt-5">
+              <Link href="/ru/how-it-works#automation-history" className="inline-flex text-base font-semibold text-asi-navy underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-asi-gold">Как это работает →</Link>
+            </div>
             <div className="mt-7 sm:mt-9">
               <ConnectCta href={RU_CONNECT_HREF} title="ПОДКЛЮЧИТЬСЯ" description="Регистрация или вход, затем настройка объекта." />
             </div>
@@ -259,6 +262,8 @@ export default function HomeRu() {
             </aside>
           </div>
         </BrandSection>
+
+        <RuAutomationStoryPreview />
 
         {/* 3. Первая CTA-плашка */}
         <section id="quick-connect-1" className="bg-asi-ivory px-5 sm:px-8 pb-12 sm:pb-14">
