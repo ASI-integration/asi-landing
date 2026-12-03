@@ -2,10 +2,11 @@ import Image from 'next/image';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { BrandEyebrow, BrandHeadline, BrandPrimaryCta, BrandSecondaryCta, BrandSection, BrandShiro } from '@/components/brand';
+import factoryScene from '@/assets/ru/automation-story/factory.webp';
 
 const imageRoot = '/images/ru/automation-story/';
 const eras = [
-  { era: '1930-е', title: 'Эпоха конвейера', file: 'factory.webp', width: 1536, height: 1024, alt: 'Широ затягивает гайки на заводском конвейере', text: 'Станки ускорили производство, но человек оставался частью машины и изо дня в день повторял одно и то же.' },
+  { era: '1930-е', title: 'Эпоха конвейера', file: 'factory.webp', width: 1536, height: 1024, alt: 'Рабочий 1930-х у заводского конвейера снова и снова затягивает гайки', text: 'Станки ускорили производство, но человек оставался частью машины и изо дня в день повторял одно и то же.' },
   { era: '1980-е', title: 'Эпоха компьютеров', file: 'computer.webp', width: 1448, height: 1086, alt: 'Широ за компьютером и документами в офисе 1980-х', text: 'Компьютеры ускорили расчёты и обработку информации, но повторяющуюся работу всё ещё выполнял человек.' },
   { era: '2020-е', title: 'Эпоха цифровых сервисов', file: 'digital.webp', width: 1448, height: 1086, alt: 'Широ одновременно управляет множеством цифровых сервисов', text: 'Появилось множество удобных программ. Теперь время уходит на переключение между ними, перенос данных и контроль десятков задач.' },
   { era: 'ASI Global', title: 'Эпоха автономных систем', file: 'owner.webp', width: 1448, height: 760, alt: 'Широ наблюдает за согласованными рабочими процессами в единой системе', text: 'Следующий шаг — автоматизация целых процессов. Вы задаёте цель и правила, система выполняет согласованную работу и сообщает о результате.' },
@@ -14,8 +15,12 @@ const eras = [
 type Era = typeof eras[number];
 
 function StoryImage({ scene }: { scene: Era }) {
-  // The actual WebP assets are required before the draft is published.
-  // Local source-only previews remain readable even before the asset bundle is imported.
+  if (scene.file === 'factory.webp') {
+    return (
+      <Image src={factoryScene} width={scene.width} height={scene.height} alt={scene.alt} sizes="(max-width: 640px) 100vw, 48vw" className="aspect-[3/2] w-full object-cover" />
+    );
+  }
+  // Remaining era assets stay on the public bundle until a later visual pass.
   const available = existsSync(join(process.cwd(), 'public', imageRoot.slice(1), scene.file));
   return available ? (
     <Image src={imageRoot + scene.file} width={scene.width} height={scene.height} alt={scene.alt} sizes="(max-width: 640px) 100vw, 48vw" className="aspect-[3/2] w-full object-cover" unoptimized />
