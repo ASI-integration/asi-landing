@@ -17,6 +17,7 @@ describe('RU owner connection journey — approved 2026-09-21', () => {
     expect(html).toContain('id="automation-story-preview"');
     expect(html).toContain('Рабочий 1930-х у заводского конвейера снова и снова затягивает гайки');
     expect(html).not.toContain('Широ затягивает гайки на заводском конвейере');
+    expect(html).not.toContain('Широ за компьютером');
     expect(html).toContain('/ru/how-it-works#automation-history');
     expect(html).toContain('проверка готовности и синхронизация с площадками развиваются');
     const sections = [

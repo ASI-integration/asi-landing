@@ -1,34 +1,29 @@
 import Image from 'next/image';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
-import { BrandEyebrow, BrandHeadline, BrandPrimaryCta, BrandSecondaryCta, BrandSection, BrandShiro } from '@/components/brand';
+import { BrandEyebrow, BrandHeadline, BrandPrimaryCta, BrandSecondaryCta, BrandSection } from '@/components/brand';
 import factoryScene from '@/assets/ru/automation-story/factory.webp';
+import computerScene from '@/assets/ru/automation-story/computer.webp';
+import digitalScene from '@/assets/ru/automation-story/digital.webp';
+import ownerScene from '@/assets/ru/automation-story/owner.webp';
 
-const imageRoot = '/images/ru/automation-story/';
+const storyScenes = {
+  'factory.webp': factoryScene,
+  'computer.webp': computerScene,
+  'digital.webp': digitalScene,
+  'owner.webp': ownerScene,
+} as const;
+
 const eras = [
   { era: '1930-е', title: 'Эпоха конвейера', file: 'factory.webp', width: 1536, height: 1024, alt: 'Рабочий 1930-х у заводского конвейера снова и снова затягивает гайки', text: 'Станки ускорили производство, но человек оставался частью машины и изо дня в день повторял одно и то же.' },
-  { era: '1980-е', title: 'Эпоха компьютеров', file: 'computer.webp', width: 1448, height: 1086, alt: 'Широ за компьютером и документами в офисе 1980-х', text: 'Компьютеры ускорили расчёты и обработку информации, но повторяющуюся работу всё ещё выполнял человек.' },
-  { era: '2020-е', title: 'Эпоха цифровых сервисов', file: 'digital.webp', width: 1448, height: 1086, alt: 'Широ одновременно управляет множеством цифровых сервисов', text: 'Появилось множество удобных программ. Теперь время уходит на переключение между ними, перенос данных и контроль десятков задач.' },
-  { era: 'ASI Global', title: 'Эпоха автономных систем', file: 'owner.webp', width: 1448, height: 760, alt: 'Широ наблюдает за согласованными рабочими процессами в единой системе', text: 'Следующий шаг — автоматизация целых процессов. Вы задаёте цель и правила, система выполняет согласованную работу и сообщает о результате.' },
+  { era: '1980-е', title: 'Эпоха компьютеров', file: 'computer.webp', width: 1536, height: 1024, alt: 'Тот же человек за компьютером 1980-х среди бумаг и расчётов', text: 'Компьютеры ускорили расчёты и обработку информации, но повторяющуюся работу всё ещё выполнял человек.' },
+  { era: '2020-е', title: 'Эпоха цифровых сервисов', file: 'digital.webp', width: 1536, height: 1024, alt: 'Тот же человек перегружен множеством цифровых сервисов и повторяющимися задачами', text: 'Появилось множество удобных программ. Теперь время уходит на переключение между ними, перенос данных и контроль десятков задач.' },
+  { era: 'ASI Global', title: 'Эпоха автономных систем', file: 'owner.webp', width: 1536, height: 1024, alt: 'Тот же человек, освобождённый от рутины, работает над идеями и развитием бизнеса', text: 'Человек больше не винтик процесса. Он создаёт идеи и развивает бизнес, а рутину ведёт система.' },
 ] as const;
 
 type Era = typeof eras[number];
 
 function StoryImage({ scene }: { scene: Era }) {
-  if (scene.file === 'factory.webp') {
-    return (
-      <Image src={factoryScene} width={scene.width} height={scene.height} alt={scene.alt} sizes="(max-width: 640px) 100vw, 48vw" className="aspect-[3/2] w-full object-cover" />
-    );
-  }
-  // Remaining era assets stay on the public bundle until a later visual pass.
-  const available = existsSync(join(process.cwd(), 'public', imageRoot.slice(1), scene.file));
-  return available ? (
-    <Image src={imageRoot + scene.file} width={scene.width} height={scene.height} alt={scene.alt} sizes="(max-width: 640px) 100vw, 48vw" className="aspect-[3/2] w-full object-cover" unoptimized />
-  ) : (
-    <div className="aspect-[3/2] flex flex-col gap-3 items-center justify-center bg-asi-ivory border-b border-asi-border" aria-label={scene.alt}>
-      <BrandShiro size={80} />
-      <span className="text-sm text-asi-navy/60">Иллюстрация для этого блока подготовлена</span>
-    </div>
+  return (
+    <Image src={storyScenes[scene.file]} width={scene.width} height={scene.height} alt={scene.alt} sizes="(max-width: 640px) 100vw, (max-width: 1024px) 48vw, 25vw" className="aspect-[3/2] w-full object-cover" />
   );
 }
 

@@ -52,6 +52,14 @@ describe('RU how-it-works plain-language copy', () => {
     for (const item of ['1930-е', '1980-е', '2020-е', 'factory.webp', 'computer.webp', 'digital.webp', 'owner.webp', 'Человек создаёт идею, ASI её воплощает сама.', 'Согласование', 'Строгий контроль']) {
       expect(story).toContain(item);
     }
+    expect(story).toContain('Тот же человек за компьютером 1980-х среди бумаг и расчётов');
+    expect(story).toContain('Тот же человек перегружен множеством цифровых сервисов и повторяющимися задачами');
+    expect(story).toContain('Тот же человек, освобождённый от рутины, работает над идеями и развитием бизнеса');
+    expect(story).toContain('Человек больше не винтик процесса');
+    expect(story).not.toContain('Широ за компьютером');
+    expect(story).not.toContain('Широ одновременно');
+    expect(story).not.toContain('Широ наблюдает');
+    expect(story).not.toContain('BrandShiro');
     expect(page).toContain('Подключиться');
     expect(page).toContain('Один день с ASI');
     expect(page).toContain('RU_CONNECT_HREF');
