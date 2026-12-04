@@ -1,0 +1,475 @@
+/**
+ * Avito offline Live Core adapter. Uses the official STR/items contract through
+ * SimulatedAvitoTransport. Real HTTP, credentials and outbound live writes stay off.
+ */
+import { createHash } from 'node:crypto';
+import {
+  AVITO_ACCOUNT_SCOPE_MISMATCH_CODE,
+  AVITO_DISCONNECTED_CODE,
+  AVITO_METHOD_NOT_IN_CONTRACT_CODE,
+  AVITO_RATE_LIMIT_CODE,
+  AVITO_RETRYABLE_UPSTREAM_CODE,
+  assertOfficialAvitoBookingStatus,
+  rejectUnofficialAvitoMethod,
+  rublesToMinor,
+  type AvitoOfficialBooking,
+  type AvitoOfficialInterval,
+  type AvitoOfficialItem,
+  type AvitoOfficialPricePeriod,
+} from './channel-manager-avito-contract';
+import { SimulatedAvitoTransport, type SimulatedAvitoTransportOptions } from './channel-manager-avito-simulated-transport';
+import {
+  CHANNEL_MANAGER_WRITES_DISABLED_CODE,
+  classifyBookingChange,
+  normalizeExternalBookingStatus,
+  rejectLiveCoreOutboundWrite,
+  type ChannelLiveAdapterIdentity,
+  type ChannelLiveBookingChangeKind,
+  type ChannelLiveCalendarDay,
+  type ChannelLiveCapabilities,
+  type ChannelLiveExternalBooking,
+  type ChannelLiveExternalProperty,
+  type ChannelLiveIncrementalBatch,
+  type ChannelLiveInitialSnapshot,
+  type ChannelLiveProviderCursor,
+  type ChannelManagerLiveCoreAdapter,
+  type NormalizedExternalBookingStatus,
+} from './channel-manager-live-core';
+
+export const AVITO_OFFLINE_ADAPTER_ID = 'avito' as const;
+
+export const AVITO_OFFLINE_CAPABILITIES: ChannelLiveCapabilities = {
+  listExternalProperties: true,
+  initialBookingSnapshot: true,
+  calendarSnapshot: true,
+  incrementalCursor: true,
+  webhooks: false,
+  writePrices: false,
+  writeAvailability: false,
+};
+
+export type AvitoListingMap = Record<string, string>;
+
+export type AvitoFinanceFact = {
+  bookingId: string;
+  source: 'str_booking';
+  grossMinor?: number;
+  depositOwnerMinor?: number;
+  depositTaxMinor?: number;
+  depositTotalMinor?: number;
+  commissionMinor: null;
+  payoutMinor: null;
+  commissionInOfficialContract: false;
+};
+
+export type AvitoGuestContactCandidate = {
+  bookingId: string;
+  guestSafeName: string | null;
+  guestContactRef: string;
+  phone: string | null;
+  email: string | null;
+  autoMerge: false;
+};
+
+export type AvitoRetryableError = {
+  code: string;
+  retryable: true;
+  retryAfterMs?: number;
+  status: number;
+};
+
+export type AvitoAdapterSyncWindow = {
+  dateStart: string;
+  dateEnd: string;
+  withUnpaid?: boolean;
+};
+
+const DEFAULT_WINDOW: AvitoAdapterSyncWindow = {
+  dateStart: '2026-12-01',
+  dateEnd: '2027-03-01',
+  withUnpaid: true,
+};
+
+function asError(response: { status: number; code?: string; retryable: boolean; retryAfterMs?: number; body: unknown }): never {
+  const code = response.code
+    ?? (response.status === 429 ? AVITO_RATE_LIMIT_CODE : response.status === 503 ? AVITO_DISCONNECTED_CODE : response.status >= 500 ? AVITO_RETRYABLE_UPSTREAM_CODE : 'avito_transport_error');
+  throw Object.assign(new Error(`Avito simulated transport ${response.status}`), {
+    code,
+    retryable: response.retryable,
+    retryAfterMs: response.retryAfterMs,
+    status: response.status,
+    body: response.body,
+  });
+}
+
+function daysExclusive(checkIn: string, checkOut: string): string[] {
+  const start = Date.parse(`${checkIn}T00:00:00Z`);
+  const end = Date.parse(`${checkOut}T00:00:00Z`);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return [];
+  const days: string[] = [];
+  for (let ts = start; ts < end; ts += 24 * 60 * 60 * 1000) {
+    days.push(new Date(ts).toISOString().slice(0, 10));
+  }
+  return days;
+}
+
+function expandInclusive(dateFrom: string, dateTo: string): string[] {
+  const start = Date.parse(`${dateFrom}T00:00:00Z`);
+  const end = Date.parse(`${dateTo}T00:00:00Z`);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return [];
+  const days: string[] = [];
+  for (let ts = start; ts <= end; ts += 24 * 60 * 60 * 1000) {
+    days.push(new Date(ts).toISOString().slice(0, 10));
+  }
+  return days;
+}
+
+export class AvitoOfflineLiveCoreAdapter implements ChannelManagerLiveCoreAdapter {
+  readonly provider = 'other' as const;
+  readonly candidateId = AVITO_OFFLINE_ADAPTER_ID;
+  readonly connected = false as const;
+  readonly supportsRealApi = false as const;
+  readonly networkCalls = 0;
+  readonly capabilities = AVITO_OFFLINE_CAPABILITIES;
+  readonly transport: SimulatedAvitoTransport;
+  readonly asiAccountId: string;
+  readonly avitoUserId: number;
+  readonly listingMap: AvitoListingMap;
+  readonly window: AvitoAdapterSyncWindow;
+  private previousById = new Map<string, NormalizedExternalBookingStatus>();
+  private lastCheckpoint: string | null = null;
+
+  constructor(input: {
+    asiAccountId: string;
+    avitoUserId: number;
+    listingMap?: AvitoListingMap;
+    window?: Partial<AvitoAdapterSyncWindow>;
+    transport?: SimulatedAvitoTransport;
+    seed?: SimulatedAvitoTransportOptions['seed'];
+  }) {
+    this.asiAccountId = input.asiAccountId;
+    this.avitoUserId = input.avitoUserId;
+    this.listingMap = { ...(input.listingMap ?? {}) };
+    this.window = { ...DEFAULT_WINDOW, ...input.window };
+    this.transport = input.transport ?? new SimulatedAvitoTransport({
+      asiAccountId: input.asiAccountId,
+      avitoUserId: input.avitoUserId,
+      seed: input.seed,
+    });
+  }
+
+  getIdentity(): ChannelLiveAdapterIdentity {
+    return {
+      provider: 'other',
+      label: 'Авито (офлайн-контракт, не live)',
+      supportsRealApi: false,
+    };
+  }
+
+  get simulatedCallCount(): number {
+    return this.transport.simulatedCallCount;
+  }
+
+  normalizeBookingStatus(raw: unknown): NormalizedExternalBookingStatus {
+    if (typeof raw === 'string') {
+      const official = assertOfficialAvitoBookingStatus(raw);
+      if (official === 'unknown') return 'unknown';
+      return normalizeExternalBookingStatus(official);
+    }
+    return normalizeExternalBookingStatus(raw);
+  }
+
+  classifyBookingChange(
+    previousStatus: string | null | undefined,
+    next: NormalizedExternalBookingStatus,
+  ): ChannelLiveBookingChangeKind {
+    return classifyBookingChange(previousStatus, next);
+  }
+
+  getProviderCursorPlaceholder(): ChannelLiveProviderCursor[] {
+    return [{
+      stream: 'incremental',
+      checkpoint: this.lastCheckpoint,
+      note: 'Local hash of GET /realty/.../bookings. Avito has no official incremental cursor.',
+    }];
+  }
+
+  async listExternalProperties(): Promise<ChannelLiveExternalProperty[]> {
+    const response = this.call('GET', '/core/v1/items', { page: 1, per_page: 50 });
+    const resources = Array.isArray((response.body as { resources?: unknown[] }).resources)
+      ? (response.body as { resources: AvitoOfficialItem[] }).resources
+      : [];
+    return resources.map((item) => this.mapItem(item));
+  }
+
+  async fetchInitialBookingSnapshot(): Promise<ChannelLiveExternalBooking[]> {
+    const items = await this.listExternalProperties();
+    const bookings: ChannelLiveExternalBooking[] = [];
+    for (const item of items) {
+      bookings.push(...this.readItemBookings(item.externalObjectId));
+    }
+    return bookings;
+  }
+
+  async fetchCalendarSnapshot(): Promise<ChannelLiveCalendarDay[]> {
+    const items = await this.listExternalProperties();
+    const days: ChannelLiveCalendarDay[] = [];
+    for (const item of items) {
+      const bookings = this.readItemBookings(item.externalObjectId, false);
+      const blocked = this.transport.snapshot().blockedDatesByItemId[item.externalObjectId] ?? [];
+      const occupancy = new Set<string>(blocked);
+      for (const booking of bookings) {
+        if (booking.status === 'cancelled') continue;
+        if (booking.checkInDate && booking.checkOutDate) {
+          for (const date of daysExclusive(booking.checkInDate, booking.checkOutDate)) occupancy.add(date);
+        }
+      }
+      const intervals = this.transport.snapshot().intervalsByItemId[item.externalObjectId] ?? [];
+      const open = new Set<string>();
+      for (const interval of intervals) {
+        for (const date of expandInclusive(interval.date_from, interval.date_to)) open.add(date);
+      }
+      const dates = [...new Set([...occupancy, ...open])].sort();
+      for (const date of dates) {
+        days.push({
+          externalObjectId: item.externalObjectId,
+          date,
+          availabilityStatus: occupancy.has(date) ? 'blocked' : 'open',
+        });
+      }
+    }
+    return days;
+  }
+
+  async fetchPricingSnapshot(): Promise<ChannelLiveCalendarDay[]> {
+    const snapshot = this.transport.snapshot();
+    const days: ChannelLiveCalendarDay[] = [];
+    for (const [itemId, periods] of Object.entries(snapshot.pricesByItemId)) {
+      const minStay = snapshot.minStayByItemId[itemId];
+      for (const period of periods) {
+        const range = period.date_to ? expandInclusive(period.date_from, period.date_to) : [period.date_from];
+        for (const date of range) {
+          days.push({
+            externalObjectId: itemId,
+            date,
+            priceAmount: period.price ?? null,
+            currency: 'RUB',
+            minStay: period.minimal_duration ?? minStay ?? null,
+          });
+        }
+      }
+    }
+    return days;
+  }
+
+  async loadInitialSnapshot(): Promise<ChannelLiveInitialSnapshot> {
+    const properties = await this.listExternalProperties();
+    const bookings = await this.fetchInitialBookingSnapshot();
+    const calendar = await this.fetchCalendarSnapshot();
+    const pricing = await this.fetchPricingSnapshot();
+    this.lastCheckpoint = this.hashBookings(bookings);
+    return {
+      properties,
+      bookings,
+      calendar,
+      pricing,
+      cursors: this.getProviderCursorPlaceholder(),
+    };
+  }
+
+  async loadIncrementalBatch(input: {
+    cursor: ChannelLiveProviderCursor | null;
+    limit?: number;
+  }): Promise<ChannelLiveIncrementalBatch> {
+    const bookings = await this.fetchInitialBookingSnapshot();
+    const next = this.hashBookings(bookings);
+    const unchanged = Boolean(input.cursor?.checkpoint) && input.cursor?.checkpoint === next;
+    this.lastCheckpoint = next;
+    return {
+      bookings: unchanged ? [] : bookings.slice(0, input.limit ?? bookings.length),
+      calendar: unchanged ? [] : await this.fetchCalendarSnapshot(),
+      pricing: unchanged ? [] : await this.fetchPricingSnapshot(),
+      currentCursor: input.cursor,
+      nextCursor: { stream: 'incremental', checkpoint: next, note: 'Derived from official GET bookings, not an Avito cursor API.' },
+      hasMore: false,
+    };
+  }
+
+  async readBookings(): Promise<ChannelLiveExternalBooking[]> {
+    return this.fetchInitialBookingSnapshot();
+  }
+
+  async readCalendar(): Promise<ChannelLiveCalendarDay[]> {
+    return this.fetchCalendarSnapshot();
+  }
+
+  async readRates(): Promise<ChannelLiveCalendarDay[]> {
+    return this.fetchPricingSnapshot();
+  }
+
+  async writePrices(input?: unknown): Promise<never> {
+    void input;
+    return rejectLiveCoreOutboundWrite('prices');
+  }
+
+  async writeAvailability(input?: unknown): Promise<never> {
+    void input;
+    return rejectLiveCoreOutboundWrite('availability');
+  }
+
+  mapListing(itemId: number | string, propertyId: string): void {
+    this.listingMap[String(itemId)] = propertyId;
+  }
+
+  matchedPropertyId(itemId: string): string | null {
+    return this.listingMap[itemId] ?? null;
+  }
+
+  unmatchedListings(items: ChannelLiveExternalProperty[]): ChannelLiveExternalProperty[] {
+    return items.filter((item) => !this.listingMap[item.externalObjectId]);
+  }
+
+  collectFinanceFacts(bookings: AvitoOfficialBooking[]): AvitoFinanceFact[] {
+    return bookings.map((booking) => ({
+      bookingId: String(booking.avito_booking_id),
+      source: 'str_booking' as const,
+      grossMinor: rublesToMinor(booking.base_price ?? null),
+      depositOwnerMinor: rublesToMinor(booking.safe_deposit?.owner_amount ?? null),
+      depositTaxMinor: rublesToMinor(booking.safe_deposit?.tax ?? null),
+      depositTotalMinor: rublesToMinor(booking.safe_deposit?.total_amount ?? null),
+      commissionMinor: null,
+      payoutMinor: null,
+      commissionInOfficialContract: false as const,
+    }));
+  }
+
+  collectGuestContactCandidates(bookings: AvitoOfficialBooking[]): AvitoGuestContactCandidate[] {
+    return bookings.map((booking) => ({
+      bookingId: String(booking.avito_booking_id),
+      guestSafeName: booking.contact?.name ?? null,
+      guestContactRef: `avito:${booking.avito_booking_id}`,
+      phone: booking.contact?.phone ?? null,
+      email: booking.contact?.email ?? null,
+      autoMerge: false as const,
+    }));
+  }
+
+  simulateAvailabilityWrite(itemId: number, dates: string[]): { result: 'success'; wroteReal: false } {
+    this.call('POST', `/core/v1/accounts/${this.avitoUserId}/items/${itemId}/bookings`, undefined, {
+      bookings: dates.map((date) => ({ date })),
+    });
+    return { result: 'success', wroteReal: false };
+  }
+
+  simulatePriceWrite(itemId: number, periods: AvitoOfficialPricePeriod[]): { result: 'success'; wroteReal: false } {
+    this.call('POST', `/realty/v1/accounts/${this.avitoUserId}/items/${itemId}/prices`, undefined, { periods });
+    return { result: 'success', wroteReal: false };
+  }
+
+  simulateIntervalWrite(itemId: number, intervals: AvitoOfficialInterval[]): { result: 'success'; wroteReal: false } {
+    this.call('POST', '/realty/v1/items/intervals', undefined, { item_id: itemId, intervals });
+    return { result: 'success', wroteReal: false };
+  }
+
+  simulateBaseParamsWrite(itemId: number, minStayDays: number): { result: 'success'; wroteReal: false } {
+    this.call('POST', `/realty/v1/items/${itemId}/base`, undefined, { min_stay_days: minStayDays });
+    return { result: 'success', wroteReal: false };
+  }
+
+  rejectUnofficialMethod(id: string): never {
+    return rejectUnofficialAvitoMethod(id);
+  }
+
+  readOfficialBookings(itemId: number, withUnpaid = true): AvitoOfficialBooking[] {
+    const response = this.call(
+      'GET',
+      `/realty/v1/accounts/${this.avitoUserId}/items/${itemId}/bookings`,
+      {
+        date_start: this.window.dateStart,
+        date_end: this.window.dateEnd,
+        with_unpaid: withUnpaid,
+      },
+    );
+    const bookings = (response.body as { bookings?: AvitoOfficialBooking[] }).bookings;
+    return Array.isArray(bookings) ? bookings : [];
+  }
+
+  private mapItem(item: AvitoOfficialItem): ChannelLiveExternalProperty {
+    return {
+      externalObjectId: String(item.id),
+      externalListingId: String(item.id),
+      title: item.title ?? null,
+      city: null,
+      safeAddressSummary: item.address ?? null,
+      status: item.status ?? undefined,
+      propertySetupId: this.listingMap[String(item.id)] ?? null,
+    };
+  }
+
+  private readItemBookings(itemId: string, remember = true): ChannelLiveExternalBooking[] {
+    const rows = this.readOfficialBookings(Number(itemId), this.window.withUnpaid !== false);
+    return rows.map((booking) => {
+      const status = this.normalizeBookingStatus(booking.status);
+      const previous = this.previousById.get(String(booking.avito_booking_id)) ?? null;
+      const changeKind = this.classifyBookingChange(previous, status);
+      if (remember) this.previousById.set(String(booking.avito_booking_id), status);
+      return {
+        externalBookingId: String(booking.avito_booking_id),
+        externalObjectId: itemId,
+        guestSafeName: booking.contact?.name ?? null,
+        guestContactRef: `avito:${booking.avito_booking_id}`,
+        checkInDate: booking.check_in,
+        checkOutDate: booking.check_out,
+        guestCount: booking.guest_count ?? null,
+        status,
+        changeKind,
+      };
+    });
+  }
+
+  private hashBookings(bookings: ChannelLiveExternalBooking[]): string {
+    return createHash('sha256').update(JSON.stringify(bookings.map((item) => ({
+      id: item.externalBookingId,
+      status: item.status,
+      checkInDate: item.checkInDate,
+      checkOutDate: item.checkOutDate,
+    })))).digest('hex');
+  }
+
+  private call(
+    method: 'GET' | 'POST',
+    path: string,
+    query?: Record<string, string | number | boolean | undefined>,
+    body?: unknown,
+  ) {
+    const response = this.transport.request({
+      method,
+      path,
+      query,
+      body,
+      asiAccountId: this.asiAccountId,
+      avitoUserId: this.avitoUserId,
+    });
+    if (response.status >= 400) asError(response);
+    return response;
+  }
+}
+
+export function createAvitoOfflineLiveCoreAdapter(input?: Partial<ConstructorParameters<typeof AvitoOfflineLiveCoreAdapter>[0]>): AvitoOfflineLiveCoreAdapter {
+  return new AvitoOfflineLiveCoreAdapter({
+    asiAccountId: input?.asiAccountId ?? 'acct-avito-offline',
+    avitoUserId: input?.avitoUserId ?? 1001,
+    listingMap: input?.listingMap,
+    window: input?.window,
+    transport: input?.transport,
+    seed: input?.seed,
+  });
+}
+
+export function isAvitoRetryableError(error: unknown): error is AvitoRetryableError {
+  if (!error || typeof error !== 'object') return false;
+  const rec = error as { retryable?: unknown; code?: unknown; status?: unknown };
+  return rec.retryable === true && typeof rec.code === 'string';
+}
+
+export { CHANNEL_MANAGER_WRITES_DISABLED_CODE };

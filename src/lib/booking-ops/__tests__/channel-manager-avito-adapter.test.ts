@@ -1,0 +1,287 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('@/lib/supabase', () => ({
+  supabase: {
+    from: () => {
+      throw new Error('avito adapter must not call supabase');
+    },
+    rpc: () => {
+      throw new Error('avito adapter must not call supabase rpc');
+    },
+  },
+}));
+
+import {
+  AVITO_METHODS_NOT_IN_OFFICIAL_CONTRACT,
+  AVITO_METHOD_NOT_IN_CONTRACT_CODE,
+  AVITO_OFFICIAL_METHODS,
+  AVITO_OFFICIAL_SCOPES,
+  ASI_AVITO_PARTNER_ACCESS_REQUIREMENTS,
+} from '../channel-manager-avito-contract';
+import { AvitoOfflineLiveCoreAdapter, isAvitoRetryableError } from '../channel-manager-avito-adapter';
+import { ingestAvitoSnapshotIntoCircuit } from '../channel-manager-avito-ingest';
+import { SimulatedAvitoTransport } from '../channel-manager-avito-simulated-transport';
+import { AsiChannelLifecycleIntegration, REAL_SENDS_ENABLED } from '../channel-manager-lifecycle-integration';
+import { AsiLiveCoreOfflineCircuit } from '../channel-manager-offline-circuit';
+import {
+  CHANNEL_MANAGER_WRITES_DISABLED_CODE,
+  createOtaQuotaAdapter,
+  listUnifiedLiveCoreAdapterCatalog,
+  prepareFirstOfficialOtaAdapterDevelopment,
+} from '../channel-manager-ota-adapters';
+import { REAL_OTA_PUBLISHING_ENABLED } from '../channel-publishing-preparation';
+
+const ACCOUNT = 'acct-avito-1';
+const OTHER = 'acct-avito-2';
+const PROPERTY = 'prop-avito-1';
+const USER = 44001;
+const ITEM = 88001;
+
+function seedBooking(status: string, extra: Record<string, unknown> = {}) {
+  return {
+    avito_booking_id: 11111,
+    base_price: 8000,
+    check_in: '2026-12-10',
+    check_out: '2026-12-12',
+    contact: { email: 'guest@example.test', name: 'Иван', phone: '9997770000' },
+    guest_count: 1,
+    nights: 2,
+    safe_deposit: { owner_amount: 4500, tax: 500, total_amount: 5000 },
+    status,
+    ...extra,
+  };
+}
+
+function adapter() {
+  return new AvitoOfflineLiveCoreAdapter({
+    asiAccountId: ACCOUNT,
+    avitoUserId: USER,
+    listingMap: { [String(ITEM)]: PROPERTY },
+    seed: {
+      items: [{
+        id: ITEM,
+        title: 'Квартира у вокзала',
+        address: 'Иркутск, Ленина 1',
+        status: 'active',
+        url: 'https://www.avito.ru/item/88001',
+      }],
+      bookingsByItemId: { [String(ITEM)]: [seedBooking('active')] },
+      balancePenny: 120000,
+    },
+  });
+}
+
+describe('Avito official offline Live Core adapter', () => {
+  it('records only confirmed official methods and refuses invented ones', () => {
+    const ids = AVITO_OFFICIAL_METHODS.map((item) => item.id);
+    expect(ids).toEqual(expect.arrayContaining([
+      'get_realty_bookings',
+      'put_bookings_info',
+      'post_realty_prices',
+      'post_realty_intervals',
+      'post_realty_base',
+      'get_items',
+    ]));
+    expect(ids).not.toEqual(expect.arrayContaining([...AVITO_METHODS_NOT_IN_OFFICIAL_CONTRACT]));
+    expect(AVITO_OFFICIAL_SCOPES).toContain('short_term_rent:read');
+    const avito = adapter();
+    expect(() => avito.rejectUnofficialMethod('str_booking_webhook')).toThrowError(/официальном контракте/);
+    expect(avito.transport.request({
+      method: 'GET',
+      path: '/realty/v1/invented-cursor',
+      asiAccountId: ACCOUNT,
+      avitoUserId: USER,
+    }).code).toBe(AVITO_METHOD_NOT_IN_CONTRACT_CODE);
+  });
+
+  it('imports listings and matches them to the owner property without a live connection', async () => {
+    const avito = adapter();
+    const listings = await avito.listExternalProperties();
+    expect(listings).toEqual([expect.objectContaining({
+      externalObjectId: String(ITEM),
+      propertySetupId: PROPERTY,
+      title: 'Квартира у вокзала',
+    })]);
+    expect(avito.unmatchedListings(listings)).toEqual([]);
+    expect(avito.connected).toBe(false);
+    expect(avito.supportsRealApi).toBe(false);
+    expect(avito.networkCalls).toBe(0);
+  });
+
+  it('reads new, changed and canceled bookings from official GET bookings', async () => {
+    const avito = adapter();
+    const created = await avito.readBookings();
+    expect(created[0]).toEqual(expect.objectContaining({
+      externalBookingId: '11111',
+      status: 'confirmed',
+      changeKind: 'created',
+      guestContactRef: 'avito:11111',
+    }));
+
+    avito.transport.seedBooking(ITEM, seedBooking('active', { check_out: '2026-12-13' }));
+    const updated = await avito.readBookings();
+    expect(updated[0]?.changeKind).toBe('updated');
+    expect(updated[0]?.checkOutDate).toBe('2026-12-13');
+
+    avito.transport.seedBooking(ITEM, seedBooking('canceled', { check_out: '2026-12-13' }));
+    const canceled = await avito.readBookings();
+    expect(canceled[0]?.status).toBe('cancelled');
+    expect(canceled[0]?.changeKind).toBe('cancelled');
+  });
+
+  it('includes pending bookings only when with_unpaid is set, and leaves unknown statuses unknown', async () => {
+    const avito = adapter();
+    avito.transport.seedBooking(ITEM, seedBooking('pending', { avito_booking_id: 22222 }));
+    avito.transport.seedBooking(ITEM, seedBooking('mystery', { avito_booking_id: 33333 }));
+    const withUnpaid = avito.readOfficialBookings(ITEM, true);
+    const paidOnly = avito.readOfficialBookings(ITEM, false);
+    expect(withUnpaid.map((row) => row.avito_booking_id).sort()).toEqual([11111, 22222, 33333]);
+    expect(paidOnly.map((row) => row.avito_booking_id)).toEqual([11111, 33333]);
+    expect(avito.normalizeBookingStatus('pending')).toBe('new');
+    expect(avito.normalizeBookingStatus('mystery')).toBe('unknown');
+  });
+
+  it('syncs occupancy and rates through simulated official write methods only', async () => {
+    const avito = adapter();
+    expect(avito.simulateAvailabilityWrite(ITEM, ['2026-12-20']).wroteReal).toBe(false);
+    expect(avito.simulatePriceWrite(ITEM, [{ date_from: '2026-12-20', date_to: '2026-12-21', price: 5200, extra_guest_fee: 400, minimal_duration: 2 }]).wroteReal).toBe(false);
+    expect(avito.simulateIntervalWrite(ITEM, [{ date_from: '2026-12-22', date_to: '2026-12-23' }]).wroteReal).toBe(false);
+    expect(avito.simulateBaseParamsWrite(ITEM, 2).wroteReal).toBe(false);
+    const journal = avito.transport.getRequestJournal();
+    expect(journal.map((row) => row.path)).toEqual(expect.arrayContaining([
+      `/core/v1/accounts/${USER}/items/${ITEM}/bookings`,
+      `/realty/v1/accounts/${USER}/items/${ITEM}/prices`,
+      '/realty/v1/items/intervals',
+      `/realty/v1/items/${ITEM}/base`,
+    ]));
+    const rates = await avito.readRates();
+    expect(rates.some((day) => day.date === '2026-12-20' && day.priceAmount === 5200)).toBe(true);
+    const calendar = await avito.readCalendar();
+    expect(calendar.some((day) => day.date === '2026-12-20' && day.availabilityStatus === 'blocked')).toBe(true);
+    await expect(avito.writePrices()).rejects.toMatchObject({ code: CHANNEL_MANAGER_WRITES_DISABLED_CODE });
+    await expect(avito.writeAvailability()).rejects.toMatchObject({ code: CHANNEL_MANAGER_WRITES_DISABLED_CODE });
+  });
+
+  it('maps official STR money fields and does not invent a commission split', () => {
+    const facts = adapter().collectFinanceFacts([seedBooking('active')]);
+    expect(facts[0]).toEqual(expect.objectContaining({
+      grossMinor: 800000,
+      depositOwnerMinor: 450000,
+      depositTaxMinor: 50000,
+      depositTotalMinor: 500000,
+      commissionMinor: null,
+      payoutMinor: null,
+      commissionInOfficialContract: false,
+    }));
+  });
+
+  it('keeps guest contact as a verified-identity candidate and starts lifecycle without real sends', async () => {
+    const avito = adapter();
+    const circuit = new AsiLiveCoreOfflineCircuit({ accountId: ACCOUNT, propertyId: PROPERTY });
+    const lifecycle = new AsiChannelLifecycleIntegration({
+      circuit,
+      staff: [{ id: 'cleaner-1', name: 'Мария', available: true, propertyIds: [PROPERTY] }],
+      now: () => '2026-12-04T12:00:00.000Z',
+    });
+    const ingested = await ingestAvitoSnapshotIntoCircuit({ adapter: avito, circuit, lifecycle });
+    expect(ingested.accepted[0]?.accepted).toBe(true);
+    expect(ingested.realSends).toBe(0);
+    expect(ingested.realNetwork).toBe(0);
+    expect(lifecycle.getHousekeeping('11111')?.status).toBe('assigned');
+    expect(lifecycle.getCommunicationDrafts('11111').every((draft) => draft.sent === false && draft.delivery === 'dry_run')).toBe(true);
+    expect(REAL_SENDS_ENABLED).toBe(false);
+
+    const candidates = avito.collectGuestContactCandidates(avito.readOfficialBookings(ITEM));
+    expect(candidates[0]?.autoMerge).toBe(false);
+    const linked = circuit.linkImportedBookingToGuest({
+      bookingId: '11111',
+      evidence: {
+        telegramId: '70001',
+        verifiedPhone: candidates[0]?.phone ?? undefined,
+        bookingDocumentMatch: true,
+        channel: 'avito',
+        externalRef: candidates[0]?.guestContactRef,
+        guestSafeName: candidates[0]?.guestSafeName,
+      },
+    });
+    expect(linked.status === 'linked' || linked.status === 'created').toBe(true);
+    expect(circuit.getGuestMemory(ACCOUNT, linked.guestId!)?.stayCount).toBe(1);
+    expect(circuit.getGuestMemory(OTHER, linked.guestId!)).toBeNull();
+  });
+
+  it('replays identical GET snapshots, queues during disconnect, and retries official 429/500', async () => {
+    const avito = adapter();
+    const circuit = new AsiLiveCoreOfflineCircuit({ accountId: ACCOUNT, propertyId: PROPERTY });
+    const first = await ingestAvitoSnapshotIntoCircuit({ adapter: avito, circuit });
+    const second = await ingestAvitoSnapshotIntoCircuit({ adapter: avito, circuit });
+    expect(first.accepted[0]?.accepted).toBe(true);
+    expect(second.accepted[0]?.replayed).toBe(true);
+
+    avito.transport.disconnect();
+    await expect(avito.readBookings()).rejects.toMatchObject({ code: 'avito_disconnected', retryable: true });
+    avito.transport.reconnect();
+    expect(await avito.readBookings()).toHaveLength(1);
+
+    avito.transport.forceUpstreamStatus(500);
+    try {
+      await avito.readBookings();
+      throw new Error('expected retryable 500');
+    } catch (error) {
+      expect(isAvitoRetryableError(error)).toBe(true);
+    }
+
+    const limited = new AvitoOfflineLiveCoreAdapter({
+      asiAccountId: ACCOUNT,
+      avitoUserId: USER,
+      transport: new SimulatedAvitoTransport({ asiAccountId: ACCOUNT, avitoUserId: USER, seed: { items: [{ id: ITEM }] }, maxCallsPerWindow: 1 }),
+    });
+    await limited.listExternalProperties();
+    await expect(limited.listExternalProperties()).rejects.toMatchObject({ code: 'avito_rate_limited', retryable: true });
+  });
+
+  it('isolates Avito accounts, respects red owner authority, and keeps other OTA adapters unavailable', async () => {
+    const avito = adapter();
+    expect(avito.transport.request({
+      method: 'GET',
+      path: '/core/v1/items',
+      asiAccountId: OTHER,
+      avitoUserId: USER,
+    }).code).toBe('account_scope_mismatch');
+
+    const circuit = new AsiLiveCoreOfflineCircuit({ accountId: ACCOUNT, propertyId: PROPERTY, ownerMode: 'red' });
+    const blocked = await ingestAvitoSnapshotIntoCircuit({ adapter: avito, circuit });
+    expect(blocked.accepted[0]?.message).toBe('confirm_required');
+    circuit.confirmAction('avito:11111:created:2026-12-10:2026-12-12:confirmed');
+    circuit.confirmAction('avito:11111:updated:2026-12-10:2026-12-12:confirmed');
+    const confirmed = await ingestAvitoSnapshotIntoCircuit({ adapter: avito, circuit });
+    expect(confirmed.accepted[0]?.accepted).toBe(true);
+
+    expect(createOtaQuotaAdapter('sutochno').connected).toBe(false);
+    await expect(createOtaQuotaAdapter('sutochno').readBookings()).rejects.toMatchObject({ code: 'real_api_not_connected' });
+    const catalog = listUnifiedLiveCoreAdapterCatalog();
+    expect(catalog.find((item) => item.id === 'avito')?.status).toBe('offline_contract_ready');
+    expect(catalog.every((item) => item.connected === false && item.writePrices === false)).toBe(true);
+    const prep = prepareFirstOfficialOtaAdapterDevelopment('avito');
+    expect(prep.admission).toBe('blocked');
+    expect(prep.liveEnabled).toBe(false);
+    expect(prep.adapter.supportsRealApi).toBe(false);
+    expect(REAL_OTA_PUBLISHING_ENABLED).toBe(false);
+    expect(ASI_AVITO_PARTNER_ACCESS_REQUIREMENTS.scrapingForbidden).toBe(true);
+    expect(ASI_AVITO_PARTNER_ACCESS_REQUIREMENTS.steps.map((step) => step.id)).toEqual(expect.arrayContaining([
+      'partner_application',
+      'oauth_authorization_code',
+      'credentials_owner_gate',
+    ]));
+    for (const file of [
+      'src/lib/booking-ops/channel-manager-avito-adapter.ts',
+      'src/lib/booking-ops/channel-manager-avito-ingest.ts',
+      'src/lib/booking-ops/channel-manager-avito-simulated-transport.ts',
+    ]) {
+      const source = readFileSync(resolve(process.cwd(), file), 'utf8');
+      expect(source).not.toMatch(/@\/lib\/distribution/);
+      expect(source).not.toMatch(/\bfetch\s*\(/);
+    }
+  });
+});

@@ -23,6 +23,7 @@ import {
   classifyBookingChange,
   normalizeExternalBookingStatus,
 } from './channel-manager-live-core';
+import { createAvitoOfflineLiveCoreAdapter } from './channel-manager-avito-adapter';
 import type { ChannelManagerProvider } from './channel-manager-access-import';
 import { CHANNEL_PROVIDER_ADAPTERS } from './channel-manager-access-import';
 
@@ -55,6 +56,7 @@ export type AsiChannelAdapterStatus =
   | 'manual_available'
   | 'foundation'
   | 'candidate_not_connected'
+  | 'offline_contract_ready'
   | 'blocked';
 
 const UNAVAILABLE_CAPABILITIES: ChannelLiveCapabilities = {
@@ -161,7 +163,16 @@ export class UnavailableLiveCoreAdapter implements ChannelManagerLiveCoreAdapter
   }
 }
 
-export function createOtaQuotaAdapter(id: AsiOtaQuotaCandidateId): UnavailableLiveCoreAdapter {
+export type OfflineQuotaAdapter = ChannelManagerLiveCoreAdapter & {
+  readonly connected: false;
+  readonly supportsRealApi: false;
+  readonly networkCalls: number;
+};
+
+export function createOtaQuotaAdapter(id: AsiOtaQuotaCandidateId): OfflineQuotaAdapter {
+  if (id === 'avito') {
+    return createAvitoOfflineLiveCoreAdapter();
+  }
   return new UnavailableLiveCoreAdapter(id, 'other');
 }
 
@@ -187,7 +198,9 @@ export function listUnifiedLiveCoreAdapterCatalog(): Array<{
     supportsRealApi: false as const,
     writePrices: false as const,
     writeAvailability: false as const,
-    status: 'candidate_not_connected' as const,
+    status: item.id === 'avito'
+      ? 'offline_contract_ready' as const
+      : 'candidate_not_connected' as const,
   }));
   const transitional = TRANSITIONAL_CHANNEL_MANAGER_SOURCES.map((id) => ({
     id,
@@ -240,12 +253,16 @@ export function assertPlaceholderProvidersHaveNoRealApi(): void {
  */
 export const FIRST_OFFICIAL_OTA_ADAPTER_ADMISSION = 'blocked' as const;
 
+export const FIRST_OFFICIAL_OTA_SATISFIED_GATES = [
+  'owner_selected_first_candidate_avito',
+  'legal_api_contract_documented',
+  'offline_adapter_implemented',
+] as const;
+
 export const FIRST_OFFICIAL_OTA_REMAINING_GATES = [
-  'owner_selected_official_ota',
-  'legal_api_contract',
   'credentials_owner_gate',
-  'offline_contract_tests',
   'read_only_pilot_admission',
+  'live_write_admission',
 ] as const;
 
 export type FirstOfficialOtaAdapterPrep = {
@@ -259,8 +276,9 @@ export type FirstOfficialOtaAdapterPrep = {
   officialApiRequired: true;
   scrapingForbidden: true;
   dualRunRequired: true;
-  adapter: UnavailableLiveCoreAdapter;
+  adapter: OfflineQuotaAdapter;
   remainingGates: typeof FIRST_OFFICIAL_OTA_REMAINING_GATES;
+  satisfiedGates: typeof FIRST_OFFICIAL_OTA_SATISFIED_GATES;
 };
 
 export function prepareFirstOfficialOtaAdapterDevelopment(
@@ -281,6 +299,7 @@ export function prepareFirstOfficialOtaAdapterDevelopment(
       ? createOtaQuotaAdapter(candidateId)
       : new UnavailableLiveCoreAdapter('unselected_official_ota'),
     remainingGates: FIRST_OFFICIAL_OTA_REMAINING_GATES,
+    satisfiedGates: FIRST_OFFICIAL_OTA_SATISFIED_GATES,
   };
 }
 
