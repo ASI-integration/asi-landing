@@ -1,0 +1,142 @@
+{
+  "schema": "asi.vzi.v2.shadow-fixtures.v1",
+  "status": "DESIGN_ONLY_SYNTHETIC_OBJECTS",
+  "costRub": 0,
+  "notes": [
+    "Objects are design fixtures from the 2026-12-03/04 audits, not a live OSM pull.",
+    "V1 numbers are recorded snapshots or matrix corridors. Public scoring is not rerun.",
+    "Coefficients are starting values and are not empirically confirmed."
+  ],
+  "cases": [
+    {
+      "id": "hospital_1km_vs_airport_5km_hospital",
+      "address": "федеральная больница 1 км",
+      "completeness": { "sources": 1, "allowlist": 1, "geocode": 1 },
+      "objects": [
+        { "id": "hospital", "name": "федеральная больница", "category": "medical_federal", "d_geo": 1000 }
+      ],
+      "v1": { "note": "V1 decay at 1 km is 0.266 vs V2 ~0.77" }
+    },
+    {
+      "id": "hospital_1km_vs_airport_5km_airport",
+      "address": "аэропорт 5 км",
+      "completeness": { "sources": 1, "allowlist": 1, "geocode": 1 },
+      "objects": [
+        { "id": "airport", "name": "международный аэропорт", "category": "airport", "d_geo": 5000 }
+      ],
+      "v1": { "note": "V1 decay at 5 km is 0.029 vs V2 ~0.73" }
+    },
+    {
+      "id": "tverskaya_7",
+      "address": "Москва, Тверская улица, 7",
+      "completeness": { "sources": 0.9, "allowlist": 1, "geocode": 1 },
+      "objects": [
+        { "id": "red-square", "name": "Красная площадь", "category": "attraction_unesco", "d_geo": 654 },
+        { "id": "bolshoi-attraction", "name": "Большой театр (достопримечательность)", "category": "attraction_federal", "d_geo": 429 },
+        { "id": "kremlin", "name": "Кремль", "category": "attraction_unesco", "d_geo": 900 },
+        { "id": "bolshoi-venue", "name": "Большой театр (площадка)", "category": "venue_federal", "d_geo": 429, "overlapFactor": 0.35 },
+        { "id": "cbd", "name": "деловое ядро Тверской", "category": "business_cbd", "d_geo": 350 }
+      ],
+      "v1": { "public": 45, "evergreen": 59, "verdict": "Спокойная жилая зона", "expectedRange": "80–100" }
+    },
+    {
+      "id": "nevsky_28",
+      "address": "Санкт-Петербург, Невский проспект, 28",
+      "completeness": { "sources": 0.85, "allowlist": 1, "geocode": 1 },
+      "objects": [
+        { "id": "kazan", "name": "Казанский собор", "category": "attraction_federal", "d_geo": 181 },
+        { "id": "hermitage", "name": "Эрмитаж", "category": "attraction_unesco", "d_geo": 1400 },
+        { "id": "savior", "name": "Спас на Крови", "category": "attraction_federal", "d_geo": 900 }
+      ],
+      "v1": { "public": 79, "evergreen": 100, "expectedRange": "80–100" }
+    },
+    {
+      "id": "presnenskaya_12",
+      "address": "Москва, Пресненская набережная, 12",
+      "completeness": { "sources": 0.8, "allowlist": 0.7, "geocode": 1 },
+      "objects": [
+        { "id": "moscow-city", "name": "Москва-Сити", "category": "business_cbd", "d_geo": 200, "S": 1, "Sig": 1 }
+      ],
+      "v1": { "expectedRange": "80–100", "verdict": "corporate" }
+    },
+    {
+      "id": "maryino_153",
+      "address": "Москва, Люблинская улица, 153",
+      "completeness": { "sources": 0.7, "allowlist": 1, "geocode": 1 },
+      "objects": [
+        { "id": "mall", "name": "районный ТЦ", "category": "retail_destination", "d_geo": 600 },
+        { "id": "clinic", "name": "поликлиника", "category": "medical_local", "d_geo": 800 }
+      ],
+      "v1": { "public": 5, "expectedRange": "45–70", "note": "Matrix corridor includes metro livability, which V2 excludes." }
+    },
+    {
+      "id": "sochi_kurortny_50",
+      "address": "Сочи, Курортный проспект, 50",
+      "completeness": { "sources": 0.75, "allowlist": 0.6, "geocode": 1 },
+      "objects": [
+        { "id": "beach", "name": "пляж", "category": "beach_coast", "d_geo": 957 }
+      ],
+      "v1": { "public": 4, "expectedRange": "65–90" }
+    },
+    {
+      "id": "pulkovo_8km",
+      "address": "квартира в 8 км от Пулково",
+      "completeness": { "sources": 1, "allowlist": 1, "geocode": 0.9 },
+      "objects": [
+        { "id": "pulkovo", "name": "Пулково", "category": "airport", "d_geo": 8000 }
+      ],
+      "v1": { "expectedRange": "40–70" }
+    },
+    {
+      "id": "sechenov_400m",
+      "address": "Москва, Большая Пироговская улица, 2",
+      "completeness": { "sources": 0.8, "allowlist": 1, "geocode": 1 },
+      "objects": [
+        { "id": "sechenov", "name": "Сеченовский кластер", "category": "medical_federal", "d_geo": 400 }
+      ],
+      "v1": { "expectedRange": "65–90" }
+    },
+    {
+      "id": "togliatti_industrial",
+      "address": "Тольятти, Южное шоссе, 20",
+      "completeness": { "sources": 0.6, "allowlist": 0.5, "geocode": 0.9 },
+      "objects": [
+        { "id": "plant", "name": "крупный завод", "category": "industrial_major", "d_geo": 1200 }
+      ],
+      "v1": { "expectedRange": "15–40" }
+    },
+    {
+      "id": "komendantsky_metro_residential",
+      "address": "Санкт-Петербург, Комендантский проспект, 23к1",
+      "completeness": { "sources": 0.7, "allowlist": 1, "geocode": 1 },
+      "objects": [
+        { "id": "mall", "name": "районный ТЦ", "category": "retail_destination", "d_geo": 450 },
+        { "id": "housing", "name": "крупный ЖК", "category": "residential_mass", "d_geo": 200 }
+      ],
+      "v1": { "expectedRange": "55–75", "note": "V1 corridor is metro residential. Metro is not a V2 object." }
+    },
+    {
+      "id": "empty_complete",
+      "address": "пустая полная выборка",
+      "completeness": { "sources": 1, "allowlist": 1, "geocode": 1 },
+      "objects": [],
+      "v1": { "public": 5, "note": "V1 floor 5 on empty OSM. V2 publishes 0 when completeness is high." }
+    },
+    {
+      "id": "empty_incomplete",
+      "address": "дырявые данные",
+      "completeness": { "sources": 0.1, "allowlist": 0.1, "geocode": 0.4 },
+      "objects": [],
+      "v1": { "public": 5, "verdict": "слабый спрос" }
+    },
+    {
+      "id": "walk_detour",
+      "address": "геометрия vs крюк пешком",
+      "completeness": { "sources": 1, "allowlist": 1, "geocode": 1 },
+      "objects": [
+        { "id": "hospital-direct", "name": "больница по прямой 400 м", "category": "medical_federal", "d_geo": 400, "d_walk": 400 },
+        { "id": "hospital-detour", "name": "больница с крюком", "category": "medical_federal", "d_geo": 400, "d_walk": 1600 }
+      ]
+    }
+  ]
+}
