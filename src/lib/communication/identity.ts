@@ -31,6 +31,241 @@ export interface UnifiedGuestIdentity {
   lastName?: string;
 }
 
+export type IdentityMatchVia = 'id' | 'telegram' | 'vk' | 'phone' | 'email';
+
+export type IdentityConflictReason =
+  | 'shared_phone'
+  | 'shared_email'
+  | 'ambiguous_contact'
+  | 'unverified_ota_ref'
+  | 'corporate_phone';
+
+export type IdentityConflictRecord = {
+  at: string;
+  reason: IdentityConflictReason;
+  candidateGuestId?: string;
+  existingGuestId?: string;
+  channel?: string;
+  externalRef?: string;
+};
+
+export type VerifiedIdentityEvidence = {
+  telegramId?: string | null;
+  vkId?: string | null;
+  verifiedPhone?: string | null;
+  verifiedEmail?: string | null;
+  bookingDocumentMatch?: boolean;
+  operatorConfirm?: boolean;
+  channel?: string;
+  externalRef?: string;
+  guestSafeName?: string | null;
+};
+
+export type ChannelIdentityBinding = {
+  guestId: string;
+  channel: string;
+  externalRef: string;
+  verificationStatus: 'unknown' | 'unverified' | 'verified';
+  conflictStatus: 'none' | 'conflict';
+};
+
+export type ChannelIdentityStore = {
+  guests: Map<string, UnifiedGuestIdentity>;
+  byTelegramId: Map<string, string>;
+  byVkId: Map<string, string>;
+  byVerifiedPhone: Map<string, string>;
+  bindings: Map<string, ChannelIdentityBinding>;
+  conflicts: IdentityConflictRecord[];
+};
+
+const identityConflicts: IdentityConflictRecord[] = [];
+
+export function listIdentityConflicts(): IdentityConflictRecord[] {
+  return [...identityConflicts];
+}
+
+export function createChannelIdentityStore(): ChannelIdentityStore {
+  return {
+    guests: new Map(),
+    byTelegramId: new Map(),
+    byVkId: new Map(),
+    byVerifiedPhone: new Map(),
+    bindings: new Map(),
+    conflicts: [],
+  };
+}
+
+function bindingKey(channel: string, externalRef: string): string {
+  return `${channel}\0${externalRef}`;
+}
+
+export function canMergeByVerifiedEvidence(
+  existing: UnifiedGuestIdentity,
+  evidence: VerifiedIdentityEvidence,
+): boolean {
+  if (evidence.operatorConfirm === true) return true;
+  if (evidence.telegramId && existing.knownChatIds.includes(evidence.telegramId)) return true;
+  if (evidence.vkId && existing.knownVkIds.includes(evidence.vkId)) return true;
+  const phone = evidence.verifiedPhone ? normalisePhone(evidence.verifiedPhone) : '';
+  if (phone && existing.knownPhones.includes(phone) && evidence.bookingDocumentMatch === true) {
+    return true;
+  }
+  return false;
+}
+
+function recordConflict(
+  store: ChannelIdentityStore | null,
+  conflict: Omit<IdentityConflictRecord, 'at'> & { at?: string },
+): IdentityConflictRecord {
+  const row: IdentityConflictRecord = { at: conflict.at ?? new Date().toISOString(), ...conflict };
+  identityConflicts.push(row);
+  store?.conflicts.push(row);
+  return row;
+}
+
+export function bindVerifiedChannelIdentity(
+  store: ChannelIdentityStore,
+  evidence: VerifiedIdentityEvidence,
+): {
+  status: 'linked' | 'created' | 'conflict' | 'unverified';
+  guestId?: string;
+  conflict?: IdentityConflictRecord;
+} {
+  const channel = String(evidence.channel ?? '').trim();
+  const externalRef = String(evidence.externalRef ?? '').trim();
+  if (!channel || !externalRef) {
+    return { status: 'unverified' };
+  }
+
+  const existingBinding = store.bindings.get(bindingKey(channel, externalRef));
+  if (existingBinding?.conflictStatus === 'conflict') {
+    return {
+      status: 'conflict',
+      guestId: existingBinding.guestId,
+      conflict: store.conflicts.find((item) => item.externalRef === externalRef),
+    };
+  }
+  if (existingBinding?.verificationStatus === 'verified') {
+    return { status: 'linked', guestId: existingBinding.guestId };
+  }
+
+  const telegramHit = evidence.telegramId ? store.byTelegramId.get(evidence.telegramId) : undefined;
+  const vkHit = evidence.vkId ? store.byVkId.get(evidence.vkId) : undefined;
+  const phone = evidence.verifiedPhone ? normalisePhone(evidence.verifiedPhone) : '';
+  const phoneHit = phone ? store.byVerifiedPhone.get(phone) : undefined;
+
+  const hits = [...new Set([telegramHit, vkHit].filter(Boolean))] as string[];
+  if (phoneHit && evidence.bookingDocumentMatch === true && !hits.includes(phoneHit)) {
+    hits.push(phoneHit);
+  }
+
+  if (hits.length > 1) {
+    const conflict = recordConflict(store, {
+      reason: 'ambiguous_contact',
+      existingGuestId: hits[0],
+      candidateGuestId: hits[1],
+      channel,
+      externalRef,
+    });
+    store.bindings.set(bindingKey(channel, externalRef), {
+      guestId: hits[0],
+      channel,
+      externalRef,
+      verificationStatus: 'unverified',
+      conflictStatus: 'conflict',
+    });
+    return { status: 'conflict', conflict };
+  }
+
+  if (phone && phoneHit && evidence.bookingDocumentMatch !== true && evidence.operatorConfirm !== true) {
+    const conflict = recordConflict(store, {
+      reason: evidence.channel === 'corporate' ? 'corporate_phone' : 'shared_phone',
+      existingGuestId: phoneHit,
+      channel,
+      externalRef,
+    });
+    store.bindings.set(bindingKey(channel, externalRef), {
+      guestId: phoneHit,
+      channel,
+      externalRef,
+      verificationStatus: 'unverified',
+      conflictStatus: 'conflict',
+    });
+    return { status: 'conflict', conflict };
+  }
+
+  const email = evidence.verifiedEmail ? evidence.verifiedEmail.toLowerCase() : '';
+  if (email && !evidence.operatorConfirm && !evidence.telegramId && evidence.bookingDocumentMatch !== true) {
+    const emailOwner = [...store.guests.values()].find((guest) => guest.knownEmails.includes(email));
+    if (emailOwner) {
+      const conflict = recordConflict(store, {
+        reason: 'shared_email',
+        existingGuestId: emailOwner.guestId,
+        channel,
+        externalRef,
+      });
+      store.bindings.set(bindingKey(channel, externalRef), {
+        guestId: emailOwner.guestId,
+        channel,
+        externalRef,
+        verificationStatus: 'unverified',
+        conflictStatus: 'conflict',
+      });
+      return { status: 'conflict', conflict };
+    }
+  }
+
+  const verified = Boolean(
+    evidence.operatorConfirm
+    || evidence.telegramId
+    || (phone && evidence.bookingDocumentMatch === true),
+  );
+  if (!verified) {
+    store.bindings.set(bindingKey(channel, externalRef), {
+      guestId: '',
+      channel,
+      externalRef,
+      verificationStatus: 'unverified',
+      conflictStatus: 'none',
+    });
+    return { status: 'unverified' };
+  }
+
+  const guestId = hits[0] ?? `guest_${randomUUID().slice(0, 8)}`;
+  const existing = store.guests.get(guestId) ?? {
+    guestId,
+    knownEmails: [],
+    knownPhones: [],
+    knownChatIds: [],
+    knownVkIds: [],
+    firstName: evidence.guestSafeName ?? undefined,
+  };
+  if (evidence.telegramId && !existing.knownChatIds.includes(evidence.telegramId)) {
+    existing.knownChatIds.push(evidence.telegramId);
+    store.byTelegramId.set(evidence.telegramId, guestId);
+  }
+  if (evidence.vkId && !existing.knownVkIds.includes(evidence.vkId)) {
+    existing.knownVkIds.push(evidence.vkId);
+    store.byVkId.set(evidence.vkId, guestId);
+  }
+  if (phone && evidence.bookingDocumentMatch === true && !existing.knownPhones.includes(phone)) {
+    existing.knownPhones.push(phone);
+    store.byVerifiedPhone.set(phone, guestId);
+  }
+  if (email && evidence.bookingDocumentMatch === true && !existing.knownEmails.includes(email)) {
+    existing.knownEmails.push(email);
+  }
+  store.guests.set(guestId, existing);
+  store.bindings.set(bindingKey(channel, externalRef), {
+    guestId,
+    channel,
+    externalRef,
+    verificationStatus: 'verified',
+    conflictStatus: 'none',
+  });
+  return { status: hits[0] ? 'linked' : 'created', guestId };
+}
+
 // ─── In-Memory Cache (keyed by guestId) ──────────────────────────────────────
 
 const identityCache = new Map<string, UnifiedGuestIdentity>();
@@ -43,15 +278,18 @@ const byEmail      = new Map<string, string>(); // lower email → guestId
 
 // ─── Public API ───────────────────────────────────────────────────────────────
 
+function isStrongIdentityVia(via: IdentityMatchVia | null): boolean {
+  return via === 'id' || via === 'telegram' || via === 'vk';
+}
+
 export async function resolveGuestIdentity(
   envelope: InboundMessageEnvelope,
 ): Promise<UnifiedGuestIdentity | null> {
-  // 1. Cache lookup
   const cached = lookupInCache(envelope);
-  if (cached) return cached;
-
-  // 2. Supabase lookup
-  return resolveFromDB(envelope);
+  if (cached && isStrongIdentityVia(cached.via)) return cached.identity;
+  const durable = await resolveFromDB(envelope);
+  if (durable && isStrongIdentityVia(durable.via)) return durable.identity;
+  return null;
 }
 
 export async function createOrMergeIdentity(
@@ -66,9 +304,27 @@ export async function createOrMergeIdentity(
     if (durableById) return mergeAndPersist(durableById, envelope);
   }
 
-  // Try to find existing identity
-  const existing = await resolveGuestIdentity(envelope);
-  if (existing) return mergeAndPersist(existing, envelope);
+  const cached = lookupInCache(envelope);
+  if (cached && isStrongIdentityVia(cached.via)) return mergeAndPersist(cached.identity, envelope);
+  if (cached && (cached.via === 'phone' || cached.via === 'email')) {
+    recordConflict(null, {
+      reason: cached.via === 'phone' ? 'shared_phone' : 'shared_email',
+      existingGuestId: cached.identity.guestId,
+      channel: envelope.channel,
+      externalRef: envelope.externalUserId,
+    });
+  }
+
+  const durable = await resolveFromDB(envelope);
+  if (durable && isStrongIdentityVia(durable.via)) return mergeAndPersist(durable.identity, envelope);
+  if (durable && (durable.via === 'phone' || durable.via === 'email')) {
+    recordConflict(null, {
+      reason: durable.via === 'phone' ? 'shared_phone' : 'shared_email',
+      existingGuestId: durable.identity.guestId,
+      channel: envelope.channel,
+      externalRef: envelope.externalUserId,
+    });
+  }
 
   // Create new contact
   const guestId = existingId ?? `guest_${randomUUID().slice(0, 8)}`;
@@ -86,8 +342,15 @@ export async function createOrMergeIdentity(
   // also converges concurrent creates onto the row protected by the unique
   // telegram_id constraint instead of leaving a process-local phantom guestId.
   await persistContact(merged, envelope);
-  const durable = await resolveFromDB(envelope);
-  if (durable) return durable;
+  if (existingId) {
+    const durableById = await resolveFromDBByGuestId(existingId);
+    if (durableById) return durableById;
+  }
+  const durableAfterWrite = await resolveFromDB(envelope);
+  if (durableAfterWrite && isStrongIdentityVia(durableAfterWrite.via)) return durableAfterWrite.identity;
+  if (durableAfterWrite && durableAfterWrite.identity.guestId === merged.guestId) {
+    return durableAfterWrite.identity;
+  }
 
   // DB outages remain best-effort for the current process. Guest memory has a
   // tg_contacts FK, so no durable memory can be created from this fallback.
@@ -97,30 +360,36 @@ export async function createOrMergeIdentity(
 
 // ─── Resolution Helpers ───────────────────────────────────────────────────────
 
-function lookupInCache(envelope: InboundMessageEnvelope): UnifiedGuestIdentity | null {
+function lookupInCache(
+  envelope: InboundMessageEnvelope,
+): { identity: UnifiedGuestIdentity; via: IdentityMatchVia } | null {
   // VK: look up by externalUserId (vk_<userId>) before falling through to chatId
   if (envelope.channel === 'vk' && envelope.externalUserId) {
     const guestId = byVkId.get(envelope.externalUserId);
-    if (guestId) return identityCache.get(guestId) ?? null;
+    const identity = guestId ? identityCache.get(guestId) ?? null : null;
+    if (identity) return { identity, via: 'vk' };
   }
   if (envelope.chatId && envelope.channel !== 'vk') {
     const guestId = byTelegramId.get(envelope.chatId);
-    if (guestId) return identityCache.get(guestId) ?? null;
+    const identity = guestId ? identityCache.get(guestId) ?? null : null;
+    if (identity) return { identity, via: 'telegram' };
   }
   if (envelope.phoneNumber) {
     const guestId = byPhone.get(normalisePhone(envelope.phoneNumber));
-    if (guestId) return identityCache.get(guestId) ?? null;
+    const identity = guestId ? identityCache.get(guestId) ?? null : null;
+    if (identity) return { identity, via: 'phone' };
   }
   if (envelope.email) {
     const guestId = byEmail.get(envelope.email.toLowerCase());
-    if (guestId) return identityCache.get(guestId) ?? null;
+    const identity = guestId ? identityCache.get(guestId) ?? null : null;
+    if (identity) return { identity, via: 'email' };
   }
   return null;
 }
 
 async function resolveFromDB(
   envelope: InboundMessageEnvelope,
-): Promise<UnifiedGuestIdentity | null> {
+): Promise<{ identity: UnifiedGuestIdentity; via: IdentityMatchVia } | null> {
   if (process.env.TELEGRAM_DRY_RUN === '1') return null;
   try {
     // VK: look up by vk_id column (added in migration 20260410000001)
@@ -130,7 +399,7 @@ async function resolveFromDB(
         .select('*')
         .eq('vk_id', envelope.externalUserId)
         .maybeSingle();
-      if (data) return cacheAndReturn(data);
+      if (data) return { identity: cacheAndReturn(data), via: 'vk' };
     }
 
     // Telegram / generic chatId
@@ -140,7 +409,7 @@ async function resolveFromDB(
         .select('*')
         .eq('telegram_id', envelope.chatId)
         .maybeSingle();
-      if (data) return cacheAndReturn(data);
+      if (data) return { identity: cacheAndReturn(data), via: 'telegram' };
     }
 
     if (envelope.phoneNumber) {
@@ -149,7 +418,7 @@ async function resolveFromDB(
         .select('*')
         .eq('phone', normalisePhone(envelope.phoneNumber))
         .maybeSingle();
-      if (data) return cacheAndReturn(data);
+      if (data) return { identity: cacheAndReturn(data), via: 'phone' };
     }
     if (envelope.email) {
       const { data } = await supabase
@@ -157,7 +426,7 @@ async function resolveFromDB(
         .select('*')
         .eq('email', envelope.email.toLowerCase())
         .maybeSingle();
-      if (data) return cacheAndReturn(data);
+      if (data) return { identity: cacheAndReturn(data), via: 'email' };
     }
   } catch {
     // DB unavailable — proceed without identity
@@ -323,4 +592,5 @@ export function __resetIdentityCacheForTests(): void {
   byVkId.clear();
   byPhone.clear();
   byEmail.clear();
+  identityConflicts.length = 0;
 }

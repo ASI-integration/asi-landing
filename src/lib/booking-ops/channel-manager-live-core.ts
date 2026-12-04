@@ -203,6 +203,29 @@ export interface ChannelManagerLiveCoreAdapter {
     cursor: ChannelLiveProviderCursor | null;
     limit?: number;
   }): Promise<ChannelLiveIncrementalBatch>;
+  /** Explicit read aliases used by the offline completeness circuit. */
+  readBookings(): Promise<ChannelLiveExternalBooking[]>;
+  readCalendar(): Promise<ChannelLiveCalendarDay[]>;
+  readRates(): Promise<ChannelLiveCalendarDay[]>;
+  /**
+   * Outbound price write. Live Core Phase 1 always rejects with `writes_disabled`.
+   * Real OTA publication requires a separate owner admission.
+   */
+  writePrices(input?: unknown): Promise<never>;
+  /**
+   * Outbound availability write. Live Core Phase 1 always rejects with `writes_disabled`.
+   * Real OTA publication requires a separate owner admission.
+   */
+  writeAvailability(input?: unknown): Promise<never>;
+}
+
+export const CHANNEL_MANAGER_WRITES_DISABLED_CODE = 'writes_disabled' as const;
+
+export async function rejectLiveCoreOutboundWrite(kind: 'prices' | 'availability'): Promise<never> {
+  throw Object.assign(
+    new Error(`Live Core ${kind} write is disabled until a separate live-pilot admission.`),
+    { code: CHANNEL_MANAGER_WRITES_DISABLED_CODE },
+  );
 }
 
 export const MANUAL_LIVE_CAPABILITIES: ChannelLiveCapabilities = {
@@ -966,6 +989,28 @@ export class ManualChannelLiveCoreAdapter implements ChannelManagerLiveCoreAdapt
     ]);
     return { properties, bookings, calendar, pricing, cursors: this.getProviderCursorPlaceholder() };
   }
+
+  async readBookings(): Promise<ChannelLiveExternalBooking[]> {
+    return this.fetchInitialBookingSnapshot();
+  }
+
+  async readCalendar(): Promise<ChannelLiveCalendarDay[]> {
+    return this.fetchCalendarSnapshot();
+  }
+
+  async readRates(): Promise<ChannelLiveCalendarDay[]> {
+    return this.fetchPricingSnapshot();
+  }
+
+  async writePrices(input?: unknown): Promise<never> {
+    void input;
+    return rejectLiveCoreOutboundWrite('prices');
+  }
+
+  async writeAvailability(input?: unknown): Promise<never> {
+    void input;
+    return rejectLiveCoreOutboundWrite('availability');
+  }
 }
 
 /** Manual normalized incremental delta adapter — enabled only when an explicit delta is supplied. */
@@ -1044,6 +1089,28 @@ export class ManualChannelLiveIncrementalAdapter implements ChannelManagerLiveCo
       calendar: this.batch.calendar.slice(0, limit),
       pricing: this.batch.pricing.slice(0, limit),
     };
+  }
+
+  async readBookings(): Promise<ChannelLiveExternalBooking[]> {
+    return this.batch.bookings;
+  }
+
+  async readCalendar(): Promise<ChannelLiveCalendarDay[]> {
+    return this.batch.calendar;
+  }
+
+  async readRates(): Promise<ChannelLiveCalendarDay[]> {
+    return this.batch.pricing;
+  }
+
+  async writePrices(input?: unknown): Promise<never> {
+    void input;
+    return rejectLiveCoreOutboundWrite('prices');
+  }
+
+  async writeAvailability(input?: unknown): Promise<never> {
+    void input;
+    return rejectLiveCoreOutboundWrite('availability');
   }
 }
 
@@ -1132,6 +1199,28 @@ export class ImportedRowsChannelLiveCoreAdapter implements ChannelManagerLiveCor
       throw new Error('Нет ранее импортированных строк. Передайте JSON-снимок или сначала выполните manual snapshot import.');
     }
     return { properties, bookings, calendar, pricing: [], cursors: this.getProviderCursorPlaceholder() };
+  }
+
+  async readBookings(): Promise<ChannelLiveExternalBooking[]> {
+    return this.fetchInitialBookingSnapshot();
+  }
+
+  async readCalendar(): Promise<ChannelLiveCalendarDay[]> {
+    return this.fetchCalendarSnapshot();
+  }
+
+  async readRates(): Promise<ChannelLiveCalendarDay[]> {
+    return this.fetchPricingSnapshot();
+  }
+
+  async writePrices(input?: unknown): Promise<never> {
+    void input;
+    return rejectLiveCoreOutboundWrite('prices');
+  }
+
+  async writeAvailability(input?: unknown): Promise<never> {
+    void input;
+    return rejectLiveCoreOutboundWrite('availability');
   }
 }
 

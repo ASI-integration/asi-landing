@@ -353,6 +353,42 @@ export async function upsertGuestPreference(input: {
   }, { onConflict: 'account_id,guest_id,preference_key' }));
 }
 
+export async function recordVerifiedStay(input: {
+  accountId: string;
+  guestId: string;
+  occurredAt?: string;
+  bookingReference?: string | null;
+  sourceRef?: string | null;
+  summary?: string;
+  db?: SupabaseLike;
+}): Promise<{ stayCount: number }> {
+  const db = input.db ?? (supabase as unknown as SupabaseLike);
+  const accountId = safeAccountId(input.accountId);
+  const guestId = safeGuestId(input.guestId);
+  const occurredAt = input.occurredAt ?? new Date().toISOString();
+  const memory = await loadGuestLongTermMemory({ accountId, guestId }, db);
+  const stayCount = (memory.profile?.stayCount ?? 0) + 1;
+  await responseData(db.from('guest_memory_profiles').upsert({
+    account_id: accountId,
+    guest_id: guestId,
+    stay_count: stayCount,
+    last_stay_at: occurredAt,
+    last_seen_at: occurredAt,
+  }, { onConflict: 'account_id,guest_id' }));
+  await recordGuestOperationalEvent({
+    accountId,
+    guestId,
+    type: 'booking_verified',
+    summary: input.summary ?? 'Подтверждённое бронирование',
+    source: 'verified_booking',
+    sourceRef: input.sourceRef,
+    bookingReference: input.bookingReference,
+    occurredAt,
+    db,
+  });
+  return { stayCount };
+}
+
 export async function recordGuestOperationalEvent(input: {
   accountId: string;
   guestId: string;
