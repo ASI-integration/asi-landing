@@ -15,6 +15,8 @@
 
 Релизный контур `STRIGUNOV4-READY-FOR-DEMO` явно исключает `location scoring improvements`. Этот документ — отдельное исследование, не этап демо-релиза и не заявка на merge.
 
+Дополнение 2026-12-04 (командированные как фундамент, туризм не равен ВЗИ, OTA 4–6, свой менеджер каналов без отдельной платы): [2026-12-04-str-business-model-channel-manager.md](./2026-12-04-str-business-model-channel-manager.md). Текущие стартовые веса — `category-coefficients.json`; предыдущий черновик сохранён в `category-coefficients.pre-addendum.json`.
+
 ---
 
 ## 0. Вердикт проектирования

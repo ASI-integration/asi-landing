@@ -152,9 +152,33 @@ test('Sochi beach seasonal residual is stronger than VZI contribution', () => {
   assert.ok(sochi.vzi < 20);
 });
 
-test('repeat coefficient R defaults to 1 and is overridable without code changes', () => {
+test('repeat coefficient R is taken from JSON and remains overridable without code changes', () => {
   const base = objectContribution({ name: 'cbd', category: 'business_cbd', d_geo: 300 }, coefficients);
-  const halved = objectContribution({ name: 'cbd', category: 'business_cbd', d_geo: 300, R: 0.5 }, coefficients);
-  assert.equal(base.trace.R, coefficients.byId.get('business_cbd').R ?? 1);
+  const expectedR = coefficients.byId.get('business_cbd').R ?? 1;
+  const halved = objectContribution(
+    { name: 'cbd', category: 'business_cbd', d_geo: 300, R: expectedR / 2 },
+    coefficients,
+  );
+  assert.equal(base.trace.R, expectedR);
   assert.ok(Math.abs(halved.contribution * 2 - base.contribution) < 1e-9);
+});
+
+test('high tourism attractiveness does not automatically outrank a CBD at comparable distance', () => {
+  const unesco = objectContribution(
+    { name: 'unesco', category: 'attraction_unesco', d_geo: 650 },
+    coefficients,
+  );
+  const cbd = objectContribution(
+    { name: 'cbd', category: 'business_cbd', d_geo: 350 },
+    coefficients,
+  );
+  assert.equal(unesco.demandClass, 'tourism');
+  assert.equal(cbd.demandClass, 'corporate_repeat');
+  assert.ok(cbd.contribution > unesco.contribution);
+  const fixtures = JSON.parse(fs.readFileSync(path.join(path.dirname(here), 'fixtures/shadow-cases.json'), 'utf8'));
+  const tverskaya = scoreLocation(fixtures.cases.find((item) => item.id === 'tverskaya_7'), coefficients);
+  const nevsky = scoreLocation(fixtures.cases.find((item) => item.id === 'nevsky_28'), coefficients);
+  const presnenskaya = scoreLocation(fixtures.cases.find((item) => item.id === 'presnenskaya_12'), coefficients);
+  assert.ok(tverskaya.corporateRepeat.index >= tverskaya.tourismAttractiveness.index);
+  assert.ok(presnenskaya.vzi > nevsky.vzi);
 });
