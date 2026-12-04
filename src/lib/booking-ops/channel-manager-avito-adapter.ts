@@ -4,20 +4,30 @@
  */
 import { createHash } from 'node:crypto';
 import {
-  AVITO_ACCOUNT_SCOPE_MISMATCH_CODE,
   AVITO_DISCONNECTED_CODE,
-  AVITO_METHOD_NOT_IN_CONTRACT_CODE,
+  AVITO_OCCUPANCY_OVERLAP_CODE,
   AVITO_RATE_LIMIT_CODE,
   AVITO_RETRYABLE_UPSTREAM_CODE,
+  AVITO_YEAR_AHEAD_CLOSE_UNCONFIRMED_CODE,
   assertOfficialAvitoBookingStatus,
+  avitoExclusiveEndDays,
+  avitoInclusiveEndDays,
+  occupancyNightToOpenEnd,
   rejectUnofficialAvitoMethod,
   rublesToMinor,
+  type AvitoOfficialBaseParams,
   type AvitoOfficialBooking,
-  type AvitoOfficialInterval,
+  type AvitoOfficialIntervalsBody,
   type AvitoOfficialItem,
-  type AvitoOfficialPricePeriod,
+  type AvitoOfficialOccupancyBody,
+  type AvitoOfficialPricesBody,
 } from './channel-manager-avito-contract';
-import { SimulatedAvitoTransport, type SimulatedAvitoTransportOptions } from './channel-manager-avito-simulated-transport';
+import {
+  occupancyBlockedDates,
+  intervalOpenDates,
+  SimulatedAvitoTransport,
+  type SimulatedAvitoTransportOptions,
+} from './channel-manager-avito-simulated-transport';
 import {
   CHANNEL_MANAGER_WRITES_DISABLED_CODE,
   classifyBookingChange,
@@ -55,11 +65,13 @@ export type AvitoFinanceFact = {
   source: 'str_booking';
   grossMinor?: number;
   depositOwnerMinor?: number;
-  depositTaxMinor?: number;
+  avitoCommissionMinor?: number;
   depositTotalMinor?: number;
-  commissionMinor: null;
+  commissionMinor?: number;
+  commissionSource: 'safe_deposit.tax';
+  commissionScope: 'prepayment_safe_deposit';
   payoutMinor: null;
-  commissionInOfficialContract: false;
+  commissionInOfficialContract: true;
 };
 
 export type AvitoGuestContactCandidate = {
@@ -92,7 +104,11 @@ const DEFAULT_WINDOW: AvitoAdapterSyncWindow = {
 
 function asError(response: { status: number; code?: string; retryable: boolean; retryAfterMs?: number; body: unknown }): never {
   const code = response.code
-    ?? (response.status === 429 ? AVITO_RATE_LIMIT_CODE : response.status === 503 ? AVITO_DISCONNECTED_CODE : response.status >= 500 ? AVITO_RETRYABLE_UPSTREAM_CODE : 'avito_transport_error');
+    ?? (response.status === 409 ? AVITO_OCCUPANCY_OVERLAP_CODE
+      : response.status === 429 ? AVITO_RATE_LIMIT_CODE
+        : response.status === 503 ? AVITO_DISCONNECTED_CODE
+          : response.status >= 500 ? AVITO_RETRYABLE_UPSTREAM_CODE
+            : 'avito_transport_error');
   throw Object.assign(new Error(`Avito simulated transport ${response.status}`), {
     code,
     retryable: response.retryable,
@@ -102,26 +118,8 @@ function asError(response: { status: number; code?: string; retryable: boolean; 
   });
 }
 
-function daysExclusive(checkIn: string, checkOut: string): string[] {
-  const start = Date.parse(`${checkIn}T00:00:00Z`);
-  const end = Date.parse(`${checkOut}T00:00:00Z`);
-  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return [];
-  const days: string[] = [];
-  for (let ts = start; ts < end; ts += 24 * 60 * 60 * 1000) {
-    days.push(new Date(ts).toISOString().slice(0, 10));
-  }
-  return days;
-}
-
-function expandInclusive(dateFrom: string, dateTo: string): string[] {
-  const start = Date.parse(`${dateFrom}T00:00:00Z`);
-  const end = Date.parse(`${dateTo}T00:00:00Z`);
-  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return [];
-  const days: string[] = [];
-  for (let ts = start; ts <= end; ts += 24 * 60 * 60 * 1000) {
-    days.push(new Date(ts).toISOString().slice(0, 10));
-  }
-  return days;
+function eachDateInclusive(from: string, to: string): string[] {
+  return avitoInclusiveEndDays(from, to);
 }
 
 export class AvitoOfflineLiveCoreAdapter implements ChannelManagerLiveCoreAdapter {
@@ -173,7 +171,8 @@ export class AvitoOfflineLiveCoreAdapter implements ChannelManagerLiveCoreAdapte
   normalizeBookingStatus(raw: unknown): NormalizedExternalBookingStatus {
     if (typeof raw === 'string') {
       const official = assertOfficialAvitoBookingStatus(raw);
-      if (official === 'unknown') return 'unknown';
+      if (official === 'unknown' || official === 'overbook') return 'unknown';
+      if (official === 'canceled') return 'cancelled';
       return normalizeExternalBookingStatus(official);
     }
     return normalizeExternalBookingStatus(raw);
@@ -213,28 +212,29 @@ export class AvitoOfflineLiveCoreAdapter implements ChannelManagerLiveCoreAdapte
 
   async fetchCalendarSnapshot(): Promise<ChannelLiveCalendarDay[]> {
     const items = await this.listExternalProperties();
+    const snapshot = this.transport.snapshot();
     const days: ChannelLiveCalendarDay[] = [];
     for (const item of items) {
       const bookings = this.readItemBookings(item.externalObjectId, false);
-      const blocked = this.transport.snapshot().blockedDatesByItemId[item.externalObjectId] ?? [];
-      const occupancy = new Set<string>(blocked);
+      const occupancy = new Set<string>(occupancyBlockedDates(snapshot.occupancyByItemId[item.externalObjectId]));
       for (const booking of bookings) {
-        if (booking.status === 'cancelled') continue;
+        if (booking.status === 'cancelled' || booking.status === 'unknown') continue;
         if (booking.checkInDate && booking.checkOutDate) {
-          for (const date of daysExclusive(booking.checkInDate, booking.checkOutDate)) occupancy.add(date);
+          for (const date of avitoExclusiveEndDays(booking.checkInDate, booking.checkOutDate)) occupancy.add(date);
         }
       }
-      const intervals = this.transport.snapshot().intervalsByItemId[item.externalObjectId] ?? [];
-      const open = new Set<string>();
-      for (const interval of intervals) {
-        for (const date of expandInclusive(interval.date_from, interval.date_to)) open.add(date);
-      }
-      const dates = [...new Set([...occupancy, ...open])].sort();
+      const intervalState = snapshot.intervalsByItemId[item.externalObjectId];
+      const open = new Set<string>(intervalOpenDates(intervalState));
+      const windowDates = eachDateInclusive(this.window.dateStart, this.window.dateEnd);
+      const dates = intervalState?.yearAheadClose
+        ? windowDates
+        : [...new Set([...occupancy, ...open, ...windowDates.filter((date) => occupancy.has(date))])].sort();
       for (const date of dates) {
+        const blocked = occupancy.has(date) || (intervalState?.yearAheadClose === true && !open.has(date));
         days.push({
           externalObjectId: item.externalObjectId,
           date,
-          availabilityStatus: occupancy.has(date) ? 'blocked' : 'open',
+          availabilityStatus: blocked ? 'blocked' : 'open',
         });
       }
     }
@@ -245,14 +245,13 @@ export class AvitoOfflineLiveCoreAdapter implements ChannelManagerLiveCoreAdapte
     const snapshot = this.transport.snapshot();
     const days: ChannelLiveCalendarDay[] = [];
     for (const [itemId, periods] of Object.entries(snapshot.pricesByItemId)) {
-      const minStay = snapshot.minStayByItemId[itemId];
+      const minStay = snapshot.baseByItemId[itemId]?.minimal_duration ?? null;
       for (const period of periods) {
-        const range = period.date_to ? expandInclusive(period.date_from, period.date_to) : [period.date_from];
-        for (const date of range) {
+        for (const date of avitoInclusiveEndDays(period.date_from, period.date_to)) {
           days.push({
             externalObjectId: itemId,
             date,
-            priceAmount: period.price ?? null,
+            priceAmount: period.night_price ?? null,
             currency: 'RUB',
             minStay: period.minimal_duration ?? minStay ?? null,
           });
@@ -330,17 +329,22 @@ export class AvitoOfflineLiveCoreAdapter implements ChannelManagerLiveCoreAdapte
   }
 
   collectFinanceFacts(bookings: AvitoOfficialBooking[]): AvitoFinanceFact[] {
-    return bookings.map((booking) => ({
-      bookingId: String(booking.avito_booking_id),
-      source: 'str_booking' as const,
-      grossMinor: rublesToMinor(booking.base_price ?? null),
-      depositOwnerMinor: rublesToMinor(booking.safe_deposit?.owner_amount ?? null),
-      depositTaxMinor: rublesToMinor(booking.safe_deposit?.tax ?? null),
-      depositTotalMinor: rublesToMinor(booking.safe_deposit?.total_amount ?? null),
-      commissionMinor: null,
-      payoutMinor: null,
-      commissionInOfficialContract: false as const,
-    }));
+    return bookings.map((booking) => {
+      const avitoCommissionMinor = rublesToMinor(booking.safe_deposit?.tax ?? null);
+      return {
+        bookingId: String(booking.avito_booking_id),
+        source: 'str_booking' as const,
+        grossMinor: rublesToMinor(booking.base_price ?? null),
+        depositOwnerMinor: rublesToMinor(booking.safe_deposit?.owner_amount ?? null),
+        avitoCommissionMinor,
+        depositTotalMinor: rublesToMinor(booking.safe_deposit?.total_amount ?? null),
+        commissionMinor: avitoCommissionMinor,
+        commissionSource: 'safe_deposit.tax' as const,
+        commissionScope: 'prepayment_safe_deposit' as const,
+        payoutMinor: null,
+        commissionInOfficialContract: true as const,
+      };
+    });
   }
 
   collectGuestContactCandidates(bookings: AvitoOfficialBooking[]): AvitoGuestContactCandidate[] {
@@ -354,25 +358,59 @@ export class AvitoOfflineLiveCoreAdapter implements ChannelManagerLiveCoreAdapte
     }));
   }
 
-  simulateAvailabilityWrite(itemId: number, dates: string[]): { result: 'success'; wroteReal: false } {
-    this.call('POST', `/core/v1/accounts/${this.avitoUserId}/items/${itemId}/bookings`, undefined, {
-      bookings: dates.map((date) => ({ date })),
+  simulateAvailabilityWrite(
+    itemId: number,
+    body: AvitoOfficialOccupancyBody,
+  ): { result: 'success'; wroteReal: false } {
+    this.call('POST', `/core/v1/accounts/${this.avitoUserId}/items/${itemId}/bookings`, undefined, body);
+    return { result: 'success', wroteReal: false };
+  }
+
+  simulateOccupiedNightsWrite(
+    itemId: number,
+    dates: string[],
+    extra?: Pick<AvitoOfficialOccupancyBody, 'source'>,
+  ): { result: 'success'; wroteReal: false } {
+    return this.simulateAvailabilityWrite(itemId, {
+      bookings: dates.map((date) => occupancyNightToOpenEnd(date)),
+      source: extra?.source ?? 'asi',
     });
+  }
+
+  simulatePriceWrite(
+    itemId: number,
+    body: AvitoOfficialPricesBody,
+  ): { result: 'success'; wroteReal: false } {
+    this.call('POST', `/realty/v1/accounts/${this.avitoUserId}/items/${itemId}/prices`, undefined, body);
     return { result: 'success', wroteReal: false };
   }
 
-  simulatePriceWrite(itemId: number, periods: AvitoOfficialPricePeriod[]): { result: 'success'; wroteReal: false } {
-    this.call('POST', `/realty/v1/accounts/${this.avitoUserId}/items/${itemId}/prices`, undefined, { periods });
-    return { result: 'success', wroteReal: false };
+  simulateIntervalWrite(
+    itemId: number,
+    body: Omit<AvitoOfficialIntervalsBody, 'item_id'> & { item_id?: number },
+    safety: { confirmYearAheadClose: true },
+  ): { result: 'success'; wroteReal: false; yearAheadClose: true } {
+    void safety;
+    this.call('POST', '/realty/v1/items/intervals', undefined, {
+      item_id: body.item_id ?? itemId,
+      intervals: body.intervals,
+      source: body.source ?? 'asi',
+    });
+    return { result: 'success', wroteReal: false, yearAheadClose: true };
   }
 
-  simulateIntervalWrite(itemId: number, intervals: AvitoOfficialInterval[]): { result: 'success'; wroteReal: false } {
-    this.call('POST', '/realty/v1/items/intervals', undefined, { item_id: itemId, intervals });
-    return { result: 'success', wroteReal: false };
+  rejectUnconfirmedYearAheadClose(): never {
+    throw Object.assign(
+      new Error('POST /realty/v1/items/intervals closes unspecified dates for a year ahead. confirmYearAheadClose is required.'),
+      { code: AVITO_YEAR_AHEAD_CLOSE_UNCONFIRMED_CODE },
+    );
   }
 
-  simulateBaseParamsWrite(itemId: number, minStayDays: number): { result: 'success'; wroteReal: false } {
-    this.call('POST', `/realty/v1/items/${itemId}/base`, undefined, { min_stay_days: minStayDays });
+  simulateBaseParamsWrite(
+    itemId: number,
+    body: AvitoOfficialBaseParams,
+  ): { result: 'success'; wroteReal: false } {
+    this.call('POST', `/realty/v1/items/${itemId}/base`, undefined, body);
     return { result: 'success', wroteReal: false };
   }
 

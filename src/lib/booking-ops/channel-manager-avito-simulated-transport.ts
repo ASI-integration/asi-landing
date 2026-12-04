@@ -1,30 +1,52 @@
 /**
  * In-memory Avito transport. Speaks only official methods. Never opens a socket.
+ * Write bodies are checked by the pinned OpenAPI validator, not by adapter types.
  */
 import {
   AVITO_ACCOUNT_SCOPE_MISMATCH_CODE,
   AVITO_DISCONNECTED_CODE,
   AVITO_METHOD_NOT_IN_CONTRACT_CODE,
+  AVITO_OCCUPANCY_OVERLAP_CODE,
   AVITO_OFFICIAL_METHODS,
   AVITO_RATE_LIMIT_CODE,
   AVITO_RETRYABLE_UPSTREAM_CODE,
+  AVITO_SCHEMA_INVALID_CODE,
+  avitoExclusiveEndDays,
+  avitoHalfOpenRangesOverlap,
+  avitoInclusiveEndDays,
   rejectUnofficialAvitoMethod,
+  type AvitoOfficialBaseParams,
   type AvitoOfficialBooking,
-  type AvitoOfficialInterval,
+  type AvitoOfficialIntervalItem,
+  type AvitoOfficialIntervalsBody,
   type AvitoOfficialItem,
   type AvitoOfficialMethodId,
-  type AvitoOfficialPricePeriod,
+  type AvitoOfficialOccupancyBody,
+  type AvitoOfficialOccupancyItem,
+  type AvitoOfficialPriceItem,
+  type AvitoOfficialPricesBody,
 } from './channel-manager-avito-contract';
+import {
+  inventedAvitoWriteFields,
+  validateAvitoWritePayload,
+  type AvitoWriteOperationId,
+} from './channel-manager-avito-schema-validator';
+
+export type SimulatedAvitoIntervalState = {
+  intervals: AvitoOfficialIntervalItem[];
+  source?: string | null;
+  yearAheadClose: true;
+};
 
 export type SimulatedAvitoAccountState = {
   asiAccountId: string;
   avitoUserId: number;
   items: AvitoOfficialItem[];
   bookingsByItemId: Record<string, AvitoOfficialBooking[]>;
-  blockedDatesByItemId: Record<string, string[]>;
-  pricesByItemId: Record<string, AvitoOfficialPricePeriod[]>;
-  intervalsByItemId: Record<string, AvitoOfficialInterval[]>;
-  minStayByItemId: Record<string, number>;
+  occupancyByItemId: Record<string, AvitoOfficialOccupancyBody>;
+  pricesByItemId: Record<string, AvitoOfficialPriceItem[]>;
+  intervalsByItemId: Record<string, SimulatedAvitoIntervalState>;
+  baseByItemId: Record<string, AvitoOfficialBaseParams>;
   balancePenny: number;
 };
 
@@ -80,10 +102,6 @@ function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
-function asRecord(value: unknown): Record<string, unknown> {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
-}
-
 function matchRoute(method: string, path: string): RouteMatch | null {
   for (const item of PATH_PATTERNS) {
     if (item.http !== method) continue;
@@ -100,6 +118,43 @@ function matchRoute(method: string, path: string): RouteMatch | null {
 
 function inDateWindow(checkIn: string, checkOut: string, start: string, end: string): boolean {
   return checkIn <= end && checkOut > start;
+}
+
+function schemaError(operationId: AvitoWriteOperationId, body: unknown): SimulatedAvitoResponse | null {
+  const result = validateAvitoWritePayload(operationId, body);
+  const invented = inventedAvitoWriteFields(operationId, body);
+  if (result.valid && invented.length === 0) return null;
+  return {
+    status: 422,
+    body: {
+      error: {
+        code: 422,
+        message: 'Validation error',
+        fields: { schema: [...result.errors, ...invented] },
+      },
+    },
+    retryable: false,
+    officialMethod: operationId === 'putBookingsInfo'
+      ? 'put_bookings_info'
+      : operationId === 'postRealtyPrices'
+        ? 'post_realty_prices'
+        : operationId === 'putIntervals'
+          ? 'post_realty_intervals'
+          : 'post_realty_base',
+    code: AVITO_SCHEMA_INVALID_CODE,
+  };
+}
+
+function occupancySelfOverlap(bookings: AvitoOfficialOccupancyItem[]): boolean {
+  for (let i = 0; i < bookings.length; i += 1) {
+    for (let j = i + 1; j < bookings.length; j += 1) {
+      const a = bookings[i];
+      const b = bookings[j];
+      if (a.date_end === b.date_start || b.date_end === a.date_start) continue;
+      if (avitoHalfOpenRangesOverlap(a.date_start, a.date_end, b.date_start, b.date_end)) return true;
+    }
+  }
+  return false;
 }
 
 export class SimulatedAvitoTransport {
@@ -121,10 +176,10 @@ export class SimulatedAvitoTransport {
       avitoUserId: options.avitoUserId,
       items: clone(options.seed?.items ?? []),
       bookingsByItemId: clone(options.seed?.bookingsByItemId ?? {}),
-      blockedDatesByItemId: clone(options.seed?.blockedDatesByItemId ?? {}),
+      occupancyByItemId: clone(options.seed?.occupancyByItemId ?? {}),
       pricesByItemId: clone(options.seed?.pricesByItemId ?? {}),
       intervalsByItemId: clone(options.seed?.intervalsByItemId ?? {}),
-      minStayByItemId: clone(options.seed?.minStayByItemId ?? {}),
+      baseByItemId: clone(options.seed?.baseByItemId ?? {}),
       balancePenny: options.seed?.balancePenny ?? 0,
     });
   }
@@ -254,43 +309,14 @@ export class SimulatedAvitoTransport {
         });
         return this.ok(route.id, { bookings: clone(rows) });
       }
-      case 'put_bookings_info': {
-        const dates = this.readBlockedDates(input.body);
-        state.blockedDatesByItemId[route.params.item_id] = [...new Set(dates)].sort();
-        return this.ok(route.id, { result: 'success' });
-      }
-      case 'post_realty_prices': {
-        const periods = this.readPricePeriods(input.body);
-        state.pricesByItemId[route.params.item_id] = periods;
-        return this.ok(route.id, { result: 'success' });
-      }
-      case 'post_realty_intervals': {
-        const itemId = String(asRecord(input.body).item_id ?? route.params.item_id ?? '');
-        const intervals = this.readIntervals(input.body);
-        if (!itemId) {
-          return {
-            status: 400,
-            body: { error: { code: 'item_id_required' } },
-            retryable: false,
-            officialMethod: route.id,
-          };
-        }
-        state.intervalsByItemId[itemId] = intervals;
-        return this.ok(route.id, { result: 'success' });
-      }
-      case 'post_realty_base': {
-        const minStay = Number(asRecord(input.body).min_stay_days);
-        if (!Number.isFinite(minStay) || minStay < 1) {
-          return {
-            status: 400,
-            body: { error: { code: 'min_stay_days_required' } },
-            retryable: false,
-            officialMethod: route.id,
-          };
-        }
-        state.minStayByItemId[route.params.item_id] = minStay;
-        return this.ok(route.id, { result: 'success' });
-      }
+      case 'put_bookings_info':
+        return this.writeOccupancy(route, input.body);
+      case 'post_realty_prices':
+        return this.writePrices(route, input.body);
+      case 'post_realty_intervals':
+        return this.writeIntervals(input.body);
+      case 'post_realty_base':
+        return this.writeBase(route, input.body);
       default:
         rejectUnofficialAvitoMethod(route.id);
     }
@@ -300,41 +326,82 @@ export class SimulatedAvitoTransport {
     return clone(this.requireHome());
   }
 
-  private readBlockedDates(body: unknown): string[] {
-    const bookings = asRecord(body).bookings;
-    if (!Array.isArray(bookings)) return [];
-    return bookings.flatMap((row) => {
-      if (typeof row === 'string') return [row];
-      const rec = asRecord(row);
-      if (typeof rec.date === 'string') return [rec.date];
-      return [];
-    });
+  private writeOccupancy(route: RouteMatch, body: unknown): SimulatedAvitoResponse {
+    const invalid = schemaError('putBookingsInfo', body);
+    if (invalid) return invalid;
+    const payload = body as AvitoOfficialOccupancyBody;
+    if (occupancySelfOverlap(payload.bookings ?? [])) {
+      return {
+        status: 422,
+        body: { error: { code: 422, message: 'Occupancy intervals overlap' } },
+        retryable: false,
+        officialMethod: 'put_bookings_info',
+        code: AVITO_SCHEMA_INVALID_CODE,
+      };
+    }
+    const paid = (this.requireHome().bookingsByItemId[route.params.item_id] ?? [])
+      .filter((booking) => booking.status === 'active');
+    const overlapsPaid = (payload.bookings ?? []).some((interval) => paid.some((booking) => (
+      avitoHalfOpenRangesOverlap(interval.date_start, interval.date_end, booking.check_in, booking.check_out)
+    )));
+    if (overlapsPaid) {
+      return {
+        status: 409,
+        body: { error: { code: 409, message: 'На заданные даты есть оплаченные брони' } },
+        retryable: false,
+        officialMethod: 'put_bookings_info',
+        code: AVITO_OCCUPANCY_OVERLAP_CODE,
+      };
+    }
+    this.requireHome().occupancyByItemId[route.params.item_id] = clone(payload);
+    return this.ok('put_bookings_info', { result: 'success' });
   }
 
-  private readPricePeriods(body: unknown): AvitoOfficialPricePeriod[] {
-    const periods = asRecord(body).periods;
-    if (!Array.isArray(periods)) return [];
-    return periods.flatMap((row) => {
-      const rec = asRecord(row);
-      if (typeof rec.date_from !== 'string') return [];
-      return [{
-        date_from: rec.date_from,
-        date_to: typeof rec.date_to === 'string' ? rec.date_to : undefined,
-        price: typeof rec.price === 'number' ? rec.price : undefined,
-        extra_guest_fee: typeof rec.extra_guest_fee === 'number' ? rec.extra_guest_fee : undefined,
-        minimal_duration: typeof rec.minimal_duration === 'number' ? rec.minimal_duration : undefined,
-      }];
+  private writePrices(route: RouteMatch, body: unknown): SimulatedAvitoResponse {
+    const invalid = schemaError('postRealtyPrices', body);
+    if (invalid) return invalid;
+    const payload = body as AvitoOfficialPricesBody;
+    const itemId = route.params.item_id;
+    this.requireHome().pricesByItemId[itemId] = clone(payload.prices ?? []);
+    const priceDays = new Set((payload.prices ?? []).flatMap((row) => avitoInclusiveEndDays(row.date_from, row.date_to)));
+    const bookings = this.requireHome().bookingsByItemId[itemId] ?? [];
+    this.requireHome().bookingsByItemId[itemId] = bookings.map((booking) => {
+      if (booking.status !== 'pending') return booking;
+      const occupied = avitoExclusiveEndDays(booking.check_in, booking.check_out);
+      if (occupied.some((day) => priceDays.has(day))) {
+        return { ...booking, status: 'overbook' };
+      }
+      return booking;
     });
+    return this.ok('post_realty_prices', { result: 'success' });
   }
 
-  private readIntervals(body: unknown): AvitoOfficialInterval[] {
-    const intervals = asRecord(body).intervals;
-    if (!Array.isArray(intervals)) return [];
-    return intervals.flatMap((row) => {
-      const rec = asRecord(row);
-      if (typeof rec.date_from !== 'string' || typeof rec.date_to !== 'string') return [];
-      return [{ date_from: rec.date_from, date_to: rec.date_to }];
-    });
+  private writeIntervals(body: unknown): SimulatedAvitoResponse {
+    const invalid = schemaError('putIntervals', body);
+    if (invalid) return invalid;
+    const payload = body as AvitoOfficialIntervalsBody;
+    const itemId = String(payload.item_id ?? '');
+    if (!itemId) {
+      return {
+        status: 400,
+        body: { error: { code: 'item_id_required' } },
+        retryable: false,
+        officialMethod: 'post_realty_intervals',
+      };
+    }
+    this.requireHome().intervalsByItemId[itemId] = {
+      intervals: clone(payload.intervals ?? []),
+      source: payload.source ?? null,
+      yearAheadClose: true,
+    };
+    return this.ok('post_realty_intervals', { result: 'success' });
+  }
+
+  private writeBase(route: RouteMatch, body: unknown): SimulatedAvitoResponse {
+    const invalid = schemaError('postBaseParams', body);
+    if (invalid) return invalid;
+    this.requireHome().baseByItemId[route.params.item_id] = clone(body as AvitoOfficialBaseParams);
+    return this.ok('post_realty_base', { result: 'success' });
   }
 
   private ok(id: AvitoOfficialMethodId, body: unknown): SimulatedAvitoResponse {
@@ -360,4 +427,12 @@ export class SimulatedAvitoTransport {
   private key(asiAccountId: string, avitoUserId: number): string {
     return `${asiAccountId}\0${avitoUserId}`;
   }
+}
+
+export function occupancyBlockedDates(body: AvitoOfficialOccupancyBody | undefined): string[] {
+  return [...new Set((body?.bookings ?? []).flatMap((row) => avitoExclusiveEndDays(row.date_start, row.date_end)))].sort();
+}
+
+export function intervalOpenDates(state: SimulatedAvitoIntervalState | undefined): string[] {
+  return [...new Set((state?.intervals ?? []).flatMap((row) => avitoExclusiveEndDays(row.date_start, row.date_end)))].sort();
 }

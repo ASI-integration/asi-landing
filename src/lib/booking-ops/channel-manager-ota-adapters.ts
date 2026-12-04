@@ -26,6 +26,12 @@ import {
 import { createAvitoOfflineLiveCoreAdapter } from './channel-manager-avito-adapter';
 import type { ChannelManagerProvider } from './channel-manager-access-import';
 import { CHANNEL_PROVIDER_ADAPTERS } from './channel-manager-access-import';
+import {
+  ASI_OTA_CONTRACT_VALIDATION_RULES,
+  assertOtaAdapterContractEvidence,
+  listOtaContractValidationRules,
+} from './channel-manager-ota-contract';
+import { AVITO_STR_SPEC_PROVENANCE } from './channel-manager-avito-schema-validator';
 
 export const ASI_OTA_QUOTA_MIN = 4;
 export const ASI_OTA_QUOTA_MAX = 6;
@@ -246,6 +252,16 @@ export function assertPlaceholderProvidersHaveNoRealApi(): void {
   }
 }
 
+export function assertOtaContractValidationStandard(): void {
+  const rules = listOtaContractValidationRules();
+  for (const rule of Object.keys(ASI_OTA_CONTRACT_VALIDATION_RULES) as Array<keyof typeof ASI_OTA_CONTRACT_VALIDATION_RULES>) {
+    if (ASI_OTA_CONTRACT_VALIDATION_RULES[rule] !== true || !rules.includes(rule)) {
+      throw new Error(`OTA contract validation rule ${rule} is not locked.`);
+    }
+  }
+  assertOtaAdapterContractEvidence(AVITO_STR_SPEC_PROVENANCE);
+}
+
 /**
  * Transition into first official OTA adapter development.
  * This is not a second channel manager, not a live connection, and not a
@@ -303,4 +319,12 @@ export function prepareFirstOfficialOtaAdapterDevelopment(
   };
 }
 
-export { CHANNEL_MANAGER_WRITES_DISABLED_CODE, MANUAL_LIVE_CAPABILITIES };
+export {
+  CHANNEL_MANAGER_WRITES_DISABLED_CODE,
+  MANUAL_LIVE_CAPABILITIES,
+};
+export {
+  ASI_OTA_CONTRACT_VALIDATION_RULES,
+  assertOtaAdapterContractEvidence,
+  listOtaContractValidationRules,
+} from './channel-manager-ota-contract';

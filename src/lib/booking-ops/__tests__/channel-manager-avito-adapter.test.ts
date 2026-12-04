@@ -145,10 +145,28 @@ describe('Avito official offline Live Core adapter', () => {
 
   it('syncs occupancy and rates through simulated official write methods only', async () => {
     const avito = adapter();
-    expect(avito.simulateAvailabilityWrite(ITEM, ['2026-12-20']).wroteReal).toBe(false);
-    expect(avito.simulatePriceWrite(ITEM, [{ date_from: '2026-12-20', date_to: '2026-12-21', price: 5200, extra_guest_fee: 400, minimal_duration: 2 }]).wroteReal).toBe(false);
-    expect(avito.simulateIntervalWrite(ITEM, [{ date_from: '2026-12-22', date_to: '2026-12-23' }]).wroteReal).toBe(false);
-    expect(avito.simulateBaseParamsWrite(ITEM, 2).wroteReal).toBe(false);
+    expect(avito.simulateOccupiedNightsWrite(ITEM, ['2026-12-20'], { source: 'asi' }).wroteReal).toBe(false);
+    expect(avito.simulatePriceWrite(ITEM, {
+      prices: [{
+        date_from: '2026-12-20',
+        date_to: '2026-12-21',
+        night_price: 5200,
+        extra_guest_fee: 400,
+        minimal_duration: 2,
+      }],
+    }).wroteReal).toBe(false);
+    expect(avito.simulateIntervalWrite(ITEM, {
+      intervals: [{ date_start: '2026-12-22', date_end: '2026-12-23', open: 1 }],
+      source: 'asi',
+    }, { confirmYearAheadClose: true }).wroteReal).toBe(false);
+    expect(avito.simulateBaseParamsWrite(ITEM, {
+      minimal_duration: 2,
+      night_price: 5200,
+      extra_guest_fee: 400,
+      instant: { active: false },
+      refund: { days: 1 },
+      discount: [{ percent: 10, threshold: 3 }],
+    }).wroteReal).toBe(false);
     const journal = avito.transport.getRequestJournal();
     expect(journal.map((row) => row.path)).toEqual(expect.arrayContaining([
       `/core/v1/accounts/${USER}/items/${ITEM}/bookings`,
@@ -156,6 +174,9 @@ describe('Avito official offline Live Core adapter', () => {
       '/realty/v1/items/intervals',
       `/realty/v1/items/${ITEM}/base`,
     ]));
+    const occupancyBody = journal.find((row) => row.path.endsWith('/bookings') && row.method === 'POST')?.body as { bookings: Array<{ date?: string; date_start: string; date_end: string }> };
+    expect(occupancyBody.bookings[0]?.date).toBeUndefined();
+    expect(occupancyBody.bookings[0]).toEqual(expect.objectContaining({ date_start: '2026-12-20', date_end: '2026-12-21' }));
     const rates = await avito.readRates();
     expect(rates.some((day) => day.date === '2026-12-20' && day.priceAmount === 5200)).toBe(true);
     const calendar = await avito.readCalendar();
@@ -164,16 +185,18 @@ describe('Avito official offline Live Core adapter', () => {
     await expect(avito.writeAvailability()).rejects.toMatchObject({ code: CHANNEL_MANAGER_WRITES_DISABLED_CODE });
   });
 
-  it('maps official STR money fields and does not invent a commission split', () => {
+  it('maps official STR money fields and treats safe_deposit.tax as Avito commission on prepayment', () => {
     const facts = adapter().collectFinanceFacts([seedBooking('active')]);
     expect(facts[0]).toEqual(expect.objectContaining({
       grossMinor: 800000,
       depositOwnerMinor: 450000,
-      depositTaxMinor: 50000,
+      avitoCommissionMinor: 50000,
       depositTotalMinor: 500000,
-      commissionMinor: null,
+      commissionMinor: 50000,
+      commissionSource: 'safe_deposit.tax',
+      commissionScope: 'prepayment_safe_deposit',
       payoutMinor: null,
-      commissionInOfficialContract: false,
+      commissionInOfficialContract: true,
     }));
   });
 

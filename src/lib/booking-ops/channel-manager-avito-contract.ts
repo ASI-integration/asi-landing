@@ -1,15 +1,15 @@
 /**
  * Official Avito short-term-rent contract used by the offline Live Core adapter.
  *
- * Sources (read-only, 2026-12-04):
- * - https://developers.avito.ru/api-catalog/str/documentation
- * - OpenAPI spec `Краткосрочнаяаренда.json` in the Avito API catalog
- * - Auth / items / account specs in the same catalog
+ * Pinned OpenAPI: src/lib/booking-ops/avito-str-spec/avito-str-openapi.json
+ * Provenance: src/lib/booking-ops/avito-str-spec/provenance.json
  *
  * This module records confirmed methods and honest gaps. It does not invent
- * endpoints, booking-webhook streams, GET prices, GET calendar, STR commission
- * splits, or a short-term-rent category id.
+ * endpoints, booking-webhook streams, GET prices, GET calendar, a full
+ * booking payout ledger, or a short-term-rent category id.
  */
+import provenanceJson from './avito-str-spec/provenance.json';
+
 export const AVITO_OFFICIAL_DOCS = {
   catalog: 'https://developers.avito.ru/api-catalog',
   str: 'https://developers.avito.ru/api-catalog/str/documentation',
@@ -38,6 +38,7 @@ export type AvitoOfficialMethod = {
   spec: string;
   http: 'GET' | 'POST' | 'PUT' | 'DELETE';
   path: string;
+  operationId: string;
   purpose: string;
   schemaCompleteness: AvitoSchemaCompleteness;
   usedByOfflineAdapter: boolean;
@@ -50,6 +51,7 @@ export const AVITO_OFFICIAL_METHODS = [
     spec: 'Авторизация.json',
     http: 'POST',
     path: '/token/',
+    operationId: 'oauth_token',
     purpose: 'OAuth access token (client_credentials or authorization_code). Token TTL 24h.',
     schemaCompleteness: 'confirmed',
     usedByOfflineAdapter: false,
@@ -60,6 +62,7 @@ export const AVITO_OFFICIAL_METHODS = [
     spec: 'Объявления.json',
     http: 'GET',
     path: '/core/v1/items',
+    operationId: 'getItems',
     purpose: 'List account listings. Category filter is not assumed: STR category id is not in this contract.',
     schemaCompleteness: 'confirmed',
     usedByOfflineAdapter: true,
@@ -70,6 +73,7 @@ export const AVITO_OFFICIAL_METHODS = [
     spec: 'Объявления.json',
     http: 'GET',
     path: '/core/v1/accounts/{user_id}/items/{item_id}',
+    operationId: 'getItem',
     purpose: 'Read one listing by Avito item id.',
     schemaCompleteness: 'confirmed',
     usedByOfflineAdapter: true,
@@ -80,7 +84,8 @@ export const AVITO_OFFICIAL_METHODS = [
     spec: 'Краткосрочнаяаренда.json',
     http: 'GET',
     path: '/realty/v1/accounts/{user_id}/items/{item_id}/bookings',
-    purpose: 'Read bookings for a listing in a date window. Query: date_start, date_end, with_unpaid.',
+    operationId: 'getRealtyBookings',
+    purpose: 'Read bookings for a listing. Query: date_start, date_end (required), with_unpaid.',
     schemaCompleteness: 'confirmed',
     usedByOfflineAdapter: true,
     realCallAllowed: false,
@@ -90,7 +95,8 @@ export const AVITO_OFFICIAL_METHODS = [
     spec: 'Краткосрочнаяаренда.json',
     http: 'POST',
     path: '/core/v1/accounts/{user_id}/items/{item_id}/bookings',
-    purpose: 'Fill occupancy calendar. Official body.bookings items use { date }.',
+    operationId: 'putBookingsInfo',
+    purpose: 'Fill occupancy calendar. Body: bookings[{date_start,date_end,type,comment}], source. date_end is exclusive (open end). 409 if overlap with a paid Avito booking.',
     schemaCompleteness: 'confirmed',
     usedByOfflineAdapter: true,
     realCallAllowed: false,
@@ -100,7 +106,8 @@ export const AVITO_OFFICIAL_METHODS = [
     spec: 'Краткосрочнаяаренда.json',
     http: 'POST',
     path: '/realty/v1/accounts/{user_id}/items/{item_id}/prices',
-    purpose: 'Update night price / extra guest fee / min stay for date periods. No official GET prices.',
+    operationId: 'postRealtyPrices',
+    purpose: 'Update night_price / extra_guest_fee / minimal_duration for date_from..date_to inclusive via body.prices. Unconfirmed bookings on those dates become overbook. No official GET prices.',
     schemaCompleteness: 'confirmed',
     usedByOfflineAdapter: true,
     realCallAllowed: false,
@@ -110,7 +117,8 @@ export const AVITO_OFFICIAL_METHODS = [
     spec: 'Краткосрочнаяаренда.json',
     http: 'POST',
     path: '/realty/v1/items/intervals',
-    purpose: 'Write availability intervals (with or without quotas). No official GET intervals.',
+    operationId: 'putIntervals',
+    purpose: 'Write availability intervals [{date_start,date_end,open}] plus item_id and source. date_end is exclusive. Missing intervals for a year ahead are closed. Empty list closes sales for a year. No official GET intervals.',
     schemaCompleteness: 'confirmed',
     usedByOfflineAdapter: true,
     realCallAllowed: false,
@@ -120,7 +128,8 @@ export const AVITO_OFFICIAL_METHODS = [
     spec: 'Краткосрочнаяаренда.json',
     http: 'POST',
     path: '/realty/v1/items/{item_id}/base',
-    purpose: 'Set base listing params. Confirmed field: min_stay_days.',
+    operationId: 'postBaseParams',
+    purpose: 'Set base params: minimal_duration, night_price, extra_guest_fee, extra_guest_threshold, instant, refund, discount, fees.',
     schemaCompleteness: 'confirmed',
     usedByOfflineAdapter: true,
     realCallAllowed: false,
@@ -130,6 +139,7 @@ export const AVITO_OFFICIAL_METHODS = [
     spec: 'Информацияопользователе.json',
     http: 'GET',
     path: '/core/v1/accounts/self',
+    operationId: 'getAccountSelf',
     purpose: 'Read the authorized Avito user.',
     schemaCompleteness: 'confirmed',
     usedByOfflineAdapter: true,
@@ -140,6 +150,7 @@ export const AVITO_OFFICIAL_METHODS = [
     spec: 'Информацияопользователе.json',
     http: 'GET',
     path: '/core/v1/accounts/{user_id}/balance',
+    operationId: 'getAccountBalance',
     purpose: 'Avito account balance. This is not an STR booking payout ledger.',
     schemaCompleteness: 'confirmed',
     usedByOfflineAdapter: true,
@@ -150,6 +161,7 @@ export const AVITO_OFFICIAL_METHODS = [
     spec: 'Информацияопользователе.json',
     http: 'POST',
     path: '/core/v1/accounts/operations_history',
+    operationId: 'postOperationsHistory',
     purpose: 'Account operations history. Method exists; request/response fields are not fully captured here.',
     schemaCompleteness: 'method_confirmed_payload_incomplete',
     usedByOfflineAdapter: false,
@@ -160,6 +172,7 @@ export const AVITO_OFFICIAL_METHODS = [
     spec: 'Мессенджер.json',
     http: 'POST',
     path: '/messenger/v3/webhook',
+    operationId: 'messengerSubscribeWebhook',
     purpose: 'Subscribe to messenger webhooks. Not an STR booking event stream.',
     schemaCompleteness: 'method_confirmed_payload_incomplete',
     usedByOfflineAdapter: false,
@@ -182,9 +195,24 @@ export const AVITO_METHODS_NOT_IN_OFFICIAL_CONTRACT = [
 
 export type AvitoMethodNotInContract = (typeof AVITO_METHODS_NOT_IN_OFFICIAL_CONTRACT)[number];
 
-/** Official STR booking statuses from Avito OpenAPI-derived enum. */
+/** GET /realty/.../bookings status enum from OpenAPI. */
 export const AVITO_OFFICIAL_BOOKING_STATUSES = ['active', 'canceled', 'pending'] as const;
 export type AvitoOfficialBookingStatus = (typeof AVITO_OFFICIAL_BOOKING_STATUSES)[number];
+
+/**
+ * Documented write-side status from postRealtyPrices: unconfirmed bookings on
+ * updated dates are moved to overbook. Not in the GET bookings enum.
+ */
+export const AVITO_DOCUMENTED_WRITE_EFFECT_STATUSES = ['overbook'] as const;
+export type AvitoDocumentedWriteEffectStatus = (typeof AVITO_DOCUMENTED_WRITE_EFFECT_STATUSES)[number];
+
+export type AvitoObservedBookingStatus =
+  | AvitoOfficialBookingStatus
+  | AvitoDocumentedWriteEffectStatus
+  | 'unknown';
+
+export const AVITO_OCCUPANCY_TYPES = ['manual', 'booking'] as const;
+export type AvitoOccupancyType = (typeof AVITO_OCCUPANCY_TYPES)[number];
 
 export type AvitoOfficialContact = {
   email?: string | null;
@@ -192,13 +220,17 @@ export type AvitoOfficialContact = {
   phone?: string | null;
 };
 
+/**
+ * Official `safe_deposit` is the prepaid amount.
+ * `tax` is Avito commission on that prepayment, not a tax and not a full stay payout split.
+ */
 export type AvitoOfficialSafeDeposit = {
   owner_amount?: number | null;
   tax?: number | null;
   total_amount?: number | null;
 };
 
-/** GET /realty/.../bookings item. Official sample on developers.avito.ru/api-catalog/str. */
+/** GET /realty/.../bookings item. Schema RealtyBooking. */
 export type AvitoOfficialBooking = {
   avito_booking_id: number;
   base_price?: number | null;
@@ -208,7 +240,7 @@ export type AvitoOfficialBooking = {
   guest_count?: number | null;
   nights?: number | null;
   safe_deposit?: AvitoOfficialSafeDeposit | null;
-  status: AvitoOfficialBookingStatus | string;
+  status: AvitoOfficialBookingStatus | AvitoDocumentedWriteEffectStatus | string;
 };
 
 export type AvitoOfficialItem = {
@@ -221,17 +253,79 @@ export type AvitoOfficialItem = {
   category?: { id?: number | null; name?: string | null } | null;
 };
 
-export type AvitoOfficialPricePeriod = {
+export type AvitoOfficialOccupancyItem = {
+  date_start: string;
+  date_end: string;
+  type?: AvitoOccupancyType | null;
+  comment?: string | null;
+};
+
+/** POST putBookingsInfo body. date_end is exclusive: one occupied night is a two-day span. */
+export type AvitoOfficialOccupancyBody = {
+  bookings: AvitoOfficialOccupancyItem[];
+  source?: string | null;
+};
+
+export type AvitoOfficialPriceItem = {
   date_from: string;
-  date_to?: string;
-  price?: number;
+  date_to: string;
+  night_price?: number;
   extra_guest_fee?: number;
   minimal_duration?: number;
 };
 
-export type AvitoOfficialInterval = {
-  date_from: string;
-  date_to: string;
+/** POST postRealtyPrices body. date_to is inclusive. Amounts are integer rubles. */
+export type AvitoOfficialPricesBody = {
+  prices: AvitoOfficialPriceItem[];
+};
+
+export type AvitoOfficialIntervalItem = {
+  date_start: string;
+  date_end: string;
+  open: number;
+};
+
+/**
+ * POST putIntervals body. date_end is exclusive: one open night is a two-day span.
+ * Intervals omitted for a year ahead are closed. Empty intervals close sales for a year.
+ */
+export type AvitoOfficialIntervalsBody = {
+  item_id: number;
+  intervals: AvitoOfficialIntervalItem[];
+  source?: string | null;
+};
+
+export type AvitoOfficialDiscount = {
+  percent: number;
+  threshold: 3 | 7 | 30;
+};
+
+export type AvitoOfficialInstant = {
+  active: boolean;
+  max_days?: 30 | 60 | 90 | 120 | 150 | null;
+  min_days?: 1 | 2 | 3 | 4 | 5 | null;
+};
+
+export type AvitoOfficialRefund = {
+  days: 0 | 1 | 3 | 5 | 7 | 14;
+};
+
+export type AvitoOfficialBaseParams = {
+  minimal_duration?: 1 | 2 | 3 | 4 | 5 | 6 | 7 | null;
+  night_price?: number | null;
+  extra_guest_fee?: number | null;
+  extra_guest_threshold?: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | null;
+  instant?: AvitoOfficialInstant | null;
+  refund?: AvitoOfficialRefund | null;
+  discount?: AvitoOfficialDiscount[];
+  fees?: {
+    cleaning?: { amount: number } | null;
+    pets?: {
+      allowed: boolean;
+      amount: number;
+      application: 'by_booking' | 'by_night';
+    } | null;
+  } | null;
 };
 
 export const AVITO_METHOD_NOT_IN_CONTRACT_CODE = 'method_not_in_official_contract';
@@ -239,12 +333,16 @@ export const AVITO_ACCOUNT_SCOPE_MISMATCH_CODE = 'account_scope_mismatch';
 export const AVITO_RATE_LIMIT_CODE = 'avito_rate_limited';
 export const AVITO_DISCONNECTED_CODE = 'avito_disconnected';
 export const AVITO_RETRYABLE_UPSTREAM_CODE = 'avito_retryable_upstream';
+export const AVITO_OCCUPANCY_OVERLAP_CODE = 'avito_occupancy_overlap';
+export const AVITO_SCHEMA_INVALID_CODE = 'avito_schema_invalid';
+export const AVITO_YEAR_AHEAD_CLOSE_UNCONFIRMED_CODE = 'avito_year_ahead_close_unconfirmed';
 
 export const ASI_AVITO_PARTNER_ACCESS_REQUIREMENTS = {
   purpose: 'Official partner access for ASI Global as a multi-account short-term-rent channel manager.',
   liveEnabled: false,
   scrapingForbidden: true,
   personalKeysAreNotAChannelManager: true,
+  specProvenance: provenanceJson,
   steps: [
     {
       id: 'legal_entity',
@@ -288,10 +386,12 @@ export const ASI_AVITO_PARTNER_ACCESS_REQUIREMENTS = {
     },
   ],
   honestGaps: [
-    'В официальном STR-контракте нет метода комиссии/выплаты брони. base_price и safe_deposit есть; split payout выдумывать нельзя.',
+    'Комиссия Авито по броне в STR-контракте есть только как safe_deposit.tax (комиссия с предоплаты). Полного split выплаты за проживание нет — выдумывать нельзя.',
     'Нет GET prices / GET calendar / booking webhook. Изменения броней читаются повторным GET с date_start/date_end.',
     'operations_history подтверждён как метод кабинета, не как реестр выплат за брони STR.',
     'Категория объявления краткосрочной аренды для GET /core/v1/items в этом контракте не зафиксирована.',
+    'GET bookings enum: active, canceled, pending. Статус overbook документирован только как эффект POST prices.',
+    provenanceJson.credibilityLimitation,
   ],
 } as const;
 
@@ -306,9 +406,10 @@ export function rejectUnofficialAvitoMethod(id: string): never {
   );
 }
 
-export function assertOfficialAvitoBookingStatus(raw: string): AvitoOfficialBookingStatus | 'unknown' {
+export function assertOfficialAvitoBookingStatus(raw: string): AvitoObservedBookingStatus {
   const value = raw.trim().toLowerCase();
   if (value === 'cancelled') return 'canceled';
+  if (value === 'overbook') return 'overbook';
   return AVITO_OFFICIAL_BOOKING_STATUSES.includes(value as AvitoOfficialBookingStatus)
     ? (value as AvitoOfficialBookingStatus)
     : 'unknown';
@@ -317,4 +418,43 @@ export function assertOfficialAvitoBookingStatus(raw: string): AvitoOfficialBook
 export function rublesToMinor(amount: number | null | undefined): number | undefined {
   if (typeof amount !== 'number' || !Number.isFinite(amount)) return undefined;
   return Math.round(amount * 100);
+}
+
+/** Occupancy and intervals: last day of the span is outside the occupied/open nights. */
+export function avitoExclusiveEndDays(dateStart: string, dateEnd: string): string[] {
+  const start = Date.parse(`${dateStart}T00:00:00Z`);
+  const end = Date.parse(`${dateEnd}T00:00:00Z`);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return [];
+  const days: string[] = [];
+  for (let ts = start; ts < end; ts += 24 * 60 * 60 * 1000) {
+    days.push(new Date(ts).toISOString().slice(0, 10));
+  }
+  return days;
+}
+
+/** Prices: date_to is inclusive. */
+export function avitoInclusiveEndDays(dateFrom: string, dateTo: string): string[] {
+  const start = Date.parse(`${dateFrom}T00:00:00Z`);
+  const end = Date.parse(`${dateTo}T00:00:00Z`);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return [];
+  const days: string[] = [];
+  for (let ts = start; ts <= end; ts += 24 * 60 * 60 * 1000) {
+    days.push(new Date(ts).toISOString().slice(0, 10));
+  }
+  return days;
+}
+
+export function avitoHalfOpenRangesOverlap(
+  aStart: string,
+  aEnd: string,
+  bStart: string,
+  bEnd: string,
+): boolean {
+  return aStart < bEnd && bStart < aEnd;
+}
+
+export function occupancyNightToOpenEnd(date: string): AvitoOfficialOccupancyItem {
+  const start = Date.parse(`${date}T00:00:00Z`);
+  const end = new Date(start + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  return { date_start: date, date_end: end, type: 'manual' };
 }
