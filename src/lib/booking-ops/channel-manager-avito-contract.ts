@@ -118,7 +118,7 @@ export const AVITO_OFFICIAL_METHODS = [
     http: 'POST',
     path: '/realty/v1/items/intervals',
     operationId: 'putIntervals',
-    purpose: 'Write availability intervals [{date_start,date_end,open}] plus item_id and source. date_end is exclusive. Missing intervals for a year ahead are closed. Empty list closes sales for a year. No official GET intervals.',
+    purpose: 'Write availability intervals [{date_start,date_end,open}] plus item_id and source. date_end is exclusive. Overlaps are forbidden; adjacent date_end/date_start is allowed. Missing intervals for 365 nights ahead are closed. Empty list closes sales for a year. No official GET intervals.',
     schemaCompleteness: 'confirmed',
     usedByOfflineAdapter: true,
     realCallAllowed: false,
@@ -287,12 +287,18 @@ export type AvitoOfficialIntervalItem = {
 
 /**
  * POST putIntervals body. date_end is exclusive: one open night is a two-day span.
- * Intervals omitted for a year ahead are closed. Empty intervals close sales for a year.
+ * Intervals must not overlap; adjacent date_end/date_start is allowed.
+ * Intervals omitted for 365 nights ahead are closed. Empty intervals close sales for a year.
  */
 export type AvitoOfficialIntervalsBody = {
   item_id: number;
   intervals: AvitoOfficialIntervalItem[];
   source?: string | null;
+};
+
+/** ASI-only safety flag. It is not an Avito request field. */
+export type AvitoYearAheadCloseSafety = {
+  confirmYearAheadClose?: boolean;
 };
 
 export type AvitoOfficialDiscount = {
@@ -334,8 +340,11 @@ export const AVITO_RATE_LIMIT_CODE = 'avito_rate_limited';
 export const AVITO_DISCONNECTED_CODE = 'avito_disconnected';
 export const AVITO_RETRYABLE_UPSTREAM_CODE = 'avito_retryable_upstream';
 export const AVITO_OCCUPANCY_OVERLAP_CODE = 'avito_occupancy_overlap';
+export const AVITO_INTERVAL_OVERLAP_CODE = 'avito_interval_overlap';
 export const AVITO_SCHEMA_INVALID_CODE = 'avito_schema_invalid';
 export const AVITO_YEAR_AHEAD_CLOSE_UNCONFIRMED_CODE = 'avito_year_ahead_close_unconfirmed';
+export const AVITO_YEAR_AHEAD_NIGHTS = 365;
+export const AVITO_OFFLINE_CLOCK_DATE = '2026-12-01';
 
 export const ASI_AVITO_PARTNER_ACCESS_REQUIREMENTS = {
   purpose: 'Official partner access for ASI Global as a multi-account short-term-rent channel manager.',
@@ -451,6 +460,48 @@ export function avitoHalfOpenRangesOverlap(
   bEnd: string,
 ): boolean {
   return aStart < bEnd && bStart < aEnd;
+}
+
+/** Half-open spans that only share an endpoint are adjacent, not overlapping. */
+export function avitoHalfOpenSpansOverlap(
+  spans: Array<{ date_start: string; date_end: string }>,
+): boolean {
+  for (let i = 0; i < spans.length; i += 1) {
+    for (let j = i + 1; j < spans.length; j += 1) {
+      if (avitoHalfOpenRangesOverlap(
+        spans[i].date_start,
+        spans[i].date_end,
+        spans[j].date_start,
+        spans[j].date_end,
+      )) return true;
+    }
+  }
+  return false;
+}
+
+export function avitoShiftDate(date: string, days: number): string {
+  const start = Date.parse(`${date}T00:00:00Z`);
+  if (!Number.isFinite(start)) return date;
+  return new Date(start + days * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+export function avitoYearAheadEnd(dateStart: string): string {
+  return avitoShiftDate(dateStart, AVITO_YEAR_AHEAD_NIGHTS);
+}
+
+export function avitoYearAheadNights(dateStart: string): string[] {
+  return avitoExclusiveEndDays(dateStart, avitoYearAheadEnd(dateStart));
+}
+
+export function assertYearAheadCloseConfirmed(
+  safety: AvitoYearAheadCloseSafety | null | undefined,
+): asserts safety is { confirmYearAheadClose: true } {
+  if (safety?.confirmYearAheadClose !== true) {
+    throw Object.assign(
+      new Error('POST /realty/v1/items/intervals closes unspecified dates for a year ahead. confirmYearAheadClose is required.'),
+      { code: AVITO_YEAR_AHEAD_CLOSE_UNCONFIRMED_CODE },
+    );
+  }
 }
 
 export function occupancyNightToOpenEnd(date: string): AvitoOfficialOccupancyItem {

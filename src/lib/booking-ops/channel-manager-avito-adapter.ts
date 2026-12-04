@@ -8,10 +8,11 @@ import {
   AVITO_OCCUPANCY_OVERLAP_CODE,
   AVITO_RATE_LIMIT_CODE,
   AVITO_RETRYABLE_UPSTREAM_CODE,
-  AVITO_YEAR_AHEAD_CLOSE_UNCONFIRMED_CODE,
   assertOfficialAvitoBookingStatus,
+  assertYearAheadCloseConfirmed,
   avitoExclusiveEndDays,
   avitoInclusiveEndDays,
+  avitoYearAheadEnd,
   occupancyNightToOpenEnd,
   rejectUnofficialAvitoMethod,
   rublesToMinor,
@@ -21,6 +22,7 @@ import {
   type AvitoOfficialItem,
   type AvitoOfficialOccupancyBody,
   type AvitoOfficialPricesBody,
+  type AvitoYearAheadCloseSafety,
 } from './channel-manager-avito-contract';
 import {
   occupancyBlockedDates,
@@ -153,6 +155,7 @@ export class AvitoOfflineLiveCoreAdapter implements ChannelManagerLiveCoreAdapte
       asiAccountId: input.asiAccountId,
       avitoUserId: input.avitoUserId,
       seed: input.seed,
+      nowDate: this.window.dateStart,
     });
   }
 
@@ -226,8 +229,11 @@ export class AvitoOfflineLiveCoreAdapter implements ChannelManagerLiveCoreAdapte
       const intervalState = snapshot.intervalsByItemId[item.externalObjectId];
       const open = new Set<string>(intervalOpenDates(intervalState));
       const windowDates = eachDateInclusive(this.window.dateStart, this.window.dateEnd);
+      const yearAheadFrom = intervalState?.yearAheadFrom ?? this.window.dateStart;
+      const yearAheadUntil = intervalState?.yearAheadUntil ?? avitoYearAheadEnd(yearAheadFrom);
+      const yearAheadDates = avitoExclusiveEndDays(yearAheadFrom, yearAheadUntil);
       const dates = intervalState?.yearAheadClose
-        ? windowDates
+        ? yearAheadDates
         : [...new Set([...occupancy, ...open, ...windowDates.filter((date) => occupancy.has(date))])].sort();
       for (const date of dates) {
         const blocked = occupancy.has(date) || (intervalState?.yearAheadClose === true && !open.has(date));
@@ -388,9 +394,9 @@ export class AvitoOfflineLiveCoreAdapter implements ChannelManagerLiveCoreAdapte
   simulateIntervalWrite(
     itemId: number,
     body: Omit<AvitoOfficialIntervalsBody, 'item_id'> & { item_id?: number },
-    safety: { confirmYearAheadClose: true },
+    safety?: AvitoYearAheadCloseSafety | null,
   ): { result: 'success'; wroteReal: false; yearAheadClose: true } {
-    void safety;
+    assertYearAheadCloseConfirmed(safety);
     this.call('POST', '/realty/v1/items/intervals', undefined, {
       item_id: body.item_id ?? itemId,
       intervals: body.intervals,
@@ -400,10 +406,8 @@ export class AvitoOfflineLiveCoreAdapter implements ChannelManagerLiveCoreAdapte
   }
 
   rejectUnconfirmedYearAheadClose(): never {
-    throw Object.assign(
-      new Error('POST /realty/v1/items/intervals closes unspecified dates for a year ahead. confirmYearAheadClose is required.'),
-      { code: AVITO_YEAR_AHEAD_CLOSE_UNCONFIRMED_CODE },
-    );
+    assertYearAheadCloseConfirmed(undefined);
+    throw new Error('unreachable');
   }
 
   simulateBaseParamsWrite(

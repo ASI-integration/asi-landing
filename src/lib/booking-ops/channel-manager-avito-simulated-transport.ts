@@ -5,15 +5,19 @@
 import {
   AVITO_ACCOUNT_SCOPE_MISMATCH_CODE,
   AVITO_DISCONNECTED_CODE,
+  AVITO_INTERVAL_OVERLAP_CODE,
   AVITO_METHOD_NOT_IN_CONTRACT_CODE,
   AVITO_OCCUPANCY_OVERLAP_CODE,
   AVITO_OFFICIAL_METHODS,
+  AVITO_OFFLINE_CLOCK_DATE,
   AVITO_RATE_LIMIT_CODE,
   AVITO_RETRYABLE_UPSTREAM_CODE,
   AVITO_SCHEMA_INVALID_CODE,
   avitoExclusiveEndDays,
   avitoHalfOpenRangesOverlap,
+  avitoHalfOpenSpansOverlap,
   avitoInclusiveEndDays,
+  avitoYearAheadEnd,
   rejectUnofficialAvitoMethod,
   type AvitoOfficialBaseParams,
   type AvitoOfficialBooking,
@@ -22,7 +26,6 @@ import {
   type AvitoOfficialItem,
   type AvitoOfficialMethodId,
   type AvitoOfficialOccupancyBody,
-  type AvitoOfficialOccupancyItem,
   type AvitoOfficialPriceItem,
   type AvitoOfficialPricesBody,
 } from './channel-manager-avito-contract';
@@ -36,6 +39,8 @@ export type SimulatedAvitoIntervalState = {
   intervals: AvitoOfficialIntervalItem[];
   source?: string | null;
   yearAheadClose: true;
+  yearAheadFrom: string;
+  yearAheadUntil: string;
 };
 
 export type SimulatedAvitoAccountState = {
@@ -73,6 +78,7 @@ export type SimulatedAvitoTransportOptions = {
   avitoUserId: number;
   seed?: Partial<Omit<SimulatedAvitoAccountState, 'asiAccountId' | 'avitoUserId'>>;
   maxCallsPerWindow?: number;
+  nowDate?: string;
 };
 
 type RouteMatch = {
@@ -145,16 +151,8 @@ function schemaError(operationId: AvitoWriteOperationId, body: unknown): Simulat
   };
 }
 
-function occupancySelfOverlap(bookings: AvitoOfficialOccupancyItem[]): boolean {
-  for (let i = 0; i < bookings.length; i += 1) {
-    for (let j = i + 1; j < bookings.length; j += 1) {
-      const a = bookings[i];
-      const b = bookings[j];
-      if (a.date_end === b.date_start || b.date_end === a.date_start) continue;
-      if (avitoHalfOpenRangesOverlap(a.date_start, a.date_end, b.date_start, b.date_end)) return true;
-    }
-  }
-  return false;
+function occupancySelfOverlap(bookings: Array<{ date_start: string; date_end: string }>): boolean {
+  return avitoHalfOpenSpansOverlap(bookings);
 }
 
 export class SimulatedAvitoTransport {
@@ -163,6 +161,7 @@ export class SimulatedAvitoTransport {
   private readonly accounts = new Map<string, SimulatedAvitoAccountState>();
   private readonly homeKey: string;
   private readonly maxCallsPerWindow: number;
+  private readonly nowDate: string;
   private callCount = 0;
   private disconnected = false;
   private forceNextStatus: number | null = null;
@@ -171,6 +170,7 @@ export class SimulatedAvitoTransport {
   constructor(options: SimulatedAvitoTransportOptions) {
     this.homeKey = this.key(options.asiAccountId, options.avitoUserId);
     this.maxCallsPerWindow = options.maxCallsPerWindow ?? 40;
+    this.nowDate = options.nowDate ?? AVITO_OFFLINE_CLOCK_DATE;
     this.accounts.set(this.homeKey, {
       asiAccountId: options.asiAccountId,
       avitoUserId: options.avitoUserId,
@@ -389,10 +389,22 @@ export class SimulatedAvitoTransport {
         officialMethod: 'post_realty_intervals',
       };
     }
+    const intervals = payload.intervals ?? [];
+    if (avitoHalfOpenSpansOverlap(intervals)) {
+      return {
+        status: 400,
+        body: { error: { code: 400, message: 'Intervals overlap' } },
+        retryable: false,
+        officialMethod: 'post_realty_intervals',
+        code: AVITO_INTERVAL_OVERLAP_CODE,
+      };
+    }
     this.requireHome().intervalsByItemId[itemId] = {
-      intervals: clone(payload.intervals ?? []),
+      intervals: clone(intervals),
       source: payload.source ?? null,
       yearAheadClose: true,
+      yearAheadFrom: this.nowDate,
+      yearAheadUntil: avitoYearAheadEnd(this.nowDate),
     };
     return this.ok('post_realty_intervals', { result: 'success' });
   }
@@ -434,5 +446,7 @@ export function occupancyBlockedDates(body: AvitoOfficialOccupancyBody | undefin
 }
 
 export function intervalOpenDates(state: SimulatedAvitoIntervalState | undefined): string[] {
-  return [...new Set((state?.intervals ?? []).flatMap((row) => avitoExclusiveEndDays(row.date_start, row.date_end)))].sort();
+  return [...new Set((state?.intervals ?? [])
+    .filter((row) => row.open > 0)
+    .flatMap((row) => avitoExclusiveEndDays(row.date_start, row.date_end)))].sort();
 }

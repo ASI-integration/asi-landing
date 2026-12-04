@@ -17,8 +17,13 @@ vi.mock('@/lib/supabase', () => ({
 import provenance from '../avito-str-spec/provenance.json';
 import { AvitoOfflineLiveCoreAdapter } from '../channel-manager-avito-adapter';
 import {
+  AVITO_INTERVAL_OVERLAP_CODE,
   AVITO_OCCUPANCY_OVERLAP_CODE,
+  AVITO_OFFLINE_CLOCK_DATE,
   AVITO_YEAR_AHEAD_CLOSE_UNCONFIRMED_CODE,
+  AVITO_YEAR_AHEAD_NIGHTS,
+  avitoShiftDate,
+  avitoYearAheadNights,
 } from '../channel-manager-avito-contract';
 import {
   AVITO_REJECTED_LEGACY_PAYLOADS,
@@ -218,5 +223,92 @@ describe('Avito independent OpenAPI contract', () => {
     expect(avito.transport.snapshot().intervalsByItemId[String(ITEM)]?.yearAheadClose).toBe(true);
     expect(calendar.some((day) => day.date === '2026-12-20' && day.availabilityStatus === 'blocked')).toBe(true);
     expect(calendar.every((day) => day.availabilityStatus === 'blocked')).toBe(true);
+  });
+
+  it('rejects overlapping intervals, keeps adjacent intervals, and does not mutate state on overlap', async () => {
+    const avito = adapter();
+    const before = avito.transport.snapshot().intervalsByItemId[String(ITEM)];
+    expect(() => avito.simulateIntervalWrite(ITEM, {
+      intervals: [
+        { date_start: '2026-12-20', date_end: '2026-12-23', open: 1 },
+        { date_start: '2026-12-22', date_end: '2026-12-24', open: 1 },
+      ],
+      source: 'asi',
+    }, { confirmYearAheadClose: true })).toThrowError(/400/);
+    try {
+      avito.simulateIntervalWrite(ITEM, {
+        intervals: [
+          { date_start: '2026-12-20', date_end: '2026-12-23', open: 1 },
+          { date_start: '2026-12-22', date_end: '2026-12-24', open: 1 },
+        ],
+        source: 'asi',
+      }, { confirmYearAheadClose: true });
+      throw new Error('expected interval overlap');
+    } catch (error) {
+      expect(error).toMatchObject({ code: AVITO_INTERVAL_OVERLAP_CODE, status: 400 });
+    }
+    expect(avito.transport.snapshot().intervalsByItemId[String(ITEM)]).toEqual(before);
+
+    avito.simulateIntervalWrite(ITEM, {
+      intervals: [
+        { date_start: '2026-12-20', date_end: '2026-12-21', open: 1 },
+        { date_start: '2026-12-21', date_end: '2026-12-22', open: 2 },
+      ],
+      source: 'asi',
+    }, { confirmYearAheadClose: true });
+    const calendar = await avito.readCalendar();
+    expect(calendar.find((day) => day.date === '2026-12-20')?.availabilityStatus).toBe('open');
+    expect(calendar.find((day) => day.date === '2026-12-21')?.availabilityStatus).toBe('open');
+    expect(calendar.find((day) => day.date === '2026-12-22')?.availabilityStatus).toBe('blocked');
+  });
+
+  it('enforces confirmYearAheadClose at runtime and leaves interval state unchanged on refusal', () => {
+    const avito = adapter();
+    avito.simulateIntervalWrite(ITEM, {
+      intervals: [{ date_start: '2026-12-22', date_end: '2026-12-23', open: 1 }],
+      source: 'asi',
+    }, { confirmYearAheadClose: true });
+    const accepted = avito.transport.snapshot().intervalsByItemId[String(ITEM)];
+    expect(accepted?.intervals).toEqual([{ date_start: '2026-12-22', date_end: '2026-12-23', open: 1 }]);
+
+    const refusals: Array<undefined | null | { confirmYearAheadClose?: boolean }> = [
+      undefined,
+      null,
+      {},
+      { confirmYearAheadClose: false },
+    ];
+    for (const safety of refusals) {
+      expect(() => avito.simulateIntervalWrite(ITEM, { intervals: [], source: 'asi' }, safety))
+        .toThrowError(/confirmYearAheadClose/);
+      try {
+        avito.simulateIntervalWrite(ITEM, { intervals: [], source: 'asi' }, safety);
+        throw new Error('expected unconfirmed year-ahead close');
+      } catch (error) {
+        expect(error).toMatchObject({ code: AVITO_YEAR_AHEAD_CLOSE_UNCONFIRMED_CODE });
+      }
+      expect(avito.transport.snapshot().intervalsByItemId[String(ITEM)]).toEqual(accepted);
+    }
+    expect(JSON.stringify(avito.transport.getRequestJournal().map((row) => row.body))).not.toMatch(/confirmYearAheadClose/);
+  });
+
+  it('closes the full 365-night year-ahead horizon except confirmed open nights', async () => {
+    const avito = adapter();
+    avito.simulateIntervalWrite(ITEM, {
+      intervals: [{ date_start: '2026-12-22', date_end: '2026-12-23', open: 1 }],
+      source: 'asi',
+    }, { confirmYearAheadClose: true });
+    const state = avito.transport.snapshot().intervalsByItemId[String(ITEM)];
+    const nights = avitoYearAheadNights(AVITO_OFFLINE_CLOCK_DATE);
+    expect(nights).toHaveLength(AVITO_YEAR_AHEAD_NIGHTS);
+    expect(state?.yearAheadFrom).toBe(AVITO_OFFLINE_CLOCK_DATE);
+    expect(state?.yearAheadUntil).toBe(avitoShiftDate(AVITO_OFFLINE_CLOCK_DATE, AVITO_YEAR_AHEAD_NIGHTS));
+
+    const calendar = await avito.readCalendar();
+    const byDate = new Map(calendar.map((day) => [day.date, day.availabilityStatus]));
+    expect(nights.every((date) => byDate.has(date))).toBe(true);
+    expect(byDate.get(nights[0])).toBe('blocked');
+    expect(byDate.get(nights[nights.length - 1])).toBe('blocked');
+    expect(byDate.get('2026-12-22')).toBe('open');
+    expect(byDate.get(avitoShiftDate(nights[nights.length - 1], 1))).toBeUndefined();
   });
 });
