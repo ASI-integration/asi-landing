@@ -51,6 +51,7 @@ ASI помогает объектам размещения снижать зав
 | Migration history | `supabase/migrations/` |
 | Команды проекта | `package.json` |
 | Конкретная функция | Issue, acceptance-документ и тесты этой функции |
+| Утверждённые STR-требования | `D:/ASI-Workspace/STR_PRODUCT_CANON.json` (указатель и инвентарь: `docs/STR_PRODUCT_CANON.md`). Канон не заменяет этот контракт, Owner Gate и release governance |
 
 ## Правило изменения контракта
 

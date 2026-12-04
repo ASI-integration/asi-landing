@@ -1,0 +1,19 @@
+{
+  "schema_version": "asi.str.product-canon-pointer.v1",
+  "revision": "2026-12-04.1",
+  "status": "working_canon_not_release_approval",
+  "source_windows": "D:\\ASI-Workspace\\STR_PRODUCT_CANON.json",
+  "source_wsl": "/mnt/d/ASI-Workspace/STR_PRODUCT_CANON.json",
+  "repo_supplement": "docs/STR_PRODUCT_CANON.md",
+  "presentation": "docs/reviews/2026-12-04-str-ecosystem/index.html",
+  "public_demo_proposal": "docs/reviews/2026-12-04-str-ecosystem/public-demo-proposal.md",
+  "public_products": [
+    "str_location_finder",
+    "guest_communications",
+    "booking_management",
+    "channel_manager"
+  ],
+  "forbidden_public_product_titles": ["Защита и подмена"],
+  "public_status_labels": ["доступна", "пилот", "в разработке", "запланирована"],
+  "not_execution_authority": true
+}

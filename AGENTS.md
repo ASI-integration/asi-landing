@@ -10,6 +10,15 @@ Task instructions override this file when they are more specific.
 - Project Skills: `.agents/skills/asi-task-execution`, `asi-staging-acceptance`, `asi-production-rollout`, `asi-website-editor`.
 - These documents supplement this file; the testing budget, protected areas, and deploy rules below remain authoritative.
 
+## STR product canon (mandatory for STR / RU / Strigunov tasks)
+- Before planning, changing files or reviewing implementation, read the current product canon in full: Windows `D:/ASI-Workspace/STR_PRODUCT_CANON.json`; WSL `/mnt/d/ASI-Workspace/STR_PRODUCT_CANON.json`.
+- Use the current file, not a remembered copy. Record `CANON_READ` and its `revision` in the task result. If it is inaccessible or invalid, report `CANON_UNAVAILABLE`; do not invent requirements.
+- Repo supplement with implementation inventory: [`docs/STR_PRODUCT_CANON.md`](docs/STR_PRODUCT_CANON.md) and [`docs/STR_PRODUCT_CANON.pointer.json`](docs/STR_PRODUCT_CANON.pointer.json). Report conflicts instead of silently resolving them. Future worktrees, Desktop Commander checkouts and server agents follow this section even when Cursor rules are absent.
+- Canon describes product requirements and roadmap, **not** execution authority. Release compass, Owner Gate, testing budget, protected areas, no-send rules and budget limits in this file remain in force.
+- Four approved public products: location analysis; guest communications; booking management; ASI channel manager without a separate fee for subscribers after launch. Do not replace communications with a separate «Защита и подмена» product.
+- Do not edit the canon or expand task scope unless explicitly authorized. Do not publish the canon or include it in public site assets.
+- Local drift check (optional, 0 ₽, no network): `node scripts/str-product-canon/check.mjs`.
+
 ## MCP / Desktop Commander efficiency (persistent across tasks)
 - Minimize Remote MCP / Desktop Commander tool calls without compromising safety, verification, or auditability.
 - Batch related VPS diagnostics, file checks, migration preflights, builds, lint, and focused tests into a single reviewed bash script or `&&` chain when they share the same target and authorization. Use clear step labels, `set -euo pipefail` where appropriate, bounded timeouts, and one summarized exit-status report; do not silently skip failures.
