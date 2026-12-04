@@ -27,6 +27,8 @@ import {
   createOtaQuotaAdapter,
   createTransitionalChannelManagerAdapter,
   listUnifiedLiveCoreAdapterCatalog,
+  prepareFirstOfficialOtaAdapterDevelopment,
+  REAL_API_NOT_CONNECTED_CODE,
   TRANSITIONAL_CHANNEL_MANAGER_SOURCES,
 } from '../channel-manager-ota-adapters';
 import {
@@ -398,5 +400,84 @@ describe('ASI Channel Manager Live Core offline circuit', () => {
     }));
     expect(rejected.message).toBe('forbidden_sensitive_memory_content');
     expect(cm.getBookings()).toHaveLength(0);
+  });
+
+  it('CM-11: snapshot restore is stable for bookings, occupancy and journal codes', () => {
+    const cm = circuit();
+    cm.applyEvent(booking({ externalBookingId: 'stable', op: 'created' }));
+    const snapshot = cm.snapshot();
+    const restored = AsiLiveCoreOfflineCircuit.restore(snapshot);
+    const again = AsiLiveCoreOfflineCircuit.restore(restored.snapshot());
+    const compact = (source: AsiLiveCoreOfflineCircuit) => ({
+      bookings: source.getBookings(),
+      availability: source.snapshot().availability,
+      codes: source.getJournal().map((item) => item.code ?? item.kind),
+    });
+    expect(compact(again)).toEqual(compact(cm));
+    expect(again.getAvailability(PROPERTY, '2026-12-10')).toBe('booked');
+    expect(again.getOutboundWriteCount()).toBe(0);
+  });
+
+  it('CM-12: restore then replay of the same event does not duplicate bookings', () => {
+    const cm = circuit();
+    cm.applyEvent(booking({ externalBookingId: 'once', op: 'created' }));
+    const restored = AsiLiveCoreOfflineCircuit.restore(cm.snapshot());
+    expect(restored.applyEvent(booking({ externalBookingId: 'once', op: 'created' })).replayed).toBe(true);
+    expect(restored.getBookings()).toHaveLength(1);
+    expect(restored.getAvailability(PROPERTY, '2026-12-10')).toBe('booked');
+  });
+
+  it('CM-13: guest memory of another account is not readable', () => {
+    const cm = circuit();
+    cm.applyEvent(booking({ externalBookingId: 'iso', op: 'created' }));
+    const linked = cm.linkImportedBookingToGuest({
+      bookingId: 'iso',
+      evidence: { telegramId: '30003', bookingDocumentMatch: true, channel: 'manual', externalRef: 'ref-iso' },
+    });
+    expect(cm.getGuestMemory('other-account', linked.guestId!)).toBeNull();
+    expect(cm.getGuestMemory(ACCOUNT, linked.guestId!)?.stayCount).toBe(1);
+  });
+
+  it('CM-14: occupancy of one property does not block another property in the same account', () => {
+    const cm = circuit();
+    expect(cm.applyEvent(booking({ externalBookingId: 'p1', op: 'created' })).accepted).toBe(true);
+    expect(cm.applyEvent(booking({
+      externalBookingId: 'p2',
+      op: 'created',
+      propertyId: 'prop-cm-other',
+    })).accepted).toBe(true);
+    expect(cm.getBookings()).toHaveLength(2);
+    expect(cm.getAvailability(PROPERTY, '2026-12-10')).toBe('booked');
+    expect(cm.getAvailability('prop-cm-other', '2026-12-10')).toBe('booked');
+  });
+
+  it('CM-15: direct and corporate bookings stay on the same Live Core, not a second manager', () => {
+    const cm = circuit();
+    expect(cm.applyEvent(booking({
+      externalBookingId: 'corp-1',
+      op: 'created',
+      channel: 'direct_corporate',
+      corporate: true,
+    })).accepted).toBe(true);
+    expect(createOtaQuotaAdapter('direct_corporate').connected).toBe(false);
+    expect(cm.getBookings()).toEqual([expect.objectContaining({
+      externalBookingId: 'corp-1',
+      channel: 'direct_corporate',
+    })]);
+    expect(cm.getOutboundWriteCount()).toBe(0);
+  });
+
+  it('CM-16: first official OTA adapter development stays blocked without network or writes', async () => {
+    const prep = prepareFirstOfficialOtaAdapterDevelopment();
+    expect(prep.admission).toBe('blocked');
+    expect(prep.liveEnabled).toBe(false);
+    expect(prep.selectedCandidateId).toBeNull();
+    expect(prep.officialApiRequired).toBe(true);
+    expect(prep.scrapingForbidden).toBe(true);
+    expect(prep.adapter.connected).toBe(false);
+    expect(prep.adapter.supportsRealApi).toBe(false);
+    expect(prep.adapter.networkCalls).toBe(0);
+    await expect(prep.adapter.writePrices()).rejects.toMatchObject({ code: CHANNEL_MANAGER_WRITES_DISABLED_CODE });
+    await expect(prep.adapter.readBookings()).rejects.toMatchObject({ code: REAL_API_NOT_CONNECTED_CODE });
   });
 });

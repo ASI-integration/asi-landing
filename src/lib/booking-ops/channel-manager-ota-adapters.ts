@@ -233,4 +233,55 @@ export function assertPlaceholderProvidersHaveNoRealApi(): void {
   }
 }
 
+/**
+ * Transition into first official OTA adapter development.
+ * This is not a second channel manager, not a live connection, and not a
+ * platform announcement. Owner still selects the 4–6 set and the first legal API.
+ */
+export const FIRST_OFFICIAL_OTA_ADAPTER_ADMISSION = 'blocked' as const;
+
+export const FIRST_OFFICIAL_OTA_REMAINING_GATES = [
+  'owner_selected_official_ota',
+  'legal_api_contract',
+  'credentials_owner_gate',
+  'offline_contract_tests',
+  'read_only_pilot_admission',
+] as const;
+
+export type FirstOfficialOtaAdapterPrep = {
+  admission: typeof FIRST_OFFICIAL_OTA_ADAPTER_ADMISSION;
+  liveEnabled: false;
+  realApi: false;
+  networkAllowed: false;
+  writePrices: false;
+  writeAvailability: false;
+  selectedCandidateId: AsiOtaQuotaCandidateId | null;
+  officialApiRequired: true;
+  scrapingForbidden: true;
+  dualRunRequired: true;
+  adapter: UnavailableLiveCoreAdapter;
+  remainingGates: typeof FIRST_OFFICIAL_OTA_REMAINING_GATES;
+};
+
+export function prepareFirstOfficialOtaAdapterDevelopment(
+  candidateId?: AsiOtaQuotaCandidateId,
+): FirstOfficialOtaAdapterPrep {
+  return {
+    admission: FIRST_OFFICIAL_OTA_ADAPTER_ADMISSION,
+    liveEnabled: false,
+    realApi: false,
+    networkAllowed: false,
+    writePrices: false,
+    writeAvailability: false,
+    selectedCandidateId: candidateId ?? null,
+    officialApiRequired: true,
+    scrapingForbidden: true,
+    dualRunRequired: true,
+    adapter: candidateId
+      ? createOtaQuotaAdapter(candidateId)
+      : new UnavailableLiveCoreAdapter('unselected_official_ota'),
+    remainingGates: FIRST_OFFICIAL_OTA_REMAINING_GATES,
+  };
+}
+
 export { CHANNEL_MANAGER_WRITES_DISABLED_CODE, MANUAL_LIVE_CAPABILITIES };

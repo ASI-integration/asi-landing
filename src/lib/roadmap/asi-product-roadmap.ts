@@ -300,11 +300,13 @@ export const ASI_PRODUCT_ROADMAP: RoadmapDepartment[] = [
         id: 'ch-first-real-adapter',
         title: 'Первый реальный provider adapter',
         status: 'blocked',
-        currentState: 'Bnovo, RealtyCalendar и TravelLine помечены unavailable / no real API.',
-        nextStep: 'Выбрать первого провайдера и закрыть credentials + API contract.',
+        currentState:
+          'Official OTA adapter development contract is prepared offline on Live Core. No candidate is declared connected. Transitional Bnovo/RealtyCalendar/TravelLine remain unavailable / no real API.',
+        nextStep:
+          'Owner selects the first official OTA with a legal API. Then offline contract tests, then a separate read-only admission. No live writes, messages, MVD or payments.',
         priority: 1,
         criticalForPilot: true,
-        blocker: 'Реальные API Bnovo, RealtyCalendar и TravelLine отсутствуют.',
+        blocker: 'Нет выбранной владельцем официальной OTA, нет договора на API и нет live-допуска.',
         dashboardHref: '/dashboard/channel-connections',
         evidence: [
           { kind: 'code', path: 'src/lib/booking-ops/channel-manager-access-import.ts', note: 'unavailableAdapter' },
