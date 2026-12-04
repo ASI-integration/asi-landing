@@ -1,0 +1,45 @@
+{
+  "task": {
+    "id": "str-canon-sync-20261204",
+    "title": "Sync STR product canon and prepare honest ecosystem presentation",
+    "objective": "Align docs/STR_PRODUCT_CANON.md with D:/ASI-Workspace/STR_PRODUCT_CANON.json revision 2026-12-04.1, keep implementation inventory, wire persistent agent instructions, and prepare a visual ecosystem presentation plus /ru demo proposal for owner review without scoring, Engine, database, main, production or live UX changes.",
+    "acceptanceCriteria": [
+      "Markdown and pointer match JSON revision 2026-12-04.1.",
+      "Four public products are location analysis, guest communications, booking management, and ASI channel manager.",
+      "Communications are not replaced by a «Защита и подмена» public product.",
+      "Each capability has a public status: доступна, пилот, в разработке, or запланирована.",
+      "Marketing mix 40/40/10/10, returning guests and OTA reduction remain strategy, not scoring.",
+      "Repo instructions require reading the canon for future workdirs and server agents without bypassing release governance.",
+      "Public demo copy is a proposal only; approvedUx remains false.",
+      "Scoring, Engine, database, main and production are unchanged; spend is 0 ₽."
+    ],
+    "inScope": [
+      "docs/STR_PRODUCT_CANON.md",
+      "docs/STR_PRODUCT_CANON.pointer.json",
+      "docs/reviews/2026-12-04-str-ecosystem/",
+      "docs/agent-os/PRODUCT_CONTRACT.md",
+      "AGENTS.md",
+      "CLAUDE.md",
+      ".github/copilot-instructions.md",
+      ".cursor/rules/str-product-canon.mdc",
+      ".gigacode/rules/str-product-canon.md",
+      ".agents/skills/asi-task-execution/SKILL.md",
+      "scripts/str-product-canon/"
+    ],
+    "outOfScope": [
+      "Location scoring / SSOT / LocationDecision",
+      "Engine",
+      "Database and migrations",
+      "main merge",
+      "Production deploy",
+      "Live LLM enablement",
+      "Approved public copy apply",
+      "Payments, DNS, real messages"
+    ]
+  },
+  "classification": "yellow",
+  "redActions": [],
+  "focusedTests": [
+    "scripts/str-product-canon/check.test.mjs"
+  ]
+}

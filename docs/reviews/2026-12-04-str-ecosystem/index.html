@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ASI Global — экосистема посуточной аренды</title>
+  <style>
+    :root {
+      --navy: #12233a;
+      --navy-2: #1b3354;
+      --gold: #b8892a;
+      --ivory: #f6f0e6;
+      --paper: #efe6d6;
+      --line: #d7cbb6;
+      --mute: #5c6b7e;
+      --ok: #1f7a4d;
+      --pilot: #8a5a12;
+      --build: #1e4f8a;
+      --plan: #5c6b7e;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; background: var(--ivory); color: var(--navy); font-family: "Segoe UI", "PT Sans", sans-serif; }
+    body { line-height: 1.35; }
+    h1, h2, h3 { font-family: Georgia, "Times New Roman", serif; font-weight: 600; margin: 0; }
+    p { margin: 0; }
+    .deck { max-width: 1120px; margin: 0 auto; padding: 28px 20px 80px; }
+    .slide { background: #fff; border: 1px solid var(--line); padding: 28px; margin: 0 0 18px; break-inside: avoid; }
+    .kicker { color: var(--gold); font-size: 12px; letter-spacing: .12em; text-transform: uppercase; font-weight: 700; }
+    .sub { color: var(--mute); margin-top: 8px; max-width: 46rem; }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 18px; }
+    .grid-4 { display: grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap: 10px; margin-top: 18px; }
+    .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; margin-top: 16px; }
+    @media (max-width: 800px) {
+      .grid-2, .grid-4, .grid-3 { grid-template-columns: 1fr; }
+    }
+    .badge { display: inline-block; border: 1px solid var(--line); font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; padding: 3px 8px; }
+    .b-ok { background: #e8f5ee; color: var(--ok); border-color: #b7ddc8; }
+    .b-pilot { background: #f8ecd8; color: var(--pilot); border-color: #e3c894; }
+    .b-build { background: #e7eef8; color: var(--build); border-color: #b9cbe6; }
+    .b-plan { background: #eef1f4; color: var(--plan); border-color: #cfd6de; }
+    .era { min-height: 168px; padding: 14px; border: 1px solid var(--line); background: var(--ivory); position: relative; overflow: hidden; }
+    .era svg { width: 100%; height: 88px; display: block; }
+    .era b { display: block; margin-top: 8px; font-size: 14px; }
+    .era span { display: block; color: var(--mute); font-size: 12px; margin-top: 4px; }
+    .card { border: 1px solid var(--line); padding: 16px; background: var(--ivory); min-height: 168px; }
+    .card h3 { font-size: 22px; margin: 10px 0 8px; }
+    .card ul { margin: 8px 0 0; padding-left: 1.1rem; color: var(--navy-2); font-size: 14px; }
+    .mix { display: grid; grid-template-columns: 40fr 40fr 10fr 10fr; gap: 6px; height: 56px; margin-top: 16px; }
+    .mix div { color: #fff; display: flex; align-items: flex-end; padding: 8px; font-size: 12px; font-weight: 700; }
+    .flow { display: flex; gap: 6px; margin-top: 16px; flex-wrap: wrap; align-items: stretch; }
+    .flow .step { flex: 1 1 110px; background: var(--ivory); border: 1px solid var(--line); padding: 10px; min-width: 110px; }
+    .flow .step b { display: block; font-size: 13px; }
+    .flow .arrow { align-self: center; color: var(--gold); font-weight: 700; }
+    .hub { text-align: center; border: 2px solid var(--gold); padding: 12px; margin-bottom: 12px; background: #fffdf7; }
+    .note { font-size: 12px; color: var(--mute); margin-top: 10px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 14px; font-size: 14px; }
+    th, td { border-top: 1px solid var(--line); padding: 8px 6px; text-align: left; vertical-align: top; }
+    th { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--mute); }
+    .legend { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+    .cover { display: grid; grid-template-columns: 1.2fr .8fr; gap: 24px; align-items: center; }
+    .mark { width: 160px; height: 160px; border: 8px solid var(--gold); border-radius: 50%; display: grid; place-items: center; margin: 0 auto; font-family: Georgia, serif; font-size: 42px; }
+    .warn { border-left: 4px solid var(--gold); padding: 8px 12px; background: #fffdf7; margin-top: 12px; font-size: 14px; }
+    @media print {
+      .slide { break-after: page; margin: 0; border: 0; padding: 12mm; }
+      body { background: #fff; }
+    }
+  </style>
+</head>
+<body>
+  <main class="deck">
+    <section class="slide">
+      <div class="cover">
+        <div>
+          <p class="kicker">ASI Global · внутренний обзор · не публичная оферта</p>
+          <h1 style="font-size:42px;line-height:1.1;margin-top:10px">Один цикл объекта.<br>Четыре направления.</h1>
+          <p class="sub">Человек задаёт цели и правила. ASI ведёт согласованную рутину. Статусы честные: доступна, пилот, в разработке, запланирована.</p>
+          <div class="legend">
+            <span class="badge b-ok">доступна</span>
+            <span class="badge b-pilot">пилот</span>
+            <span class="badge b-build">в разработке</span>
+            <span class="badge b-plan">запланирована</span>
+          </div>
+          <p class="note">JSON_REVISION 2026-12-04.1 · не разрешение на выкладку · расход 0 ₽</p>
+        </div>
+        <div class="mark">ASI</div>
+      </div>
+    </section>
+
+    <section class="slide">
+      <p class="kicker">Сюжет 1</p>
+      <h2>Сто лет эволюции труда</h2>
+      <p class="sub">Один человек. Четыре эпохи. Рутина никуда не делась — пока её не берёт система.</p>
+      <div class="grid-4">
+        <div class="era">
+          <svg viewBox="0 0 200 90" aria-hidden="true">
+            <rect x="10" y="50" width="180" height="8" fill="#c9b48a"/>
+            <circle cx="70" cy="38" r="10" fill="#12233a"/>
+            <rect x="64" y="48" width="12" height="28" fill="#12233a"/>
+            <rect x="120" y="20" width="50" height="38" fill="#1b3354"/>
+            <rect x="128" y="28" width="34" height="8" fill="#b8892a"/>
+          </svg>
+          <b>1930-е · конвейер</b>
+          <span>Человек — часть машины. Отсылка к «Новым временам», без копии кадра.</span>
+        </div>
+        <div class="era">
+          <svg viewBox="0 0 200 90" aria-hidden="true">
+            <rect x="40" y="30" width="70" height="46" fill="#1b3354"/>
+            <rect x="48" y="38" width="54" height="28" fill="#9ec4e6"/>
+            <circle cx="150" cy="36" r="10" fill="#12233a"/>
+            <rect x="144" y="46" width="12" height="26" fill="#12233a"/>
+          </svg>
+          <b>1980-е · компьютер</b>
+          <span>Счёт ускорился. Повторяющуюся работу всё ещё делает человек.</span>
+        </div>
+        <div class="era">
+          <svg viewBox="0 0 200 90" aria-hidden="true">
+            <rect x="12" y="18" width="52" height="28" fill="#10a37f"/>
+            <rect x="72" y="12" width="52" height="28" fill="#d97706"/>
+            <rect x="132" y="20" width="52" height="28" fill="#1d4ed8"/>
+            <rect x="42" y="52" width="116" height="24" fill="#12233a"/>
+            <text x="18" y="36" fill="#fff" font-size="9">ChatGPT</text>
+            <text x="84" y="30" fill="#fff" font-size="9">Claude</text>
+            <text x="146" y="38" fill="#fff" font-size="9">Grok</text>
+          </svg>
+          <b>2020-е · сервисы</b>
+          <span>Десятки вкладок. Перенос данных. Контроль вместо развития.</span>
+        </div>
+        <div class="era" style="border-color:#b8892a;background:#fffdf7">
+          <svg viewBox="0 0 200 90" aria-hidden="true">
+            <circle cx="100" cy="42" r="26" fill="none" stroke="#b8892a" stroke-width="6"/>
+            <text x="78" y="48" fill="#12233a" font-size="16" font-family="Georgia">ASI</text>
+          </svg>
+          <b>ASI · автономный цикл</b>
+          <span>Герой свободен для идей. Система ведёт согласованную работу.</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="slide">
+      <p class="kicker">Сюжет 2 · один день с ASI</p>
+      <h2>От адреса до повторного заезда</h2>
+      <div class="flow">
+        <div class="step"><span class="badge b-ok">P1</span><b>Локация</b><span class="note">есть ли устойчивый спрос</span></div>
+        <div class="arrow">→</div>
+        <div class="step"><span class="badge b-build">P4</span><b>Каналы</b><span class="note">4–6 площадок, свой МК</span></div>
+        <div class="arrow">→</div>
+        <div class="step"><span class="badge b-pilot">P3</span><b>Бронь</b><span class="note">календарь и цикл объекта</span></div>
+        <div class="arrow">→</div>
+        <div class="step"><span class="badge b-pilot">P2</span><b>Гость</b><span class="note">ответ, заезд, исключения</span></div>
+        <div class="arrow">→</div>
+        <div class="step"><span class="badge b-plan">сквозное</span><b>Готовность</b><span class="note">уборка, датчики, замена</span></div>
+        <div class="arrow">→</div>
+        <div class="step"><span class="badge b-plan">сквозное</span><b>Возврат</b><span class="note">повторная бронь, корпоратив</span></div>
+      </div>
+      <p class="note">Будущие звенья не рисуются как уже работающие.</p>
+    </section>
+
+    <section class="slide">
+      <p class="kicker">Четыре утверждённых направления · 2×2</p>
+      <h2>Публичные продукты</h2>
+      <p class="sub">Коммуникации — отдельное направление. Не заменять их «защитой и подменой».</p>
+      <div class="hub">Личный кабинет — общая точка управления · <span class="badge b-plan">запланирована</span></div>
+      <div class="grid-2">
+        <article class="card">
+          <span class="badge b-ok">доступна</span>
+          <h3>Анализ локации</h3>
+          <p>Адрес по устойчивому спросу и прозрачным данным.</p>
+          <ul>
+            <li>Предварительный и расширенный анализ</li>
+            <li>Карта 1 / 3 / 5 / 10 км</li>
+            <li>ВЗИ V2 — исследование, не замена модели</li>
+          </ul>
+        </article>
+        <article class="card">
+          <span class="badge b-pilot">пилот</span>
+          <h3>Коммуникации с гостями</h3>
+          <p>Автономное общение и передача исключений человеку.</p>
+          <ul>
+            <li>Текст и голос, ответ на языке гостя</li>
+            <li>Бронь, правила, заезд, выезд</li>
+            <li>Живой LLM выключен — не имитировать ответ</li>
+          </ul>
+        </article>
+        <article class="card">
+          <span class="badge b-pilot">пилот</span>
+          <h3>Управление бронированиями</h3>
+          <p>Полный цикл от брони до готовности следующего заезда.</p>
+          <ul>
+            <li>Календарь, заезд, выезд, уборка</li>
+            <li>Договоры и депозиты в разрешённом контуре</li>
+            <li>Офлайн-приёмка ≠ production</li>
+          </ul>
+        </article>
+        <article class="card">
+          <span class="badge b-build">в разработке</span>
+          <h3>Менеджер каналов ASI</h3>
+          <p>Единый календарь без отдельной абонентки за МК после запуска.</p>
+          <ul>
+            <li>4–6 основных площадок</li>
+            <li>Синк броней и предотвращение конфликтов</li>
+            <li>Пока не замена Bnovo / RealtyCalendar</li>
+          </ul>
+        </article>
+      </div>
+    </section>
+
+    <section class="slide">
+      <p class="kicker">Кому продаём внимание</p>
+      <h2>Маркетинг 40 / 40 / 10 / 10</h2>
+      <p class="sub">Распределение усилий, не доли рынка и не веса ВЗИ. Командированные и семьи — основа. Возвратные клиенты — во всех сегментах.</p>
+      <div class="mix">
+        <div style="background:#1b3354">40% командированные</div>
+        <div style="background:#b8892a">40% семьи</div>
+        <div style="background:#5c6b7e">10% студенты</div>
+        <div style="background:#8a5a12">10% туристы</div>
+      </div>
+      <div class="grid-3">
+        <div class="card" style="min-height:auto"><b>Круглый год</b><p class="note">Устойчивый спрос на временное жильё, не сезонная витрина.</p></div>
+        <div class="card" style="min-height:auto"><b>Прямые и повторные</b><p class="note">Меньше зависимость от OTA. Согласия и правила площадок сохраняются.</p></div>
+        <div class="card" style="min-height:auto"><b>4–6 площадок</b><p class="note">Отбор по эффективности и легальным интеграциям. Список не утверждён.</p></div>
+      </div>
+    </section>
+
+    <section class="slide">
+      <p class="kicker">Сквозные преимущества · не карточки главной</p>
+      <h2>Полная экосистема вокруг четырёх продуктов</h2>
+      <table>
+        <thead>
+          <tr><th>Возможность</th><th>Зачем владельцу</th><th>Статус</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>ВЗИ и устойчивый спрос</td><td>Понять, будет ли адрес кормить объект вне сезона</td><td><span class="badge b-ok">доступна</span> модель · <span class="badge b-build">в разработке</span> V2</td></tr>
+          <tr><td>Корпоратив и возврат</td><td>Регулярные ночёвки без бесконечной закупки трафика</td><td><span class="badge b-plan">запланирована</span></td></tr>
+          <tr><td>МК в подписке после запуска</td><td>Не платить второй раз за календарь</td><td><span class="badge b-build">в разработке</span></td></tr>
+          <tr><td>Три режима кабинета</td><td>Широкие полномочия / выборочный контроль / строго</td><td><span class="badge b-plan">запланирована</span></td></tr>
+          <tr><td>Замки и датчики</td><td>Факты: проход, шум без речи, дым, протечка. Без камер в жилье</td><td><span class="badge b-plan">запланирована</span></td></tr>
+          <tr><td>Каскад событий</td><td>Меньше ложных тревог, критичное не глушить</td><td><span class="badge b-plan">запланирована</span></td></tr>
+          <tr><td>Сеть доверия</td><td>Доказательный инцидент с правом оспорить</td><td><span class="badge b-plan">запланирована</span></td></tr>
+          <tr><td>Сеть объектов</td><td>Если квартира потеряна — искать замену среди согласных</td><td><span class="badge b-plan">запланирована</span></td></tr>
+        </tbody>
+      </table>
+      <div class="warn">Не обещать отсутствие комиссий OTA, бесплатность всей подписки, гарантированную замену жилья или уже работающие замки.</div>
+    </section>
+
+    <section class="slide">
+      <p class="kicker">Главная демо-версии · предложение владельцу</p>
+      <h2>Как показать на сайте</h2>
+      <div class="grid-2">
+        <div class="card">
+          <h3>Сейчас на main</h3>
+          <ul>
+            <li>Три группы: ответы, готовность, цена</li>
+            <li>Кабинет вторично</li>
+            <li>Нет карточки МК</li>
+            <li>Нет явной сетки 2×2</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>Предложение</h3>
+          <ul>
+            <li>Четыре карточки 2×2 с бейджами статуса</li>
+            <li>Демо-чат на главной, без живого LLM</li>
+            <li>История труда + один день с ASI</li>
+            <li>Кабинет — точка сборки, не пятый продукт</li>
+          </ul>
+        </div>
+      </div>
+      <p class="note">Выкладка только после UX-gate и release governance. Файл предложения: public-demo-proposal.md</p>
+    </section>
+  </main>
+</body>
+</html>

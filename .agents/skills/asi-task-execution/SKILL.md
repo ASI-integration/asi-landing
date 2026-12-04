@@ -23,7 +23,7 @@ Execute one task to a verifiable result while preserving product contracts and s
 
 ## Workflow
 
-1. Read root `AGENTS.md`, `docs/agent-os/CURRENT_RELEASE.md`, `WORKFLOW.md`, `PRODUCT_CONTRACT.md`, `AUTONOMY_POLICY.md`, `DEFINITION_OF_DONE.md`, and `BLOCKERS.md`.
+1. Read root `AGENTS.md`, `docs/agent-os/CURRENT_RELEASE.md`, `WORKFLOW.md`, `PRODUCT_CONTRACT.md`, `AUTONOMY_POLICY.md`, `DEFINITION_OF_DONE.md`, and `BLOCKERS.md`. For STR / RU / Strigunov tasks, also read `D:/ASI-Workspace/STR_PRODUCT_CANON.json` (or WSL `/mnt/d/ASI-Workspace/STR_PRODUCT_CANON.json`) and the repo supplement `docs/STR_PRODUCT_CANON.md`; record `CANON_READ` + revision or `CANON_UNAVAILABLE`. Canon does not authorize red actions or bypass release governance.
 2. Translate the Issue into `task`, scope, acceptance criteria, classification, red actions, and explicit side-effect boundaries.
 3. Read [references/change-to-test-map.md](references/change-to-test-map.md), then prepare a task input JSON and run `scripts/preflight.mjs --task <path> --base <ref>` from the repository root.
 4. Stop with `AWAITING_OWNER` when classification is red or target/identity/scope cannot be proven. A typed confirmation is never owner approval.
