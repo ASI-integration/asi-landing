@@ -1,0 +1,31 @@
+{
+  "task": {
+    "id": "research-str-vzi-v2-shadow-20261204",
+    "title": "Isolated VZI V2 shadow prototype and STR business-model addendum",
+    "objective": "Record the VZI V2 methodology, an isolated shadow calculator, and the STR/OTA/channel-manager research proposals without changing public scoring, Engine, production, or main.",
+    "acceptanceCriteria": [
+      "VZI V2 prototype runs offline from configurable coefficients.",
+      "Public location scoring files are untouched.",
+      "Coefficients are labeled as not empirically confirmed.",
+      "Research branch contains a separate methodology commit.",
+      "Channel Manager and public-site four-direction proposals are research-only."
+    ],
+    "inScope": [
+      "docs/reviews/2026-12-04-str-vzi-v2-design.md",
+      "docs/reviews/2026-12-04-str-vzi-v2/",
+      "docs/reviews/2026-12-04-str-business-model-channel-manager.md",
+      "scripts/research/vzi-v2/"
+    ],
+    "outOfScope": [
+      "src/lib/location scoring, SSOT, LocationDecision, LocationPublicSummary",
+      "Production, Engine, main, live OTA integrations",
+      "Public RU copy edits",
+      "Paid APIs and real provider calls"
+    ]
+  },
+  "classification": "yellow",
+  "redActions": [],
+  "focusedTests": [
+    "scripts/research/vzi-v2/engine.test.mjs"
+  ]
+}

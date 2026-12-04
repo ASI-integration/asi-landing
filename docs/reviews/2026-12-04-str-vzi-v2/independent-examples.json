@@ -1,0 +1,157 @@
+{
+  "schema": "asi.vzi.v2.independent-examples.draft",
+  "status": "DESIGN_ONLY_NOT_WIRED",
+  "generatedAt": "2026-12-04",
+  "costRub": 0,
+  "engineFormulasUnchanged": true,
+  "constants": {
+    "K_map": 8.5,
+    "decay": "1 / (1 + (d / D0) ** p)",
+    "base": "W * S * Sig * L * Y",
+    "S": 1,
+    "Sig": 1,
+    "withinCategory": "c1 + 0.45*c2 + 0.20*c3 + 0.08*rest",
+    "secondaryOverlap": 0.25
+  },
+  "v1_same_decay_reference": {
+    "formula": "1 / (1 + (d/520)^1.55)",
+    "d_1000m": 0.266,
+    "d_5000m": 0.029,
+    "note": "V1 treats hospital 1 km and airport 5 km with the same curve. At 5 km V1 keeps ~3% of weight."
+  },
+  "cases": [
+    {
+      "id": "hospital_1km_vs_airport_5km",
+      "purpose": "Show per-category decay: 1 km to a federal hospital vs 5 km to an airport.",
+      "rows": [
+        {
+          "object": "federal hospital",
+          "d_m": 1000,
+          "decay": 0.772,
+          "contrib": 5.489
+        },
+        {
+          "object": "international airport",
+          "d_m": 5000,
+          "decay": 0.725,
+          "contrib": 6.2
+        },
+        {
+          "object": "federal hospital",
+          "d_m": 5000,
+          "decay": null,
+          "contrib": 1.555
+        },
+        {
+          "object": "international airport",
+          "d_m": 2000,
+          "contrib": 7.737
+        }
+      ],
+      "reading": "Airport at 5 km remains comparable to a federal hospital at 1 km. The same hospital at 5 km almost drops out. V1 would have crushed the airport (decay 0.029)."
+    },
+    {
+      "id": "tverskaya_7",
+      "address": "Москва, Тверская улица, 7",
+      "distancesFromAudit": {
+        "bolshoi_theatre_m": 429,
+        "red_square_m": 654,
+        "okhotny_ryad_metro_m": 105,
+        "note": "Metro is accessibility, not VZI. Bolshoi/Red Square were missing from V1 OSM filters."
+      },
+      "objects": [
+        { "name": "Красная площадь", "cat": "attraction_unesco", "d_m": 654, "contrib": 5.984 },
+        { "name": "Большой театр (достопримечательность)", "cat": "attraction_federal", "d_m": 429, "contrib": 4.541 },
+        { "name": "Кремль", "cat": "attraction_unesco", "d_m": 900, "contrib": 5.573 },
+        { "name": "Большой театр (площадка)", "cat": "venue_federal", "d_m": 429, "contrib": 2.414, "overlapFactor": 0.35 }
+      ],
+      "attraction_agg": 9.4,
+      "VZI_raw_partial": 10.245,
+      "VZI_published_partial": 70,
+      "plus_cbd_350m": { "contrib": 4.024, "VZI_raw": 14.269, "VZI_published": 81 },
+      "v1_public_from_audit": 45,
+      "v1_verdict": "Спокойная жилая зона",
+      "completeness": "If only live Overpass is used, C is low and VZI must be unpublished. Allow-list/Wikidata makes C high.",
+      "ringsUnique": {
+        "1km": ["Большой театр 429 м", "Красная площадь 654 м", "Кремль ~900 м"],
+        "3km": [],
+        "5km": [],
+        "10km": [],
+        "notInVzi": ["метро Охотный Ряд 105 м — слой доступности"]
+      }
+    },
+    {
+      "id": "nevsky_28",
+      "address": "Санкт-Петербург, Невский проспект, 28",
+      "objects": [
+        { "name": "Казанский собор", "cat": "attraction_federal", "d_m": 181, "contrib": 4.86 },
+        { "name": "Эрмитаж (оценка 1.4 км)", "cat": "attraction_unesco", "d_m": 1400, "contrib": 4.779 },
+        { "name": "Спас на Крови (оценка 0.9 км)", "cat": "attraction_federal", "d_m": 900, "contrib": 3.834 }
+      ],
+      "attraction_agg": 7.777,
+      "VZI_published_partial": 60,
+      "note": "Partial object set. Full centre cluster (Gostiny Dvor, Griboedov, several museums) plus railway/venue would raise raw. V1 public was 79 after kernel cut from 99; V1 top magnets were hygiene museum / fake names because Kazan Cathedral is amenity=place_of_worship.",
+      "v1_public_from_audit": 79,
+      "v1_evergreen": 100
+    },
+    {
+      "id": "maryino_153",
+      "address": "Москва, Люблинская улица, 153",
+      "assumption": "District mall 600 m + local clinic 800 m. No federal magnets. Metro ignored for VZI.",
+      "objects": [
+        { "name": "районный ТЦ", "cat": "retail_destination", "d_m": 600, "contrib": 0.518 },
+        { "name": "поликлиника", "cat": "medical_local", "d_m": 800, "contrib": 0.338 }
+      ],
+      "VZI_raw": 0.855,
+      "VZI_published": 10,
+      "v1_public_from_audit": 5,
+      "matrixExpectedPublic": "45-70 (includes metro livability)",
+      "reading": "Honest overnight-demand score is low. Do not lift VZI because a metro exists."
+    },
+    {
+      "id": "sochi_kurortny_50",
+      "address": "Сочи, Курортный проспект, 50",
+      "beach_957m": {
+        "cat": "beach_coast",
+        "Y": 0.28,
+        "vzi_contrib": 0.946,
+        "seasonal_residual": 2.432,
+        "VZI_if_only_beach": 11
+      },
+      "reading": "Beach belongs mostly in seasonal potential, not VZI. V1 public 4 was an OSM hole, not a seasonal model."
+    },
+    {
+      "id": "pulkovo_apartment",
+      "rows": [
+        { "d_m": 800, "contrib": 8.308, "VZI": 62 },
+        { "d_m": 8000, "contrib": 4.937, "VZI": 44 },
+        { "d_m": 25000, "contrib": 1.856, "VZI": 20 }
+      ],
+      "reading": "Airport demand remains material at 8 km and is weak at 25 km. V1 airport radius is 2 km plus a capped 8 km strategic hub."
+    },
+    {
+      "id": "sechenov_400m",
+      "address": "Москва, Большая Пироговская, 2",
+      "contrib": 6.634,
+      "VZI_single_object": 54,
+      "note": "A cluster of several federal clinics would raise category agg. Matrix expected 65-90 for the hospital-cluster archetype."
+    },
+    {
+      "id": "industrial_plant_1200m",
+      "contrib": 2.697,
+      "VZI": 27,
+      "reading": "Large plant gives a modest evergreen corporate floor, not a tourist premium."
+    },
+    {
+      "id": "correctional_2500m",
+      "contrib": 2.346,
+      "VZI": 24,
+      "reading": "Visitor lodging is real and year-round, but a single facility is not a city-centre score."
+    },
+    {
+      "id": "empty_complete",
+      "VZI": 0,
+      "rule": "If completeness is high and no magnets exist, publish a low VZI. If completeness is low, do not publish VZI at all."
+    }
+  ]
+}
