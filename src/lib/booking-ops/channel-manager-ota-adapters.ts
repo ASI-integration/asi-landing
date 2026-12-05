@@ -24,6 +24,7 @@ import {
   normalizeExternalBookingStatus,
 } from './channel-manager-live-core';
 import { createAvitoOfflineLiveCoreAdapter } from './channel-manager-avito-adapter';
+import { createSutochnoOfflineLiveCoreAdapter } from './channel-manager-sutochno-adapter';
 import type { ChannelManagerProvider } from './channel-manager-access-import';
 import { CHANNEL_PROVIDER_ADAPTERS } from './channel-manager-access-import';
 import {
@@ -32,6 +33,7 @@ import {
   listOtaContractValidationRules,
 } from './channel-manager-ota-contract';
 import { AVITO_STR_SPEC_PROVENANCE } from './channel-manager-avito-schema-validator';
+import { SUTOCHNO_CM_SPEC_PROVENANCE } from './channel-manager-sutochno-schema-validator';
 
 export const ASI_OTA_QUOTA_MIN = 4;
 export const ASI_OTA_QUOTA_MAX = 6;
@@ -179,6 +181,9 @@ export function createOtaQuotaAdapter(id: AsiOtaQuotaCandidateId): OfflineQuotaA
   if (id === 'avito') {
     return createAvitoOfflineLiveCoreAdapter();
   }
+  if (id === 'sutochno') {
+    return createSutochnoOfflineLiveCoreAdapter();
+  }
   return new UnavailableLiveCoreAdapter(id, 'other');
 }
 
@@ -204,7 +209,7 @@ export function listUnifiedLiveCoreAdapterCatalog(): Array<{
     supportsRealApi: false as const,
     writePrices: false as const,
     writeAvailability: false as const,
-    status: item.id === 'avito'
+    status: item.id === 'avito' || item.id === 'sutochno'
       ? 'offline_contract_ready' as const
       : 'candidate_not_connected' as const,
   }));
@@ -260,6 +265,7 @@ export function assertOtaContractValidationStandard(): void {
     }
   }
   assertOtaAdapterContractEvidence(AVITO_STR_SPEC_PROVENANCE);
+  assertOtaAdapterContractEvidence(SUTOCHNO_CM_SPEC_PROVENANCE);
 }
 
 /**

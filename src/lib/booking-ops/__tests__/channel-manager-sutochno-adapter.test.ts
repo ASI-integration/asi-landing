@@ -1,0 +1,329 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('@/lib/supabase', () => ({
+  supabase: {
+    from: () => {
+      throw new Error('sutochno adapter must not call supabase');
+    },
+    rpc: () => {
+      throw new Error('sutochno adapter must not call supabase rpc');
+    },
+  },
+}));
+
+import {
+  ASI_SUTOCHNO_PARTNER_ACCESS_REQUIREMENTS,
+  SUTOCHNO_METHODS_NOT_IN_PUBLIC_CONTRACT,
+  SUTOCHNO_OFFICIAL_CHANNEL_MANAGERS,
+  SUTOCHNO_OFFICIAL_METHODS,
+  SUTOCHNO_ONE_CM_CODE,
+  SUTOCHNO_UNPUBLISHED_OBJECT_CODE,
+} from '../channel-manager-sutochno-contract';
+import {
+  SutochnoOfflineLiveCoreAdapter,
+  isSutochnoRetryableError,
+} from '../channel-manager-sutochno-adapter';
+import { ingestSutochnoSnapshotIntoCircuit } from '../channel-manager-sutochno-ingest';
+import { SimulatedSutochnoTransport } from '../channel-manager-sutochno-simulated-transport';
+import { AsiChannelLifecycleIntegration, REAL_SENDS_ENABLED } from '../channel-manager-lifecycle-integration';
+import { AsiLiveCoreOfflineCircuit } from '../channel-manager-offline-circuit';
+import {
+  CHANNEL_MANAGER_WRITES_DISABLED_CODE,
+  createOtaQuotaAdapter,
+  listUnifiedLiveCoreAdapterCatalog,
+} from '../channel-manager-ota-adapters';
+import { REAL_OTA_PUBLISHING_ENABLED } from '../channel-publishing-preparation';
+
+const ACCOUNT = 'acct-sutochno-1';
+const OTHER = 'acct-sutochno-2';
+const PROPERTY = 'prop-sutochno-1';
+const OWNER = 'owner-44011';
+const OBJECT = '88011';
+
+function occupancy(uid = 'busy-11111', extra: Record<string, string> = {}) {
+  return {
+    prodid: '-//Sutochno//Occupancy//RU',
+    calscale: 'GREGORIAN' as const,
+    events: [{
+      uid,
+      dtstart: extra.dtstart ?? '2026-12-10',
+      dtend: extra.dtend ?? '2026-12-12',
+      status: (extra.status ?? 'CONFIRMED') as 'CONFIRMED' | 'CANCELLED' | 'TENTATIVE',
+    }],
+  };
+}
+
+function adapter() {
+  return new SutochnoOfflineLiveCoreAdapter({
+    asiAccountId: ACCOUNT,
+    sutochnoOwnerId: OWNER,
+    listingMap: { [OBJECT]: PROPERTY },
+    seed: {
+      listings: [{
+        objectId: OBJECT,
+        title: 'Квартира у вокзала',
+        objectKind: 'apartment',
+        publishedOnSutochno: true,
+      }],
+      occupancyByObjectId: { [OBJECT]: occupancy() },
+    },
+  });
+}
+
+describe('Sutochno official offline Live Core adapter', () => {
+  it('records only confirmed public methods and refuses invented REST, scraping and hourly methods', () => {
+    const ids = SUTOCHNO_OFFICIAL_METHODS.map((item) => item.id);
+    expect(ids).toEqual(['get_ical_export', 'publish_ical_import_feed', 'bind_sync_key']);
+    expect(ids).not.toEqual(expect.arrayContaining([...SUTOCHNO_METHODS_NOT_IN_PUBLIC_CONTRACT]));
+    expect(SUTOCHNO_OFFICIAL_CHANNEL_MANAGERS).toContain('Bnovo.ru');
+    expect(SUTOCHNO_OFFICIAL_CHANNEL_MANAGERS.join(' ')).not.toMatch(/ASI/);
+    const sutochno = adapter();
+    expect(() => sutochno.rejectUnofficialMethod('rest_write_prices')).toThrowError(/публичном контракте/);
+    expect(sutochno.transport.request({
+      method: 'POST',
+      path: '/api/v1/prices',
+      asiAccountId: ACCOUNT,
+      sutochnoOwnerId: OWNER,
+      body: { prices: [{ night_price: 5000 }] },
+    }).code).toBe('method_not_in_official_contract');
+    expect(() => sutochno.rejectSecondTariff()).toThrowError(/один тариф/);
+    expect(() => sutochno.rejectInventedFinance()).toThrowError(/не содержит выплат/);
+  });
+
+  it('imports published objects through owner sync-key mapping without a live connection', async () => {
+    const sutochno = adapter();
+    sutochno.bindSyncKey({
+      objectId: OBJECT,
+      propertyId: PROPERTY,
+      objectKind: 'apartment',
+      syncKey: 'sync-key-apartment-88011',
+      publishedOnSutochno: true,
+    });
+    const listings = await sutochno.listExternalProperties();
+    expect(listings).toEqual([expect.objectContaining({
+      externalObjectId: OBJECT,
+      propertySetupId: PROPERTY,
+      title: 'Квартира у вокзала',
+    })]);
+    expect(sutochno.unmatchedListings(listings)).toEqual([]);
+    expect(sutochno.connected).toBe(false);
+    expect(sutochno.supportsRealApi).toBe(false);
+    expect(sutochno.networkCalls).toBe(0);
+
+    const unpublished = new SutochnoOfflineLiveCoreAdapter({
+      asiAccountId: ACCOUNT,
+      sutochnoOwnerId: OWNER,
+      seed: {
+        listings: [{ objectId: 'draft', objectKind: 'apartment', publishedOnSutochno: false }],
+      },
+    });
+    expect(() => unpublished.bindSyncKey({
+      objectId: 'draft',
+      propertyId: PROPERTY,
+      objectKind: 'apartment',
+      syncKey: 'sync-key-draft',
+    })).toThrowError(/409/);
+    try {
+      unpublished.bindSyncKey({
+        objectId: 'draft',
+        propertyId: PROPERTY,
+        objectKind: 'apartment',
+        syncKey: 'sync-key-draft',
+      });
+    } catch (error) {
+      expect(error).toMatchObject({ code: SUTOCHNO_UNPUBLISHED_OBJECT_CODE });
+    }
+  });
+
+  it('reads new, changed and canceled occupancy events from official iCal export', async () => {
+    const sutochno = adapter();
+    const created = await sutochno.readBookings();
+    expect(created[0]).toEqual(expect.objectContaining({
+      externalBookingId: 'busy-11111',
+      status: 'confirmed',
+      changeKind: 'created',
+      guestContactRef: 'sutochno-ical:busy-11111',
+      guestSafeName: null,
+    }));
+
+    sutochno.transport.seedOccupancy(OBJECT, occupancy('busy-11111', { dtend: '2026-12-13' }));
+    const updated = await sutochno.readBookings();
+    expect(updated[0]?.changeKind).toBe('updated');
+    expect(updated[0]?.checkOutDate).toBe('2026-12-13');
+
+    sutochno.transport.seedOccupancy(OBJECT, occupancy('busy-11111', { status: 'CANCELLED', dtend: '2026-12-13' }));
+    const canceled = await sutochno.readBookings();
+    expect(canceled[0]?.status).toBe('cancelled');
+    expect(canceled[0]?.changeKind).toBe('cancelled');
+
+    const removal = adapter();
+    await removal.readBookings();
+    removal.transport.seedOccupancy(OBJECT, { prodid: '-//Sutochno//Occupancy//RU', events: [] });
+    const removed = await removal.readBookings();
+    expect(removed.some((row) => row.externalBookingId === 'busy-11111' && row.status === 'cancelled')).toBe(true);
+  });
+
+  it('syncs occupancy through the simulated iCal import feed and keeps rates unpublished', async () => {
+    const sutochno = adapter();
+    expect(sutochno.simulateOccupiedNightsWrite(OBJECT, [{
+      uid: 'busy-20261220',
+      dtstart: '2026-12-20',
+      dtend: '2026-12-21',
+    }]).wroteReal).toBe(false);
+    const journal = sutochno.transport.getRequestJournal();
+    expect(journal.map((row) => row.path)).toContain('/ical/import-feed');
+    const calendar = await sutochno.readCalendar();
+    expect(calendar.some((day) => day.date === '2026-12-20' && day.availabilityStatus === 'blocked')).toBe(true);
+    expect(await sutochno.readRates()).toEqual([]);
+    await expect(sutochno.writePrices()).rejects.toMatchObject({ code: CHANNEL_MANAGER_WRITES_DISABLED_CODE });
+    await expect(sutochno.writeAvailability()).rejects.toMatchObject({ code: CHANNEL_MANAGER_WRITES_DISABLED_CODE });
+  });
+
+  it('does not invent finance or guest identity from iCal and starts lifecycle without real sends', async () => {
+    const sutochno = adapter();
+    expect(sutochno.collectFinanceFacts()).toEqual([]);
+    const circuit = new AsiLiveCoreOfflineCircuit({ accountId: ACCOUNT, propertyId: PROPERTY });
+    const lifecycle = new AsiChannelLifecycleIntegration({
+      circuit,
+      staff: [{ id: 'cleaner-1', name: 'Мария', available: true, propertyIds: [PROPERTY] }],
+      now: () => '2026-12-04T12:00:00.000Z',
+    });
+    const ingested = await ingestSutochnoSnapshotIntoCircuit({ adapter: sutochno, circuit, lifecycle });
+    expect(ingested.accepted[0]?.accepted).toBe(true);
+    expect(ingested.financeCommissionInvented).toBe(false);
+    expect(ingested.realSends).toBe(0);
+    expect(ingested.realNetwork).toBe(0);
+    expect(lifecycle.getHousekeeping('busy-11111')?.status).toBe('assigned');
+    expect(lifecycle.getCommunicationDrafts('busy-11111').every((draft) => draft.sent === false && draft.delivery === 'dry_run')).toBe(true);
+    expect(REAL_SENDS_ENABLED).toBe(false);
+
+    const candidates = sutochno.collectGuestContactCandidates(await sutochno.readBookings());
+    expect(candidates[0]).toEqual(expect.objectContaining({
+      autoMerge: false,
+      identityFromIcal: false,
+      phone: null,
+      email: null,
+    }));
+  });
+
+  it('replays identical iCal snapshots, queues during disconnect, and retries official 429/500', async () => {
+    const sutochno = adapter();
+    const circuit = new AsiLiveCoreOfflineCircuit({ accountId: ACCOUNT, propertyId: PROPERTY });
+    const first = await ingestSutochnoSnapshotIntoCircuit({ adapter: sutochno, circuit });
+    const second = await ingestSutochnoSnapshotIntoCircuit({ adapter: sutochno, circuit });
+    expect(first.accepted[0]?.accepted).toBe(true);
+    expect(second.accepted[0]?.replayed).toBe(true);
+
+    sutochno.transport.disconnect();
+    await expect(sutochno.readBookings()).rejects.toMatchObject({ code: 'sutochno_disconnected', retryable: true });
+    sutochno.transport.reconnect();
+    expect(await sutochno.readBookings()).toHaveLength(1);
+
+    sutochno.transport.forceUpstreamStatus(500);
+    try {
+      await sutochno.readBookings();
+      throw new Error('expected retryable 500');
+    } catch (error) {
+      expect(isSutochnoRetryableError(error)).toBe(true);
+    }
+
+    const limited = new SutochnoOfflineLiveCoreAdapter({
+      asiAccountId: ACCOUNT,
+      sutochnoOwnerId: OWNER,
+      transport: new SimulatedSutochnoTransport({
+        asiAccountId: ACCOUNT,
+        sutochnoOwnerId: OWNER,
+        seed: { listings: [{ objectId: OBJECT, objectKind: 'apartment', publishedOnSutochno: true }] },
+        maxCallsPerWindow: 1,
+      }),
+    });
+    await limited.readBookings();
+    await expect(limited.readBookings()).rejects.toMatchObject({ code: 'sutochno_rate_limited', retryable: true });
+  });
+
+  it('isolates Sutochno accounts, hotel vs apartment keys, red owner authority and Avito package files', async () => {
+    const sutochno = adapter();
+    expect(sutochno.transport.request({
+      method: 'GET',
+      path: '/ical/export',
+      query: { objectId: OBJECT },
+      asiAccountId: OTHER,
+      sutochnoOwnerId: OWNER,
+    }).code).toBe('account_scope_mismatch');
+
+    const hotel = new SutochnoOfflineLiveCoreAdapter({
+      asiAccountId: ACCOUNT,
+      sutochnoOwnerId: OWNER,
+      seed: {
+        listings: [
+          { objectId: 'cat-1', title: 'Стандарт', objectKind: 'hotel_category', hotelId: 'hotel-1', publishedOnSutochno: true },
+          { objectId: 'cat-2', title: 'Люкс', objectKind: 'hotel_category', hotelId: 'hotel-1', publishedOnSutochno: true },
+        ],
+      },
+    });
+    hotel.bindSyncKey({
+      objectId: 'cat-1',
+      propertyId: 'prop-cat-1',
+      hotelId: 'hotel-1',
+      objectKind: 'hotel_category',
+      syncKey: 'hotel-shared-key',
+      publishedOnSutochno: true,
+    });
+    expect(() => hotel.bindSyncKey({
+      objectId: 'cat-2',
+      propertyId: 'prop-cat-2',
+      hotelId: 'hotel-1',
+      objectKind: 'hotel_category',
+      syncKey: 'other-key',
+      publishedOnSutochno: true,
+    })).toThrowError(/409/);
+    try {
+      hotel.bindSyncKey({
+        objectId: 'cat-2',
+        propertyId: 'prop-cat-2',
+        hotelId: 'hotel-1',
+        objectKind: 'hotel_category',
+        syncKey: 'other-key',
+        publishedOnSutochno: true,
+      });
+    } catch (error) {
+      expect(error).toMatchObject({ code: SUTOCHNO_ONE_CM_CODE });
+    }
+
+    const circuit = new AsiLiveCoreOfflineCircuit({ accountId: ACCOUNT, propertyId: PROPERTY, ownerMode: 'red' });
+    const blocked = await ingestSutochnoSnapshotIntoCircuit({ adapter: sutochno, circuit });
+    expect(blocked.accepted[0]?.message).toBe('confirm_required');
+    circuit.confirmAction('sutochno:busy-11111:created:2026-12-10:2026-12-12:confirmed');
+    circuit.confirmAction('sutochno:busy-11111:updated:2026-12-10:2026-12-12:confirmed');
+    const confirmed = await ingestSutochnoSnapshotIntoCircuit({ adapter: sutochno, circuit });
+    expect(confirmed.accepted[0]?.accepted).toBe(true);
+
+    expect(createOtaQuotaAdapter('sutochno').connected).toBe(false);
+    const catalog = listUnifiedLiveCoreAdapterCatalog();
+    expect(catalog.find((item) => item.id === 'sutochno')?.status).toBe('offline_contract_ready');
+    expect(catalog.find((item) => item.id === 'avito')?.status).toBe('offline_contract_ready');
+    expect(catalog.every((item) => item.connected === false && item.writePrices === false)).toBe(true);
+    expect(REAL_OTA_PUBLISHING_ENABLED).toBe(false);
+    expect(ASI_SUTOCHNO_PARTNER_ACCESS_REQUIREMENTS.asiOnOfficialWhitelist).toBe(false);
+    expect(ASI_SUTOCHNO_PARTNER_ACCESS_REQUIREMENTS.scrapingForbidden).toBe(true);
+    expect(ASI_SUTOCHNO_PARTNER_ACCESS_REQUIREMENTS.steps.map((step) => step.id)).toEqual(expect.arrayContaining([
+      'partner_whitelist',
+      'sync_key_per_object',
+      'credentials_owner_gate',
+    ]));
+
+    for (const file of [
+      'src/lib/booking-ops/channel-manager-sutochno-adapter.ts',
+      'src/lib/booking-ops/channel-manager-sutochno-ingest.ts',
+      'src/lib/booking-ops/channel-manager-sutochno-simulated-transport.ts',
+      'src/lib/booking-ops/channel-manager-avito-adapter.ts',
+      'src/lib/booking-ops/channel-manager-avito-contract.ts',
+    ]) {
+      const source = readFileSync(resolve(process.cwd(), file), 'utf8');
+      expect(source).not.toMatch(/@\/lib\/distribution/);
+      expect(source).not.toMatch(/\bfetch\s*\(/);
+    }
+  });
+});

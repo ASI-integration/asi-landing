@@ -282,7 +282,10 @@ describe('Avito official offline Live Core adapter', () => {
     expect(confirmed.accepted[0]?.accepted).toBe(true);
 
     expect(createOtaQuotaAdapter('sutochno').connected).toBe(false);
-    await expect(createOtaQuotaAdapter('sutochno').readBookings()).rejects.toMatchObject({ code: 'real_api_not_connected' });
+    expect(createOtaQuotaAdapter('sutochno').supportsRealApi).toBe(false);
+    await expect(createOtaQuotaAdapter('sutochno').writePrices()).rejects.toMatchObject({
+      code: CHANNEL_MANAGER_WRITES_DISABLED_CODE,
+    });
     const catalog = listUnifiedLiveCoreAdapterCatalog();
     expect(catalog.find((item) => item.id === 'avito')?.status).toBe('offline_contract_ready');
     expect(catalog.every((item) => item.connected === false && item.writePrices === false)).toBe(true);
