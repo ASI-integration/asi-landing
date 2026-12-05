@@ -5,6 +5,7 @@
  */
 import { createHash } from 'node:crypto';
 import {
+  SUTOCHNO_ACCOUNT_SCOPE_MISMATCH_CODE,
   SUTOCHNO_DISCONNECTED_CODE,
   SUTOCHNO_FINANCE_NOT_IN_CONTRACT_CODE,
   SUTOCHNO_METHOD_NOT_IN_CONTRACT_CODE,
@@ -109,7 +110,7 @@ export class SutochnoOfflineLiveCoreAdapter implements ChannelManagerLiveCoreAda
   readonly asiAccountId: string;
   readonly sutochnoOwnerId: string;
   readonly listingMap: SutochnoListingMap;
-  private previousById = new Map<string, NormalizedExternalBookingStatus>();
+  private readonly previousByObjectId = new Map<string, Map<string, NormalizedExternalBookingStatus>>();
   private lastCheckpoint: string | null = null;
 
   constructor(input: {
@@ -164,17 +165,21 @@ export class SutochnoOfflineLiveCoreAdapter implements ChannelManagerLiveCoreAda
   }
 
   async listExternalProperties(): Promise<ChannelLiveExternalProperty[]> {
+    if (this.transport.asiAccountId !== this.asiAccountId || this.transport.sutochnoOwnerId !== this.sutochnoOwnerId) {
+      asError({ status: 403, code: SUTOCHNO_ACCOUNT_SCOPE_MISMATCH_CODE, retryable: false, body: null });
+    }
     const snapshot = this.transport.snapshot();
     return snapshot.listings.map((item) => this.mapListing(item));
   }
 
   async fetchInitialBookingSnapshot(): Promise<ChannelLiveExternalBooking[]> {
     const items = await this.listExternalProperties();
-    const bookings: ChannelLiveExternalBooking[] = [];
-    for (const item of items) {
-      bookings.push(...this.readObjectBookings(item.externalObjectId));
-    }
-    return bookings;
+    // Read every calendar successfully before updating cancellation history.
+    const calendars = items.map(({ externalObjectId }) => ({
+      objectId: externalObjectId,
+      document: this.readOfficialOccupancy(externalObjectId),
+    }));
+    return calendars.flatMap(({ objectId, document }) => this.reconcileObjectBookings(objectId, document));
   }
 
   async fetchCalendarSnapshot(): Promise<ChannelLiveCalendarDay[]> {
@@ -361,15 +366,15 @@ export class SutochnoOfflineLiveCoreAdapter implements ChannelManagerLiveCoreAda
     };
   }
 
-  private readObjectBookings(objectId: string, remember = true): ChannelLiveExternalBooking[] {
-    const document = this.readOfficialOccupancy(objectId);
+  private reconcileObjectBookings(objectId: string, document: SutochnoIcalOccupancyDocument): ChannelLiveExternalBooking[] {
+    const previousById = this.previousByObjectId.get(objectId) ?? new Map<string, NormalizedExternalBookingStatus>();
     const seen = new Set<string>();
     const bookings: ChannelLiveExternalBooking[] = document.events.map((event) => {
       const status = this.normalizeBookingStatus(event.status ?? 'CONFIRMED');
-      const previous = this.previousById.get(event.uid) ?? null;
+      const previous = previousById.get(event.uid) ?? null;
       const changeKind = this.classifyBookingChange(previous, status);
       seen.add(event.uid);
-      if (remember) this.previousById.set(event.uid, status);
+      previousById.set(event.uid, status);
       return {
         externalBookingId: event.uid,
         externalObjectId: objectId,
@@ -382,10 +387,10 @@ export class SutochnoOfflineLiveCoreAdapter implements ChannelManagerLiveCoreAda
         changeKind,
       };
     });
-    for (const [uid, previous] of this.previousById.entries()) {
+    for (const [uid, previous] of previousById) {
       if (seen.has(uid) || previous === 'cancelled') continue;
       const changeKind = this.classifyBookingChange(previous, 'cancelled');
-      if (remember) this.previousById.set(uid, 'cancelled');
+      previousById.set(uid, 'cancelled');
       bookings.push({
         externalBookingId: uid,
         externalObjectId: objectId,
@@ -395,12 +400,14 @@ export class SutochnoOfflineLiveCoreAdapter implements ChannelManagerLiveCoreAda
         changeKind,
       });
     }
+    this.previousByObjectId.set(objectId, previousById);
     return bookings;
   }
 
   private hashBookings(bookings: ChannelLiveExternalBooking[]): string {
     return createHash('sha256').update(JSON.stringify(bookings.map((item) => ({
       id: item.externalBookingId,
+      objectId: item.externalObjectId,
       status: item.status,
       checkInDate: item.checkInDate,
       checkOutDate: item.checkOutDate,

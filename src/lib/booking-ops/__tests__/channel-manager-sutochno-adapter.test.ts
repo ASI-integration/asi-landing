@@ -165,6 +165,45 @@ describe('Sutochno official offline Live Core adapter', () => {
     expect(removed.some((row) => row.externalBookingId === 'busy-11111' && row.status === 'cancelled')).toBe(true);
   });
 
+  it('scopes disappearance to its own calendar and preserves it when a snapshot read fails partway', async () => {
+    const otherObject = '88012';
+    const sutochno = new SutochnoOfflineLiveCoreAdapter({
+      asiAccountId: ACCOUNT,
+      sutochnoOwnerId: OWNER,
+      seed: {
+        listings: [OBJECT, otherObject].map((objectId) => ({
+          objectId,
+          objectKind: 'apartment' as const,
+          publishedOnSutochno: true,
+        })),
+        occupancyByObjectId: {
+          [OBJECT]: occupancy('first-event'),
+          [otherObject]: occupancy('second-event'),
+        },
+      },
+    });
+    const first = expect.objectContaining({ externalObjectId: OBJECT, externalBookingId: 'first-event' });
+    const second = expect.objectContaining({ externalObjectId: otherObject, externalBookingId: 'second-event' });
+    expect(await sutochno.readBookings()).toEqual([first, second]);
+
+    sutochno.transport.seedOccupancy(OBJECT, { prodid: '-//ASI//empty', events: [] });
+    const request = sutochno.transport.request.bind(sutochno.transport);
+    vi.spyOn(sutochno.transport, 'request')
+      .mockImplementationOnce(request)
+      .mockReturnValueOnce({
+        status: 500,
+        body: { error: 'upstream' },
+        retryable: true,
+        officialMethod: 'get_ical_export',
+      });
+    await expect(sutochno.readBookings()).rejects.toMatchObject({ status: 500, retryable: true });
+    expect(await sutochno.readBookings()).toEqual([
+      expect.objectContaining({ externalObjectId: OBJECT, externalBookingId: 'first-event', status: 'cancelled', changeKind: 'cancelled' }),
+      expect.objectContaining({ externalObjectId: otherObject, externalBookingId: 'second-event', status: 'confirmed' }),
+    ]);
+    expect(await sutochno.readBookings()).toEqual([second]);
+  });
+
   it('syncs occupancy through the simulated iCal import feed and keeps rates unpublished', async () => {
     const sutochno = adapter();
     expect(sutochno.simulateOccupiedNightsWrite(OBJECT, [{
@@ -177,6 +216,7 @@ describe('Sutochno official offline Live Core adapter', () => {
     const calendar = await sutochno.readCalendar();
     expect(calendar.some((day) => day.date === '2026-12-20' && day.availabilityStatus === 'blocked')).toBe(true);
     expect(await sutochno.readRates()).toEqual([]);
+    expect(sutochno.capabilities).toMatchObject({ writePrices: false, writeAvailability: false });
     await expect(sutochno.writePrices()).rejects.toMatchObject({ code: CHANNEL_MANAGER_WRITES_DISABLED_CODE });
     await expect(sutochno.writeAvailability()).rejects.toMatchObject({ code: CHANNEL_MANAGER_WRITES_DISABLED_CODE });
   });
@@ -241,6 +281,20 @@ describe('Sutochno official offline Live Core adapter', () => {
     });
     await limited.readBookings();
     await expect(limited.readBookings()).rejects.toMatchObject({ code: 'sutochno_rate_limited', retryable: true });
+  });
+
+  it.each([
+    { asiAccountId: OTHER, sutochnoOwnerId: OWNER },
+    { asiAccountId: ACCOUNT, sutochnoOwnerId: 'other-owner' },
+  ])('rejects listing and occupancy reads with a mismatched transport identity', async (identity) => {
+    const { transport } = adapter();
+    const mismatched = new SutochnoOfflineLiveCoreAdapter({ ...identity, transport });
+    await expect(mismatched.listExternalProperties()).rejects.toMatchObject({
+      code: 'account_scope_mismatch', status: 403, retryable: false,
+    });
+    expect(() => mismatched.readOfficialOccupancy(OBJECT)).toThrowError(expect.objectContaining({
+      code: 'account_scope_mismatch', status: 403, retryable: false,
+    }));
   });
 
   it('isolates Sutochno accounts, hotel vs apartment keys, red owner authority and Avito package files', async () => {
