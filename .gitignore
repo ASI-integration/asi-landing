@@ -36,3 +36,4 @@ tsc.log
 TELEGRAM_MANUAL_TEST_CHECKLIST.md
 
 vercel.json
+node_modules

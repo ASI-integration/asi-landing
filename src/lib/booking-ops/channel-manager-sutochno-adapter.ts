@@ -229,10 +229,11 @@ export class SutochnoOfflineLiveCoreAdapter implements ChannelManagerLiveCoreAda
     const bookings = await this.fetchInitialBookingSnapshot();
     const next = this.hashBookings(bookings);
     const unchanged = Boolean(input.cursor?.checkpoint) && input.cursor?.checkpoint === next;
+    const calendar = unchanged ? [] : await this.fetchCalendarSnapshot();
     this.lastCheckpoint = next;
     return {
       bookings: unchanged ? [] : bookings.slice(0, input.limit ?? bookings.length),
-      calendar: unchanged ? [] : await this.fetchCalendarSnapshot(),
+      calendar,
       pricing: [],
       currentCursor: input.cursor,
       nextCursor: {

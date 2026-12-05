@@ -51,6 +51,14 @@ export async function ingestSutochnoSnapshotIntoCircuit(input: {
   ownerMode?: OwnerAuthorityMode;
 }): Promise<SutochnoIngestResult> {
   void input.ownerMode;
+  if (input.adapter.asiAccountId !== input.circuit.accountId) {
+    throw Object.assign(
+      new Error(
+        `Несовпадение аккаунта адаптера (${input.adapter.asiAccountId}) и контура (${input.circuit.accountId}).`,
+      ),
+      { code: 'account_scope_mismatch', statusCode: 403 },
+    );
+  }
   const properties = await input.adapter.listExternalProperties();
   const unmatchedListings = input.adapter.unmatchedListings(properties).map((item) => item.externalObjectId);
   const bookings = await input.adapter.fetchInitialBookingSnapshot();
@@ -58,8 +66,11 @@ export async function ingestSutochnoSnapshotIntoCircuit(input: {
 
   for (const booking of bookings) {
     const propertyId = booking.externalObjectId
-      ? input.adapter.matchedPropertyId(booking.externalObjectId) ?? input.circuit.propertyId
-      : input.circuit.propertyId;
+      ? input.adapter.matchedPropertyId(booking.externalObjectId)
+      : undefined;
+    if (!propertyId) {
+      continue;
+    }
     const event = toEvent(booking, propertyId);
     const result = input.lifecycle
       ? input.lifecycle.applyChannelEvent(event)

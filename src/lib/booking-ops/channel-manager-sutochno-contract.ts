@@ -274,7 +274,8 @@ export function assertMassAvailabilityConfirmed(
   safety?: SutochnoMassAvailabilitySafety | null,
 ): void {
   const nights = sutochnoOccupiedNights(document.events);
-  if (document.events.length === 0 && safety?.confirmMassOpen !== true) {
+  const hasActiveEvents = document.events.some((event) => event.status !== 'CANCELLED');
+  if (!hasActiveEvents && safety?.confirmMassOpen !== true) {
     throw Object.assign(
       new Error('Пустой iCal открывает все даты. Нужно confirmMassOpen.'),
       { code: SUTOCHNO_MASS_OPEN_UNCONFIRMED_CODE },
