@@ -2,8 +2,10 @@ import type { InboundMessageEnvelope, TelegramUpdate } from './types';
 import { auditDecision, auditDuplicate, auditError } from './audit';
 import { checkAndMarkKey } from './idempotency';
 import { processMessage } from './orchestrator';
+import type { VerifiedInboundScope } from './identity-binding';
 import { sha256Base64Url } from './reliability';
 import { transcribeVoiceMessageDetailed } from './voice-transcription';
+import { PRODUCT_VOICE_MAX_SECONDS, productSaluteSelected, productSttSelected } from './voice/product-salute-config';
 import { ProcessOutcome } from './types';
 import { replyToTelegram } from '../telegram';
 import { recordTelegramVoiceAcceptanceEvidence } from './telegram-voice-acceptance-state';
@@ -13,6 +15,7 @@ function debugEnabled(): boolean {
 }
 
 function sttFailText(lang?: string): string {
+  if(lang?.toLowerCase().startsWith('en'))return 'I could not transcribe the voice message. Please send it again or type your question.';
   return 'Не удалось разобрать голосовое сообщение. Напишите, пожалуйста, текстом или отправьте голосовое ещё раз.';
 }
 
@@ -84,7 +87,7 @@ async function sendVoiceFallback(params: {
 
 export async function processTelegramVoiceUpdate(
   update: TelegramUpdate,
-  options?: { durableReceiptOwned?: boolean },
+  options?: { durableReceiptOwned?: boolean; verifiedScope?: VerifiedInboundScope },
 ): Promise<TelegramVoiceInboundResult> {
   const message = update.message ?? update.edited_message;
   if (!message) return { outcome: 'ignored', reason: 'no_message' };
@@ -130,10 +133,16 @@ export async function processTelegramVoiceUpdate(
     file_size: media?.file_size ?? null,
   });
 
+  if ((duration !== undefined && (!Number.isFinite(duration) || duration <= 0 || duration > PRODUCT_VOICE_MAX_SECONDS)) ||
+      ((productSaluteSelected() || productSttSelected()) && duration === undefined)) {
+    return sendVoiceFallback({ updateId, chatId, messageId, lang, reason: 'stt_failed' });
+  }
+
   const transcriptionResult = await transcribeVoiceMessageDetailed(fileId, media?.mime_type, {
     updateId,
   });
   const transcript = transcriptionResult.ok ? transcriptionResult.text.trim() : null;
+  const detectedLanguage=transcriptionResult.ok?transcriptionResult.language:undefined;
 
   if (!transcript) {
     const sttFailure = transcriptionResult.ok ? null : transcriptionResult;
@@ -187,6 +196,7 @@ export async function processTelegramVoiceUpdate(
       sttSuccess: true,
       sttProvider: transcriptionResult.provider,
       sttUsedFallback: transcriptionResult.usedFallback,
+      ...(detectedLanguage ? { sttLanguage: detectedLanguage } : {}),
       transcription: transcript,
       transcriptText: transcript,
       duration: duration ?? null,
@@ -218,7 +228,7 @@ export async function processTelegramVoiceUpdate(
         audioRef,
         providerMessageId: String(messageId),
         providerMediaId: fileId,
-        language: lang,
+        language: detectedLanguage ?? lang,
         telegramChatId: chatId,
         telegramUserId: telegramUserId ?? null,
       },
@@ -249,7 +259,7 @@ export async function processTelegramVoiceUpdate(
       metadata,
     };
 
-    const handled = await processMessage(envelope);
+    const handled = await (options?.verifiedScope ? processMessage(envelope, options.verifiedScope) : processMessage(envelope));
 
     console.info('[tg:voice] brain.done', {
       update_id: updateId,

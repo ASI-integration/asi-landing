@@ -1,0 +1,11 @@
+# Communications provider contract follow-up — 2026-12-07
+
+Local branch fix/sutochno-review created at d9e4094 because the requested branch did not exist in this isolated repository; no remote configured. Earlier SaluteSpeech work retained. No Engine restart, Next.js or UI changes.
+
+Cloud.ru official TTS guide documents Bearer API key, GigaChat/SaluteSpeech, Realtime WSS, text input and PCM output (https://cloud.ru/docs/foundation-models/ug/topics/guides__text-to-speech). The current public OpenAPI specification documents models and chat completions only (https://cloud.ru/docs/foundation-models/ug/topics/api-ref__specs). No documented STT endpoint for the existing key was established. No guessed request, OAuth migration or live call.
+
+Optional disabled STT candidate: Yandex SpeechKit synchronous v1 in RU region, fixed explicit ru-RU, raw mono 16kHz PCM16, max 20 seconds within provider's 30-second/1MB limit, exact duration units, fixed destination and query, service-account Api-Key auth. Codec only, no credential lookup, rate creation, fallback or network execution. Response result is text, not language detection or billing evidence. Official docs: https://yandex.cloud/ru/docs/speechkit/stt/api/request-api ; https://aistudio.yandex.ru/ru/docs/speechkit/concepts/auth . No confirmed account access or approved tariff; not the final provider selection. Real protected executor must independently approve and bind the provider/route and conservative billing unit before any dispatch.
+
+149/149 voice tests passed with Node network guard and scrubbed environment; 4 additional tests. Existing WSS local socket proof 7/7 is unchanged; production WSS transport and actual PG+WSS end-to-end are not finished. processMessage audit: src/lib/communication/orchestrator.ts has verified-scope binding and existing loadRelevantGuestMemory path, but also legacy decideCommunicationAutopilotResponseWithLlmRouter and direct callLLM paths. Do not connect this orchestrator to paid voice path until every applicable LLM route is fenced and account/property/guest binding and delivery are tested. 24-month memory integration and three channel acceptance remain open. No live smoke, costs zero, no changes to Engine policy or queue. Demo last.
+
+Full repository TypeScript typecheck: tsc --noEmit --incremental false, exit 0.

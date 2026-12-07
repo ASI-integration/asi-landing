@@ -1,10 +1,14 @@
+import { transcribeProductCloudWhisper } from './product-cloud-whisper-stt';
+import { productSaluteSttSelected, productSaluteSttConfig, productCloudWhisperSelected, productCloudWhisperConfig } from './product-salute-config';
+import { transcribeProductSalute } from './product-salute-stt';
+import { normalizeDialogueLanguage, type DialogueLanguage } from './dialogue-languages';
 const STT_TIMEOUT_MS_DEFAULT = 30_000;
 
 export const OPENROUTER_TRANSCRIPTION_PROMPT =
-  'Transcribe this audio verbatim in the original spoken language. Do not translate or paraphrase. Preserve Russian speech as Russian Cyrillic text. Return only the transcript text.';
+  'Transcribe this audio verbatim in the original spoken language. Do not translate or paraphrase. Preserve Russian speech as Russian Cyrillic text. Preserve the original language and script also for English, Mandarin Chinese, Arabic, Belarusian, Kazakh, Uzbek, Kyrgyz, Tajik, Turkmen, Armenian and Azerbaijani. Do not convert speech to Russian or English. Return only the transcript text.';
 
-export type SttProviderId = 'voice_stt_relay' | 'openai' | 'llm_primary' | 'llm_fallback' | 'disabled';
-type ConfiguredProviderId = Exclude<SttProviderId, 'disabled' | 'voice_stt_relay'>;
+export type SttProviderId = 'cloud_whisper' | 'salutespeech' | 'voice_stt_relay' | 'openai' | 'llm_primary' | 'llm_fallback' | 'disabled';
+type ConfiguredProviderId = Exclude<SttProviderId, 'disabled' | 'voice_stt_relay' | 'salutespeech' | 'cloud_whisper'>;
 type ActiveProviderId = Exclude<SttProviderId, 'disabled'>;
 
 export interface SttContext {
@@ -23,6 +27,8 @@ export interface SttAttemptResult {
   provider: ActiveProviderId;
   text?: string;
   confidence?: number;
+  language?: DialogueLanguage;
+  unsupportedLanguage?: boolean;
   usedFallback: boolean;
   fail?: {
     kind: 'missing_config' | 'http' | 'timeout' | 'network' | 'empty' | 'unexpected';
@@ -360,7 +366,7 @@ async function transcribeOpenAiCompatible(params: {
   filename: string;
   mimeType?: string;
   ctx?: SttContext;
-}): Promise<{ ok: true; text: string; confidence?: number } | { ok: false; fail: SttAttemptResult['fail'] }> {
+}): Promise<{ ok: true; text: string; confidence?: number; language?: DialogueLanguage } | { ok: false; fail: SttAttemptResult['fail'] }> {
   // OpenRouter does NOT implement the OpenAI Whisper `/audio/transcriptions` endpoint.
   // Instead, it accepts audio as an input modality via `/chat/completions`.
   if (isOpenRouterBaseUrl(params.baseUrl)) {
@@ -419,7 +425,7 @@ async function transcribeOpenAiCompatible(params: {
       };
     }
 
-    const data = (await res.json()) as { text?: string };
+    const data = (await res.json()) as { text?: string; language?: unknown };
     const text = data.text?.trim();
     if (!text) {
       console.warn('[voice:stt] attempt.fail_empty', { provider: params.provider });
@@ -433,7 +439,8 @@ async function transcribeOpenAiCompatible(params: {
       model: params.model,
       chars: text.length,
     });
-    return { ok: true, text };
+    const language = normalizeDialogueLanguage(data.language);
+    return { ok: true, text, ...(language ? { language } : {}) };
   } catch (err) {
     const name = (err as Error).name;
     if (name === 'AbortError') {
@@ -478,6 +485,21 @@ export async function transcribeWithConfiguredStt(params: {
     return { ok: false, provider: 'llm_primary', usedFallback: false, fail: { kind: 'missing_config', code: 'missing_env', message: 'VOICE_TRANSCRIPTION_DISABLED' } };
   }
 
+  if (productCloudWhisperSelected()) {
+    if(!productCloudWhisperConfig())return {ok:false,provider:'cloud_whisper',usedFallback:false,fail:{kind:'missing_config',code:'missing_env'}};
+    try { return {ok:true,provider:'cloud_whisper',usedFallback:false,...await transcribeProductCloudWhisper(params.audioBuffer)}; }
+    catch (error) {
+      const status=error instanceof Error && 'status' in error && typeof error.status==='number'?error.status:undefined;
+      return {ok:false,provider:'cloud_whisper',usedFallback:false,fail:{kind:status?'http':'unexpected',code:status===401||status===403?'stt_auth_failed':'stt_provider_error',...(status?{status}:{})}};
+    }
+  }
+
+  if (productSaluteSttSelected()) {
+    if (!productSaluteSttConfig()) return {ok:false,provider:'salutespeech',usedFallback:false,fail:{kind:'missing_config',code:'missing_env'}};
+    try { return {ok:true,provider:'salutespeech',usedFallback:false,text:await transcribeProductSalute(params.audioBuffer)}; }
+    catch { return {ok:false,provider:'salutespeech',usedFallback:false,fail:{kind:'unexpected',code:'stt_provider_error'}}; }
+  }
+
   const relay = getVoiceSttRelayConfig();
   if (relay) {
     if (!relay.ok) {
@@ -508,7 +530,7 @@ export async function transcribeWithConfiguredStt(params: {
       ctx: params.ctx,
     });
     if (relayAttempt.ok) {
-      return { ok: true, provider: 'voice_stt_relay', usedFallback: false, text: relayAttempt.text };
+      return { ok: true, provider: 'voice_stt_relay', usedFallback: false, text: relayAttempt.text, ...(relayAttempt.language ? { language: relayAttempt.language } : {}) };
     }
     return {
       ok: false,
@@ -555,7 +577,7 @@ export async function transcribeWithConfiguredStt(params: {
       mimeType: params.mimeType,
       ctx: params.ctx,
     });
-    if (r.ok) return { ok: true, provider: p.provider, usedFallback: p.usedFallback, text: r.text };
+    if (r.ok) return { ok: true, provider: p.provider, usedFallback: p.usedFallback, text: r.text, ...(r.language ? { language: r.language } : {}) };
 
     // Emergency: if primary is geo-blocked (403 unsupported_country_region_territory),
     // attempt `llm_fallback` if it is configured, even when VOICE_STT_FALLBACK is "disabled".
@@ -578,7 +600,7 @@ export async function transcribeWithConfiguredStt(params: {
           mimeType: params.mimeType,
           ctx: params.ctx,
         });
-        if (fr.ok) return { ok: true, provider: 'llm_fallback', usedFallback: true, text: fr.text };
+        if (fr.ok) return { ok: true, provider: 'llm_fallback', usedFallback: true, text: fr.text, ...(fr.language ? { language: fr.language } : {}) };
         return { ok: false, provider: 'llm_fallback', usedFallback: true, fail: fr.fail };
       }
       return { ok: false, provider: p.provider, usedFallback: false, fail: r.fail };

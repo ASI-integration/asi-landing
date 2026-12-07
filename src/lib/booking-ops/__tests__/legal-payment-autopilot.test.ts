@@ -31,6 +31,7 @@ const record = {
 };
 
 const updateBookingOpsRecord = vi.fn(async () => ({ ok: true, record }));
+let failDepositWrite = false;
 
 function tableRows(table: keyof typeof tables): Row[] {
   return tables[table];
@@ -83,6 +84,9 @@ function makeUpdate(table: keyof typeof tables, patch: Row) {
 }
 
 function makeUpsert(table: keyof typeof tables, input: Row | Row[]) {
+  if (table === 'booking_deposits' && failDepositWrite) return {
+    then(resolve: (value: unknown) => void) { resolve({ data: null, error: { message: 'injected' } }); },
+  };
   const incoming = Array.isArray(input) ? input : [input];
   const rows = tableRows(table);
   for (const row of incoming) {
@@ -164,6 +168,7 @@ describe('Guest Legal & Payment Autopilot v1', () => {
     tables.booking_guest_documents = [];
     tables.booking_contracts = [];
     tables.booking_deposits = [];
+    failDepositWrite = false;
     tables.booking_mvd_reports = [];
     tables.booking_ops_communication_intents = [];
     tables.booking_ops_records = [{ id: record.id, booking_id: record.bookingId,
@@ -244,6 +249,18 @@ describe('Guest Legal & Payment Autopilot v1', () => {
     );
   });
 
+  it('does not confirm a deposit or unlock check-in if the deposit write fails', async () => {
+    const { requestDeposit, markDepositReceived } = await import('../legal-payment-autopilot');
+    await requestDeposit(record.id, 5000, 'RUB');
+    lifecycle.completed = [];
+    updateBookingOpsRecord.mockClear();
+    failDepositWrite = true;
+    await expect(markDepositReceived(record.id)).rejects.toThrow('booking_deposit_persistence_failed');
+    expect(tables.booking_deposits[0].status).toBe('requested');
+    expect(lifecycle.completed).toHaveLength(0);
+    expect(updateBookingOpsRecord).not.toHaveBeenCalled();
+  });
+
   it('prepare and submit report complete МВД gates', async () => {
     const { prepareMvdReport, markMvdReportSubmitted } = await import('../legal-payment-autopilot');
 
@@ -268,6 +285,13 @@ describe('Guest Legal & Payment Autopilot v1', () => {
     await expect(getLegalPaymentBlockers(record.id)).resolves.toEqual([
       { gateKey: 'documents_verified', reason: 'Документы отклонены' },
     ]);
+  });
+
+  it('does not declare a property physically ready when all legal gates are completed', async () => {
+    const { recomputePreCheckinReadiness } = await import('../legal-payment-autopilot');
+    await recomputePreCheckinReadiness(record.id);
+    expect(lifecycle.completed.map(item => item.gateKey)).not.toContain('property_ready');
+    expect(lifecycle.inProgress.map(item => item.gateKey)).not.toContain('property_ready');
   });
 
   it('normal pending status does not create fallback', async () => {

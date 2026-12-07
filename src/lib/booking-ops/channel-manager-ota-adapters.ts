@@ -32,6 +32,7 @@ import {
   assertOtaAdapterContractEvidence,
   listOtaContractValidationRules,
 } from './channel-manager-ota-contract';
+import { Cm02NormalizedExportAdapter, type Cm02ImportInput } from './channel-manager-provider-import';
 import { AVITO_STR_SPEC_PROVENANCE } from './channel-manager-avito-schema-validator';
 import { SUTOCHNO_CM_SPEC_PROVENANCE } from './channel-manager-sutochno-schema-validator';
 
@@ -177,7 +178,11 @@ export type OfflineQuotaAdapter = ChannelManagerLiveCoreAdapter & {
   readonly networkCalls: number;
 };
 
-export function createOtaQuotaAdapter(id: AsiOtaQuotaCandidateId): OfflineQuotaAdapter {
+export function createOtaQuotaAdapter(id: AsiOtaQuotaCandidateId, input?: Cm02ImportInput): OfflineQuotaAdapter {
+  if (input) {
+    if (input.config.source !== id) throw Object.assign(new Error('account_scope_mismatch'),{code:'account_scope_mismatch'});
+    return new Cm02NormalizedExportAdapter(input);
+  }
   if (id === 'avito') {
     return createAvitoOfflineLiveCoreAdapter();
   }
@@ -188,8 +193,12 @@ export function createOtaQuotaAdapter(id: AsiOtaQuotaCandidateId): OfflineQuotaA
 }
 
 export function createTransitionalChannelManagerAdapter(
-  id: TransitionalChannelManagerSource,
-): UnavailableLiveCoreAdapter {
+  id: TransitionalChannelManagerSource, input?: Cm02ImportInput,
+): OfflineQuotaAdapter {
+  if (input) {
+    if (input.config.source !== id) throw Object.assign(new Error('account_scope_mismatch'),{code:'account_scope_mismatch'});
+    return new Cm02NormalizedExportAdapter(input);
+  }
   return new UnavailableLiveCoreAdapter(id, id);
 }
 

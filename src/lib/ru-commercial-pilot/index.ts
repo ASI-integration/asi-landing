@@ -5,6 +5,7 @@ export {
   createSupabaseRuCommercialPilotStore,
   supabaseOwnsProperty,
   supabaseReadinessProbe,
+  supabasePilotMetrics,
 } from './repository';
 
 export * from './entitlement';

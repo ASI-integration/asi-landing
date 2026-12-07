@@ -1,0 +1,539 @@
+{
+  "schema": "asi.vzi.v2.coefficients.draft",
+  "status": "DESIGN_ONLY_NOT_WIRED_CORPORATE_REPEAT_ADDENDUM",
+  "generatedAt": "2026-12-04",
+  "costRub": 0,
+  "notes": [
+    "Starting coefficients after the Strigunov STR business-model addendum. Not empirically confirmed.",
+    "R is repeat/corporate/necessity lodging. Tourism can be famous and still have low R.",
+    "Do not import this file into public scoring. Production formulas remain unchanged.",
+    "K_map = 8.5 is a publication scale, to be refit on off-season occupancy and repeat-stay share, not on famous addresses."
+  ],
+  "publication": {
+    "K_map": 8.5,
+    "formula": "VZI = round(100 * (1 - exp(-VZI_raw / K_map)))",
+    "withinCategoryDiminishing": [
+      1,
+      0.45,
+      0.2,
+      0.08
+    ],
+    "diversity": {
+      "formula": "VZI_raw_div = VZI_raw * (0.78 + 0.22 * min(1, n_independent_types / 4))",
+      "independentTypesMinForFullBonus": 4
+    },
+    "secondaryCategoryOverlap": 0.25,
+    "completenessUnpublishBelow": 0.35,
+    "completenessWideIntervalBelow": 0.6
+  },
+  "notInVzi": [
+    {
+      "id": "metro",
+      "layer": "accessibility",
+      "reason": "Local mobility, not overnight demand from out-of-town visitors."
+    },
+    {
+      "id": "food",
+      "layer": "livability",
+      "reason": "Service for guests already present; does not create STR demand."
+    },
+    {
+      "id": "shopping_local",
+      "layer": "livability",
+      "reason": "Neighbourhood retail."
+    },
+    {
+      "id": "education_local",
+      "layer": "livability",
+      "reason": "Schools serve residents."
+    },
+    {
+      "id": "hotel",
+      "layer": "competition",
+      "reason": "Supply, not a demand generator. 4-5 star presence may raise data-confidence, not VZI."
+    },
+    {
+      "id": "bus_stop",
+      "layer": "accessibility",
+      "reason": "Local transit stop."
+    }
+  ],
+  "categories": [
+    {
+      "id": "airport",
+      "origin": "strigunov",
+      "labelRu": "Аэропорт",
+      "W": 10,
+      "D0_m": 10000,
+      "p": 1.4,
+      "Rmax_m": 40000,
+      "L": 0.9,
+      "Y": 0.95,
+      "displayRingsKm": [
+        1,
+        3,
+        5,
+        10
+      ],
+      "scoreBeyond10km": true,
+      "scaleHints": [
+        "OurAirports type large/medium + scheduled_service",
+        "Росавиация пассажиропоток",
+        "Wikidata P238 IATA"
+      ],
+      "lodgingRationale": "Прилёты, стыковки, задержки, экипажи и командировки.",
+      "R": 0.88,
+      "demandClass": "corporate_repeat"
+    },
+    {
+      "id": "port_passenger",
+      "origin": "strigunov",
+      "labelRu": "Морской или речной пассажирский порт",
+      "W": 6,
+      "D0_m": 4000,
+      "p": 1.45,
+      "Rmax_m": 12000,
+      "L": 0.7,
+      "Y": 0.75,
+      "displayRingsKm": [
+        1,
+        3,
+        5,
+        10
+      ],
+      "scoreBeyond10km": true,
+      "lodgingRationale": "Пассажиры круизов, паромов, экипажи. Грузовой порт — отдельный industrial/logistics.",
+      "R": 0.5,
+      "demandClass": "mixed"
+    },
+    {
+      "id": "port_cargo",
+      "origin": "strigunov_split",
+      "labelRu": "Грузовой порт / логистика",
+      "W": 6.5,
+      "D0_m": 3500,
+      "p": 1.5,
+      "Rmax_m": 10000,
+      "L": 0.55,
+      "Y": 0.9,
+      "displayRingsKm": [
+        1,
+        3,
+        5,
+        10
+      ],
+      "lodgingRationale": "Командированные, подрядчики, экипажи. Слабее пассажирского порта.",
+      "R": 0.8,
+      "demandClass": "corporate_repeat"
+    },
+    {
+      "id": "medical_federal",
+      "origin": "strigunov",
+      "labelRu": "Федеральный медицинский кластер",
+      "W": 9.5,
+      "D0_m": 2200,
+      "p": 1.55,
+      "Rmax_m": 8000,
+      "L": 0.88,
+      "Y": 0.95,
+      "displayRingsKm": [
+        1,
+        3,
+        5,
+        10
+      ],
+      "lodgingRationale": "Иногородние пациенты и родственники, длительные курсы лечения.",
+      "R": 0.92,
+      "demandClass": "corporate_repeat"
+    },
+    {
+      "id": "medical_regional",
+      "origin": "strigunov",
+      "labelRu": "Региональная больница / медкластер",
+      "W": 7.5,
+      "D0_m": 1600,
+      "p": 1.6,
+      "Rmax_m": 5000,
+      "L": 0.7,
+      "Y": 0.92,
+      "displayRingsKm": [
+        1,
+        3,
+        5,
+        10
+      ],
+      "lodgingRationale": "Межрайонный поток. Поликлиника района сюда не входит.",
+      "R": 0.85,
+      "demandClass": "corporate_repeat"
+    },
+    {
+      "id": "medical_local",
+      "origin": "strigunov_weak",
+      "labelRu": "Локальная медицина",
+      "W": 2.5,
+      "D0_m": 800,
+      "p": 1.7,
+      "Rmax_m": 2000,
+      "L": 0.25,
+      "Y": 0.9,
+      "displayRingsKm": [
+        1,
+        3
+      ],
+      "lodgingRationale": "Почти не создаёт ночёвок. Нужна, чтобы не путать с кластером.",
+      "R": 0.25,
+      "demandClass": "local"
+    },
+    {
+      "id": "correctional",
+      "origin": "strigunov",
+      "labelRu": "Исправительное учреждение",
+      "W": 6.5,
+      "D0_m": 2500,
+      "p": 1.45,
+      "Rmax_m": 8000,
+      "L": 0.85,
+      "Y": 0.92,
+      "displayRingsKm": [
+        1,
+        3,
+        5,
+        10
+      ],
+      "publicUi": "category_plus_distance_only",
+      "lodgingRationale": "Родственники из других регионов на свидания. Круглый год.",
+      "R": 0.88,
+      "demandClass": "necessity_repeat"
+    },
+    {
+      "id": "military",
+      "origin": "strigunov",
+      "labelRu": "Военная часть",
+      "W": 6.5,
+      "D0_m": 2000,
+      "p": 1.5,
+      "Rmax_m": 6000,
+      "L": 0.7,
+      "Y": 0.9,
+      "displayRingsKm": [
+        1,
+        3,
+        5
+      ],
+      "publicUi": "category_plus_distance_only",
+      "lodgingRationale": "Посещения призывников, командировки подрядчиков. OSM неполный — allow-list.",
+      "R": 0.8,
+      "demandClass": "corporate_repeat"
+    },
+    {
+      "id": "industrial_major",
+      "origin": "strigunov",
+      "labelRu": "Крупный завод / фабрика",
+      "W": 8,
+      "D0_m": 2500,
+      "p": 1.45,
+      "Rmax_m": 8000,
+      "L": 0.62,
+      "Y": 0.9,
+      "displayRingsKm": [
+        1,
+        3,
+        5,
+        10
+      ],
+      "lodgingRationale": "Вахта, подряд, командировки снабжения. Не любой landuse=industrial.",
+      "R": 0.9,
+      "demandClass": "corporate_repeat"
+    },
+    {
+      "id": "retail_destination",
+      "origin": "strigunov",
+      "labelRu": "Крупный торговый центр",
+      "W": 2.5,
+      "D0_m": 1800,
+      "p": 1.55,
+      "Rmax_m": 5000,
+      "L": 0.18,
+      "Y": 0.85,
+      "displayRingsKm": [
+        1,
+        3,
+        5
+      ],
+      "lodgingRationale": "В основном местный трафик. Региональный мегамолл чуть выше через Scale.",
+      "R": 0.2,
+      "demandClass": "local"
+    },
+    {
+      "id": "venue_federal",
+      "origin": "strigunov",
+      "labelRu": "Концертный зал / театр федерального значения",
+      "W": 4,
+      "D0_m": 1800,
+      "p": 1.5,
+      "Rmax_m": 5000,
+      "L": 0.55,
+      "Y": 0.65,
+      "displayRingsKm": [
+        1,
+        3,
+        5
+      ],
+      "lodgingRationale": "Часть зрителей иногородние. Большой/Мариинский также attraction.",
+      "R": 0.35,
+      "demandClass": "tourism"
+    },
+    {
+      "id": "venue_arena",
+      "origin": "research",
+      "labelRu": "Арена / стадион",
+      "W": 3,
+      "D0_m": 2000,
+      "p": 1.5,
+      "Rmax_m": 8000,
+      "L": 0.4,
+      "Y": 0.4,
+      "displayRingsKm": [
+        1,
+        3,
+        5,
+        10
+      ],
+      "lodgingRationale": "Событийный спрос. Большая доля уходит в сезонный индекс.",
+      "R": 0.22,
+      "demandClass": "tourism"
+    },
+    {
+      "id": "residential_mass",
+      "origin": "strigunov",
+      "labelRu": "Крупный жилой комплекс",
+      "W": 2,
+      "D0_m": 700,
+      "p": 1.8,
+      "Rmax_m": 1500,
+      "L": 0.2,
+      "Y": 0.9,
+      "displayRingsKm": [
+        1,
+        3
+      ],
+      "lodgingRationale": "Гости жильцов. Слабый генератор. Коэффициент требует подтверждения Стригунова.",
+      "R": 0.25,
+      "demandClass": "mixed"
+    },
+    {
+      "id": "bus_station",
+      "origin": "strigunov",
+      "labelRu": "Автовокзал",
+      "W": 4.5,
+      "D0_m": 1200,
+      "p": 1.55,
+      "Rmax_m": 4000,
+      "L": 0.55,
+      "Y": 0.9,
+      "displayRingsKm": [
+        1,
+        3,
+        5
+      ],
+      "lodgingRationale": "Транзит и междугородние рейсы. Не путать с остановкой.",
+      "R": 0.45,
+      "demandClass": "mixed"
+    },
+    {
+      "id": "attraction_unesco",
+      "origin": "strigunov",
+      "labelRu": "Туристический объект мирового значения",
+      "W": 5,
+      "D0_m": 2500,
+      "p": 1.45,
+      "Rmax_m": 8000,
+      "L": 0.9,
+      "Y": 0.7,
+      "displayRingsKm": [
+        1,
+        3,
+        5,
+        10
+      ],
+      "lodgingRationale": "Устойчивый иногородний поток. Сезон есть, но ядро круглогодичное.",
+      "R": 0.28,
+      "demandClass": "tourism"
+    },
+    {
+      "id": "attraction_federal",
+      "origin": "strigunov",
+      "labelRu": "Туристический объект федерального значения",
+      "W": 4,
+      "D0_m": 2000,
+      "p": 1.5,
+      "Rmax_m": 6000,
+      "L": 0.8,
+      "Y": 0.68,
+      "displayRingsKm": [
+        1,
+        3,
+        5,
+        10
+      ],
+      "lodgingRationale": "Эрмитаж, Большой как достопримечательность, кремли, ключевые соборы.",
+      "R": 0.25,
+      "demandClass": "tourism"
+    },
+    {
+      "id": "attraction_local",
+      "origin": "strigunov_weak",
+      "labelRu": "Локальная достопримечательность",
+      "W": 1.8,
+      "D0_m": 700,
+      "p": 1.7,
+      "Rmax_m": 2000,
+      "L": 0.35,
+      "Y": 0.7,
+      "displayRingsKm": [
+        1,
+        3
+      ],
+      "lodgingRationale": "Музей гигиены и подобные не должны вытеснять якоря.",
+      "R": 0.15,
+      "demandClass": "tourism"
+    },
+    {
+      "id": "railway_major",
+      "origin": "research",
+      "labelRu": "Железнодорожный вокзал",
+      "W": 8,
+      "D0_m": 1800,
+      "p": 1.5,
+      "Rmax_m": 6000,
+      "L": 0.65,
+      "Y": 0.92,
+      "displayRingsKm": [
+        1,
+        3,
+        5,
+        10
+      ],
+      "lodgingRationale": "Дальние поезда создают ночёвки. Остановочный пункт — не вокзал.",
+      "R": 0.75,
+      "demandClass": "corporate_repeat"
+    },
+    {
+      "id": "university_federal",
+      "origin": "research",
+      "labelRu": "Университет / кампус",
+      "W": 7,
+      "D0_m": 1500,
+      "p": 1.55,
+      "Rmax_m": 4000,
+      "L": 0.5,
+      "Y": 0.85,
+      "displayRingsKm": [
+        1,
+        3,
+        5
+      ],
+      "lodgingRationale": "Родители, сессии, конференции, поступающие. Не школа и не колледж.",
+      "R": 0.72,
+      "demandClass": "corporate_repeat"
+    },
+    {
+      "id": "business_cbd",
+      "origin": "research",
+      "labelRu": "Деловой центр / CBD",
+      "W": 9.5,
+      "D0_m": 1200,
+      "p": 1.55,
+      "Rmax_m": 3500,
+      "L": 0.8,
+      "Y": 0.88,
+      "displayRingsKm": [
+        1,
+        3,
+        5
+      ],
+      "lodgingRationale": "Командировки. Не отдельный офис банка и не безымянный office=*.",
+      "R": 0.94,
+      "demandClass": "corporate_repeat"
+    },
+    {
+      "id": "expo",
+      "origin": "research",
+      "labelRu": "Выставочный / конгресс-центр",
+      "W": 8,
+      "D0_m": 2500,
+      "p": 1.45,
+      "Rmax_m": 8000,
+      "L": 0.7,
+      "Y": 0.55,
+      "displayRingsKm": [
+        1,
+        3,
+        5,
+        10
+      ],
+      "lodgingRationale": "Сильный lodging, но календарь событий. Часть в сезонный индекс.",
+      "R": 0.82,
+      "demandClass": "corporate_repeat"
+    },
+    {
+      "id": "beach_coast",
+      "origin": "research_seasonal",
+      "labelRu": "Пляж / береговая линия",
+      "W": 3.5,
+      "D0_m": 1500,
+      "p": 1.5,
+      "Rmax_m": 4000,
+      "L": 0.85,
+      "Y": 0.22,
+      "displayRingsKm": [
+        1,
+        3,
+        5
+      ],
+      "lodgingRationale": "Высокая потребность в жилье, низкая круглогодичность → сезон, не ядро ВЗИ.",
+      "R": 0.12,
+      "demandClass": "tourism"
+    },
+    {
+      "id": "corporate_campus",
+      "origin": "addendum_research",
+      "labelRu": "Корпоративный кампус / штаб-квартира",
+      "W": 7.5,
+      "D0_m": 1500,
+      "p": 1.5,
+      "Rmax_m": 4000,
+      "L": 0.78,
+      "Y": 0.9,
+      "R": 0.9,
+      "demandClass": "corporate_repeat",
+      "displayRingsKm": [
+        1,
+        3,
+        5
+      ],
+      "lodgingRationale": "Регулярные командировки и ротация сотрудников. Не любой office=*."
+    },
+    {
+      "id": "gov_admin_cluster",
+      "origin": "addendum_research",
+      "labelRu": "Крупный административный / ведомственный кластер",
+      "W": 6.5,
+      "D0_m": 1400,
+      "p": 1.55,
+      "Rmax_m": 3500,
+      "L": 0.7,
+      "Y": 0.88,
+      "R": 0.8,
+      "demandClass": "corporate_repeat",
+      "displayRingsKm": [
+        1,
+        3,
+        5
+      ],
+      "lodgingRationale": "Служебные поездки. Исследовательская категория, не из исходных 11 пунктов."
+    }
+  ],
+  "revision": "corporate-repeat-addendum-2026-12-04",
+  "previousFile": "docs/reviews/2026-12-04-str-vzi-v2/category-coefficients.pre-addendum.json"
+}

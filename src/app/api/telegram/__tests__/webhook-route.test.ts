@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { tgAudioUpdate, tgTextUpdate, tgVoiceUpdate } from '@/lib/communication/dev/telegram-fixtures';
 
 const mockProcessUpdate = vi.fn();
@@ -360,4 +360,88 @@ describe('Telegram webhook route', () => {
     expect(mockProcessUpdate).toHaveBeenCalledTimes(1);
     expect(mockReplyToTelegram).toHaveBeenCalledTimes(0);
   });
+});
+
+
+describe('authenticated owner monitor webhook', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubEnv('TELEGRAM_WEBHOOK_SECRET', WEBHOOK_SECRET);
+    vi.stubEnv('ASI_OWNER_TELEGRAM_ID', '123456');
+    vi.stubEnv('ASI_OWNER_MONITOR_ORIGIN', 'http://127.0.0.1:8766');
+    mockClaimTelegramInboundReceipt.mockImplementation(async (update) => ({
+      action: 'process', receiptId: 'owner-receipt', claimToken: 'owner-claim',
+      retryCount: 0, scope: { accountId:null, propertyId:null }, update,
+    }));
+    mockCompleteTelegramInboundReceipt.mockResolvedValue(undefined);
+    mockReplyToTelegram.mockResolvedValue(true);
+  });
+  afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+  const ownerUpdate = (sender = 123456) => ({
+    update_id: 101, message: { message_id: 11, text: '/status', chat: { id: 123456, type:'private' }, from:{ id:sender, is_bot:false } }
+  });
+  it('returns owner evidence after webhook authentication and durable receipt', async () => {
+    const fetchMock = vi.fn(async () => new Response('HEAD 123', { headers: { 'content-type':'text/plain' } }));
+    vi.stubGlobal('fetch', fetchMock);
+    const res = await POST(telegramRequest(ownerUpdate()));
+    expect(await res.json()).toMatchObject({ ok:true,path:'owner_monitor' });
+    expect(mockReplyToTelegram).toHaveBeenCalledWith(123456,'HEAD 123',expect.anything());
+    expect(mockCompleteTelegramInboundReceipt).toHaveBeenCalledWith(expect.objectContaining({outcome:'owner_monitor_read'}));
+    expect(mockCompleteTelegramInboundReceipt.mock.invocationCallOrder[0]).toBeLessThan(mockReplyToTelegram.mock.invocationCallOrder[0]);
+    expect(mockProcessUpdate).not.toHaveBeenCalled();
+  });
+  it('blocks another sender without fetching or sending', async () => {
+    const f = vi.fn(); vi.stubGlobal('fetch', f);
+    const res = await POST(telegramRequest(ownerUpdate(123457)));
+    expect(await res.json()).toMatchObject({ ignored:'owner_only' });
+    expect(f).not.toHaveBeenCalled();
+    expect(mockReplyToTelegram).not.toHaveBeenCalled();
+    expect(mockProcessUpdate).not.toHaveBeenCalled();
+  });
+  it('rejects forged webhook secret before owner command processing', async () => {
+    const f = vi.fn(); vi.stubGlobal('fetch', f);
+    expect((await POST(telegramRequest(ownerUpdate(),'bad'))).status).toBe(403);
+    expect(f).not.toHaveBeenCalled();
+    expect(mockReplyToTelegram).not.toHaveBeenCalled();
+  });
+  it('does not replay a completed receipt', async () => {
+    mockClaimTelegramInboundReceipt.mockResolvedValueOnce({action:'duplicate',receiptId:'owner-receipt',retryCount:0,scope:{accountId:null,propertyId:null}});
+    const f = vi.fn(); vi.stubGlobal('fetch', f);
+    expect(await (await POST(telegramRequest(ownerUpdate()))).json()).toMatchObject({ duplicate:true });
+    expect(f).not.toHaveBeenCalled();
+    expect(mockReplyToTelegram).not.toHaveBeenCalled();
+  });
+});
+
+describe('canonical receipt routing',()=>{
+ beforeEach(()=>{
+   mockProcessUpdate.mockReset().mockResolvedValue({outcome:'replied'});
+   mockProcessTelegramVoiceUpdate.mockReset().mockResolvedValue({outcome:'voice_transcript_processed'});
+   mockSendTelegramChatAction.mockReset().mockResolvedValue(true);
+   mockClaimTelegramInboundReceipt.mockReset();
+   mockCompleteTelegramInboundReceipt.mockReset().mockResolvedValue(undefined);
+   mockFailTelegramInboundReceipt.mockReset();
+   process.env.TELEGRAM_WEBHOOK_SECRET=WEBHOOK_SECRET;
+ });
+ it('routes stored voice and typing destination, not the incoming body',async()=>{
+   const stored=tgVoiceUpdate({chat_id:222,update_id:99001,message_id:7});
+   const incoming=tgTextUpdate({chat_id:111,update_id:99001,message_id:8,text:'incoming'});
+   mockClaimTelegramInboundReceipt.mockResolvedValue({action:'process',receiptId:'fixture',claimToken:'fixture',retryCount:0,scope:{accountId:null,propertyId:null},update:stored});
+   const response=await POST(telegramRequest(incoming));
+   expect(response.status).toBe(200);
+   expect(mockProcessTelegramVoiceUpdate).toHaveBeenCalledWith(stored,{durableReceiptOwned:true});
+   expect(mockProcessUpdate).not.toHaveBeenCalled();
+   expect(mockSendTelegramChatAction).toHaveBeenCalledWith(222,'typing',expect.objectContaining({handler:'telegram_webhook:voice'}));
+   expect(mockSendTelegramChatAction).not.toHaveBeenCalledWith(111,expect.anything(),expect.anything());
+ });
+ it('routes stored text rather than voice in the request',async()=>{
+   const stored=tgTextUpdate({chat_id:333,update_id:99002,message_id:9,text:'stored'});
+   const incoming=tgVoiceUpdate({chat_id:111,update_id:99002,message_id:8});
+   mockClaimTelegramInboundReceipt.mockResolvedValue({action:'process',receiptId:'fixture',claimToken:'fixture',retryCount:0,scope:{accountId:null,propertyId:null},update:stored});
+   const response=await POST(telegramRequest(incoming));
+   expect(response.status).toBe(200);
+   expect(mockProcessUpdate).toHaveBeenCalledWith(stored,{durableReceiptOwned:true});
+   expect(mockProcessTelegramVoiceUpdate).not.toHaveBeenCalled();
+   expect(mockSendTelegramChatAction).toHaveBeenCalledWith(333,'typing',expect.objectContaining({handler:'telegram_webhook:text'}));
+ });
 });

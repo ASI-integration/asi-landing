@@ -1,4 +1,5 @@
 import { createHash } from 'crypto';
+import { AsyncLocalStorage } from 'node:async_hooks';
 
 export function sha256Base64Url(input: string): string {
   return createHash('sha256').update(input).digest('base64url');
@@ -83,3 +84,24 @@ export async function retry<T>(params: {
   return { ok: false, attempts: max, lastError, lastDecision };
 }
 
+
+type MemoryScope = Readonly<{accountId:string;guestId:string;propertyId:string;reservationId:string;channel:'telegram';authenticatedExternalRef:string}>;
+const scopedTurn = new AsyncLocalStorage<{key:string;chatId:number;active:boolean}>();
+/** Trusted caller must have verified the complete binding before entering.
+ * Never reinterpret the physical chat ID as a memory namespace. */
+export async function withVerifiedGuestMemory<T>(binding:MemoryScope, run:()=>Promise<T>):Promise<T>{
+  const ids=[binding.accountId,binding.guestId,binding.propertyId,binding.reservationId];
+  const actor=binding.authenticatedExternalRef;
+  if(scopedTurn.getStore()||binding.channel!=='telegram'||
+     ids.some(v=>typeof v!=='string'||!v||v.length>320||/\s/u.test(v))||
+     !/^[1-9][0-9]{0,15}$/.test(actor)||!Number.isSafeInteger(Number(actor)))throw Error('invalid_guest_memory_scope');
+  const scope={key:'guest-v1-'+createHash('sha256').update(JSON.stringify([binding.channel,...ids,actor])).digest('hex'),
+    chatId:Number(actor),active:true};
+  try{return await scopedTurn.run(scope,run);}finally{scope.active=false;}
+}
+export function communicationMemoryKey(chatId:number):number|string{
+  const scope=scopedTurn.getStore();
+  if(!scope)return chatId;
+  if(!scope.active||chatId!==scope.chatId)throw Error('guest_memory_scope_denied');
+  return scope.key;
+}

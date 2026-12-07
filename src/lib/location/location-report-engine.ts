@@ -21,6 +21,7 @@ export {
 };
 import { applyLocationDataIntegrityGate } from './location-data-integrity';
 import { buildAnalysis } from './gravity-scoring';
+import { unavailableVziV2Public, vziV2MapCompleteness, withPublicVziV2 } from './location-score-public';
 import { buildLocationReportPermalink } from './report-state';
 import { fetchOsmData } from './overpass';
 import { cacheGetByAddress, cacheSet } from './cache';
@@ -188,8 +189,16 @@ function buildPaidLocationAnalysis(
   lat: number,
   lon: number,
   osm: Awaited<ReturnType<typeof fetchOsmData>>,
+  ruResidential = false,
 ): { analysis: LocationAnalysis; integrityWarnings: string[] } {
-  const analysis = buildAnalysis(osm.elements, lat, lon, { spatialFoundation: true });
+  const analysis = ruResidential
+    ? withPublicVziV2(buildAnalysis(osm.elements, lat, lon, {
+        spatialFoundation: true, vziV2: vziV2MapCompleteness({
+          elementsCount: osm.elements.length, hadProviderFailure: osm.hadProviderFailure,
+          usedFallbackQuery: osm.usedFallbackQuery,
+        }),
+      }))
+    : buildAnalysis(osm.elements, lat, lon, { spatialFoundation: true });
   const integrityWarnings = applyPaidReportMapDataIntegrity(analysis, {
     lat,
     lon,
@@ -269,9 +278,11 @@ function standaloneSummary(report: LocationStandaloneReport): LocationFreeReport
   const summary = report.sections.find(s => s.id === 'summary');
   const verdict = summary?.id === 'summary' ? summary.verdict : 'Отчёт по локации готов.';
   const factors = summary?.id === 'summary' ? summary.drivers.slice(0, 5) : [];
+  const vziV2Public = report.freeSummary?.vziV2Public ?? report.vziV2Public;
   return {
-    conclusionRu: report.freeSummary?.conclusionRu ?? verdict,
-    publicScore: report.freeSummary?.publicScore ?? null,
+    ...(vziV2Public ? { vziV2Public } : {}),
+    conclusionRu: vziV2Public ? `${vziV2Public.labelRu}. ${vziV2Public.explanationRu}` : report.freeSummary?.conclusionRu ?? verdict,
+    publicScore: vziV2Public ? vziV2Public.score : report.freeSummary?.publicScore ?? null,
     keyFactorsRu: report.freeSummary?.keyFactorsRu?.length ? report.freeSummary.keyFactorsRu : factors,
     risksAndLimitsRu: report.freeSummary?.risksAndLimitsRu?.length
       ? report.freeSummary.risksAndLimitsRu
@@ -374,7 +385,7 @@ async function buildPaidLocationReportFromRequest(
   let mapDisplay = coords.mapDisplay;
 
   const osm = await fetchOsmDataForPaidReport(lat, lon);
-  const { analysis, integrityWarnings } = buildPaidLocationAnalysis(lat, lon, osm);
+  const { analysis, integrityWarnings } = buildPaidLocationAnalysis(lat, lon, osm, entity.locale === 'ru' && entity.mode !== 'commercial');
   const validationNow = new Date();
   analysis.locationValidation = validatePublicOsmLocation({
     mode: entity.mode === 'commercial' ? 'commercial' : 'residential', lat, lon, address: rawAddress,
@@ -555,7 +566,11 @@ export async function generateFreeLocationReport(
   if (!analysis) {
     const { elements, hadProviderFailure, usedFallbackQuery } = await fetchOsmData(lat, lon);
     rawOsmElements = elements;
-    analysis = buildAnalysis(elements, lat, lon);
+    analysis = locale === 'ru'
+      ? withPublicVziV2(buildAnalysis(elements, lat, lon, {
+          vziV2: vziV2MapCompleteness({ elementsCount: elements.length, hadProviderFailure, usedFallbackQuery, verifiedAddress: !cachedByAddr }),
+        }))
+      : buildAnalysis(elements, lat, lon);
     applyLocationDataIntegrityGate(analysis, {
       lat,
       lon,
@@ -573,6 +588,11 @@ export async function generateFreeLocationReport(
       // Cache is best-effort; the saved report is the durable output for this flow.
     }
   } else {
+    if (locale === 'ru' && !analysis.vziV2Public) analysis = { ...analysis, vziV2Public: unavailableVziV2Public() };
+    if (locale !== 'ru' && (analysis.vziV2Public || analysis.vziV2)) {
+      const { vziV2Public: _public, vziV2: _raw, ...legacy } = analysis;
+      analysis = legacy;
+    }
     applyLocationDataIntegrityGate(analysis, {
       lat,
       lon,

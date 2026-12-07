@@ -17,6 +17,7 @@ import type { VoiceResponseDecision } from './voice-response-policy';
 import { estimateVoiceSeconds } from './voice-response-policy';
 import { recordVoiceBudgetUsage } from './voice-budget-store';
 import { generateSpeech } from './voice-tts';
+import { productTtsManaged } from './voice/product-salute-config';
 import { prepareTelegramVoiceAudio } from './voice-audio';
 import {
   normalizeSpeechTextForNativeAudio,
@@ -101,7 +102,7 @@ export async function sendTelegramVoice(chatId: number | string, oggBytes: Buffe
 }
 
 async function generateVoiceAudio(voiceText: string): Promise<VoiceGenerationResult> {
-  if (isGeminiNativeAudioEnabled()) {
+  if (!productTtsManaged() && isGeminiNativeAudioEnabled()) {
     const native = await generateGeminiNativeSpeech(normalizeSpeechTextForNativeAudio(voiceText));
     if (native.audio) {
       return {

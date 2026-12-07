@@ -311,3 +311,64 @@ describe('RU connection route and persistence contracts', () => {
     expect(fixture.rows.accounts[0]).toMatchObject({ plan_code: 'growth', subscription_status: 'active', trial_started_at: '2026-01-01' });
   });
 });
+
+
+describe('all requested RU onboarding channels', () => {
+  it('saves TravelLine and five OTA candidates plus direct bookings without declaring a connection or starting a pilot', async () => {
+    await createOwner();
+    expect((await save(request({step:0,values:{manager:'travelline',otherManager:''}}))).status).toBe(200);
+    const channels = ['avito','sutochno','yandex_travel','ostrovok','ozon_travel','direct'];
+    expect((await save(request({step:1,values:{channels}}))).status).toBe(200);
+    expect((await save(request({step:2,values:property}))).status).toBe(200);
+    const payload = await (await read()).json();
+    expect(payload.draft.manager).toBe('travelline');
+    expect(payload.draft.channels).toEqual(channels);
+    expect(payload.pilotStatus).toBe('setup');
+    expect(payload.readiness.ready).toBe(false);
+    expect(fixture.rows.ru_commercial_pilot_lifecycle[0].pilot_started_at).toBeNull();
+    expect(fixture.rows.booking_channel_manager_connections ?? []).toHaveLength(0);
+  });
+  it('rejects unknown channel selections and never accepts activation from owner input', async () => {
+    await createOwner(); await saveManager();
+    expect((await save(request({step:1,values:{channels:['made_up_ota']}}))).status).toBe(400);
+    expect((await save(request({step:1,values:{channels:['direct'], connected:true}}))).status).toBe(400);
+  });
+});
+
+
+describe('LAUNCH-01 multi-property owner journey',()=>{
+ it('creates three independent properties, preserves first-object identity and rejects premature launch',async()=>{
+   await prepare();
+   expect((await save(request({step:2,values:property}))).status).toBe(200);
+   const account=fixture.rows.accounts[0].id;
+   const first=connectionPropertyId(account);
+   const slots=['10000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000002'];
+   const managers=['realtycalendar','travelline'];
+   for(const [i,slot] of slots.entries()){
+     const req=(body:unknown)=>new Request('http://localhost/api/cabinet/connect?slot='+slot,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+     expect((await save(req({step:0,values:{manager:managers[i],otherManager:''}}))).status).toBe(200);
+     const channels=i===0?['avito','sutochno','direct']:['yandex_travel','ostrovok','ozon_travel'];
+     expect((await save(req({step:1,values:{channels}}))).status).toBe(200);
+     const values={...property,name:'Квартира '+(i+2),address:'Тестовый адрес '+(i+2)};
+     expect((await save(req({step:2,values}))).status).toBe(200);
+     expect((await save(req({step:2,values}))).status).toBe(200);
+     const current=await (await read(new Request('http://localhost/api/cabinet/connect?slot='+slot))).json();
+     expect(current.draft).toMatchObject({name:values.name,channels,manager:managers[i]});
+     expect(current.propertyId).toBe(connectionPropertyId(account,slot));
+     expect(current.pilotStatus).toBe('setup');
+     expect((await save(req({action:'start_pilot'}))).status).toBe(409);
+     expect((await save(req({action:'generate_report'}))).status).toBe(409);
+   }
+   expect(new Set(fixture.rows.properties.map(p=>p.id)).size).toBe(3);
+   expect(fixture.rows.properties.find(p=>p.id===first)?.name).toBe(property.name);
+   expect(fixture.rows.ru_commercial_pilot_lifecycle).toHaveLength(3);
+   expect(fixture.rows.ru_commercial_pilot_lifecycle.every(p=>p.status==='setup'&&p.pilot_started_at===null)).toBe(true);
+   const firstRead=await (await read()).json();
+   expect(firstRead.slots).toHaveLength(3);
+   expect(firstRead.propertyId).toBe(first);
+   await signup(request({...credentials,email:'another-owner@example.test'}));
+   const other=await (await read(new Request('http://localhost/api/cabinet/connect?slot='+slots[0]))).json();
+   expect(other.draft.name).toBe('');expect(other.slots).toHaveLength(1);
+   expect((await read(new Request('http://localhost/api/cabinet/connect?slot=invalid'))).status).toBe(400);
+ });
+});

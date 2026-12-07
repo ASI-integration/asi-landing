@@ -471,6 +471,15 @@ describe('telegram voice inbound session continuity', () => {
     expect(mocks.replyToTelegram).toHaveBeenCalledTimes(1);
   });
 
+  it('rejects voice messages longer than 60 seconds before STT', async () => {
+    const update = tgVoiceUpdate({ chat_id: 519, user_id: 9019, update_id: 7214, message_id: 8214, language_code: 'ru' });
+    update.message!.voice!.duration = 61;
+    const result = await processTelegramVoiceUpdate(update);
+    expect(result.outcome).toBe('voice_fallback_sent');
+    expect(mocks.transcribeDetailed).not.toHaveBeenCalled();
+    expect(mocks.transcribe).not.toHaveBeenCalled();
+  });
+
   it('drops a duplicate voice update and does not send a second fallback', async () => {
     mocks.transcribe.mockResolvedValue(null);
     const update = tgVoiceUpdate({
@@ -529,7 +538,7 @@ describe('telegram voice inbound session continuity', () => {
       update_id: 7299,
       callback_query: {
         id: 'voice-classify-guest',
-        from: { id: 9004, language_code: 'en' },
+        from: { id: 504, language_code: 'en' },
         message: {
           message_id: 8299,
           chat: { id: 504 },
@@ -542,7 +551,7 @@ describe('telegram voice inbound session continuity', () => {
     mocks.transcribe.mockResolvedValue('urgent lock failed access');
 
     const result = await processTelegramVoiceUpdate(
-      tgVoiceUpdate({ chat_id: 504, user_id: 9004, update_id: 7301, message_id: 8301, language_code: 'en' }),
+      tgVoiceUpdate({ chat_id: 504, user_id: 504, update_id: 7301, message_id: 8301, language_code: 'en' }),
     );
 
     expect(result.outcome).toBe('voice_transcript_processed');
@@ -583,11 +592,20 @@ describe('telegram voice inbound session continuity', () => {
     });
   });
 
+  it('rejects identity callbacks from a different private chat actor', async () => {
+    const result = await processUpdate({ update_id: 7599, callback_query: {
+      id: 'foreign-actor-fixture', from: { id: 9506, language_code: 'ru' },
+      message: { message_id: 8599, chat: { id: 506 }, text: 'identity' }, data: 'identity:guest',
+    } });
+    expect(result.outcome).toBe('ignored');
+    expect(mocks.sendMessage).not.toHaveBeenCalled();
+  });
+
   it('saves an unknown voice transcript as pending first message and replays it after guest selection', async () => {
     mocks.transcribe.mockResolvedValue('вы можете порекомендовать рестораны рядом?');
 
     const first = await processTelegramVoiceUpdate(
-      tgVoiceUpdate({ chat_id: 506, user_id: 9006, update_id: 7501, message_id: 8501, language_code: 'ru' }),
+      tgVoiceUpdate({ chat_id: 506, user_id: 506, update_id: 7501, message_id: 8501, language_code: 'ru' }),
     );
 
     expect(first.outcome).toBe('voice_transcript_processed');
@@ -602,7 +620,7 @@ describe('telegram voice inbound session continuity', () => {
       update_id: 7502,
       callback_query: {
         id: 'voice-pending-guest',
-        from: { id: 9006, language_code: 'ru' },
+        from: { id: 506, language_code: 'ru' },
         message: {
           message_id: 8502,
           chat: { id: 506 },
@@ -612,7 +630,9 @@ describe('telegram voice inbound session continuity', () => {
       },
     });
 
-    expect(replay.reply).toBe('Не могу подтвердить эти сведения. Нужна проверка оператора.');
+    // Current private intake provides generic guidance, never invented location facts.
+    expect(replay.reply).toContain('Без подтверждённого адреса');
+    expect(replay.reply).toContain('Яндекс Картах или 2ГИС');
     expect(loadAutonomousSession(506)?.pending_identity_message).toBeNull();
   });
 });

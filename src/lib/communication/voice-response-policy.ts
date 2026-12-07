@@ -83,6 +83,8 @@ const META_VOICE_RESPONSE_MODES = new Set(['telegram_meta_voice_reply']);
 const MONEY_INTENT = 'money_sensitive';
 
 const COPYABLE_LABEL_PATTERN = /(?:\b(?:password|passcode|pin|ssid)\b|\b(?:door|access)\s+code\b|\b(?:address|phone(?:\s+number)?)\s*:|парол(?:ь|я|ем|и)?|пин(?:-?код)?|код\s+(?:доступа|двери|домофона|замка)|(?:адрес|телефон)\s*:)/iu;
+// Credentials are never spoken, even in an urgent or explicitly voice-first turn.
+const PRIVATE_CREDENTIAL_PATTERN = /(?:\b(?:password|passcode|pin|ssid)\b|\b(?:door|access)\s+code\b|парол(?:ь|я|ем|и)?|пин(?:-?код)?|код\s+(?:доступа|двери|домофона|замка)|сеть\s*:)/iu;
 const BOOKING_COPYABLE_VALUE_PATTERN = /(?:\b(?:booking|reservation)\s+(?:reference|number)\s*(?::|#|=|\bis\b)\s*[A-Z0-9][A-Z0-9._/-]{3,}\b|номер\s+бронирования\s*(?::|№|#|=)\s*[A-ZА-Я0-9][A-ZА-Я0-9._/-]{3,}\b)/iu;
 const WIFI_COPYABLE_PATTERN = /(?:\bwi[-\s]?fi\b|вай[-\s]?фай).{0,80}(?:\bssid\b|сеть\s*:|network\s*:|парол|password)/iu;
 const URL_OR_EMAIL_PATTERN = /(?:https?:\/\/|www\.)\S+|[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/i;
@@ -225,7 +227,7 @@ export function evaluateVoiceResponsePolicy(input: VoiceResponsePolicyInput): Vo
     return { shouldSendVoice: false, reason: 'not_needed', timezoneSource };
   }
 
-  if (!input.userVoiceSettings.voiceRepliesEnabled) {
+  if (!input.userVoiceSettings.voiceRepliesEnabled || input.userVoiceSettings.preferredResponseModality === 'text') {
     return { shouldSendVoice: false, reason: 'disabled_by_user', timezoneSource };
   }
 
@@ -247,7 +249,29 @@ export function evaluateVoiceResponsePolicy(input: VoiceResponsePolicyInput): Vo
     input.userVoiceSettings.preferredResponseModality === 'voice' ||
     (!input.userVoiceSettings.preferredResponseModality && input.inboundTransport === 'telegram_voice');
 
-  if (modalityAllowsVoice) {
+  // These gates precede urgent, preferred-voice and night handling.
+  // Never send the raw financial reply to TTS, regardless of modality.
+  if (PRIVATE_CREDENTIAL_PATTERN.test(input.replyText)) {
+    return { shouldSendVoice: false, reason: 'copyable_data_text_only', timezoneSource };
+  }
+  const moneySensitive = input.messageRisk === 'sensitive_money' || input.detectedIntent === MONEY_INTENT;
+  if (moneySensitive) {
+    if (modalityAllowsVoice && settings.voiceForUrgent && !isStaffRole(input.role)) {
+      return {
+        shouldSendVoice: true,
+        reason: 'inbound_voice_allowed',
+        voiceText: prepareVoiceTextForTts(VOICE_SAFE_MONEY_HANDOFF_RU, settings.maxVoiceTextChars),
+        maxDurationSeconds,
+        timezoneSource,
+      };
+    }
+    return { shouldSendVoice: false, reason: 'sensitive_internal', timezoneSource };
+  }
+  // An urgent reply may contain identifiers and addresses. Only a fixed
+  // safe handoff can bypass the ordinary copyable-data branch, and only
+  // when the underlying decision is a handoff, never because of urgency alone.
+  if (modalityAllowsVoice &&
+      (needsUrgentSafeHandoff(input) || !containsCopyableGuestData(input.replyText))) {
     const urgentDecision = buildUrgentVoiceDecision(input, settings, maxDurationSeconds, timezoneSource);
     if (urgentDecision) return urgentDecision;
   }
@@ -265,7 +289,7 @@ export function evaluateVoiceResponsePolicy(input: VoiceResponsePolicyInput): Vo
       const split = splitCopyableGuestData(input.replyText);
       if (split.companionText) {
         const voiceText = prepareVoiceTextForTts(split.voiceText, settings.maxVoiceTextChars);
-        if (voiceText.length >= 8 && voiceText.length <= settings.maxVoiceTextChars) {
+        if (voiceText.length >= 8 && voiceText.length <= settings.maxVoiceTextChars && !containsCopyableGuestData(split.voiceText) && !containsCopyableGuestData(voiceText)) {
           return {
             shouldSendVoice: true,
             reason: 'inbound_voice_with_companion_text',
@@ -321,21 +345,6 @@ export function evaluateVoiceResponsePolicy(input: VoiceResponsePolicyInput): Vo
   const tz = input.propertyTimezone?.timezone ?? settings.timezone;
   const localParts = getLocalTimeParts(tz, input.now);
   const isNight = isWithinNightWindow(localParts, settings.nightStart, settings.nightEnd);
-
-  const moneySensitive = input.messageRisk === 'sensitive_money' || input.detectedIntent === MONEY_INTENT;
-  if (moneySensitive) {
-    if ((isNight || input.inboundTransport === 'telegram_voice') && settings.voiceForUrgent) {
-      const voiceText = prepareVoiceTextForTts(VOICE_SAFE_MONEY_HANDOFF_RU, settings.maxVoiceTextChars);
-      return {
-        shouldSendVoice: true,
-        reason: isNight ? 'night_core_stay_issue' : 'inbound_voice_allowed',
-        voiceText,
-        maxDurationSeconds,
-        timezoneSource,
-      };
-    }
-    return { shouldSendVoice: false, reason: 'sensitive_internal', timezoneSource };
-  }
 
   if (settings.voiceForNightCoreIssues && isNight && isCoreStayTopic(input)) {
     const voiceText = prepareVoiceTextForTts(input.replyText, settings.maxVoiceTextChars);

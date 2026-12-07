@@ -46,7 +46,7 @@ describe('Telegram voice transcription transport', () => {
       }
       if (url === 'http://relay.test/v1/audio/transcriptions') {
         sttForm = init?.body as FormData;
-        return Response.json({ text: 'можете порекомендовать рестораны рядом?' });
+        return Response.json({ text: 'можете порекомендовать рестораны рядом?', language: 'russian' });
       }
       throw new Error(`unexpected fetch: ${url}`);
     });
@@ -57,6 +57,7 @@ describe('Telegram voice transcription transport', () => {
     expect(result).toMatchObject({
       ok: true,
       text: 'можете порекомендовать рестораны рядом?',
+      language: 'ru',
       provider: 'voice_stt_relay',
       mimeType: 'audio/ogg',
       extension: '.ogg',

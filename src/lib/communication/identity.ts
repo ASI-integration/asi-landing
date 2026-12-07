@@ -155,7 +155,7 @@ export function bindVerifiedChannelIdentity(
   const phoneHit = phone ? store.byVerifiedPhone.get(phone) : undefined;
 
   const hits = [...new Set([telegramHit, vkHit].filter(Boolean))] as string[];
-  if (phoneHit && evidence.bookingDocumentMatch === true && !hits.includes(phoneHit)) {
+  if (phoneHit && evidence.channel !== 'corporate' && evidence.channel !== 'direct_corporate' && evidence.bookingDocumentMatch === true && !hits.includes(phoneHit)) {
     hits.push(phoneHit);
   }
 
@@ -177,9 +177,10 @@ export function bindVerifiedChannelIdentity(
     return { status: 'conflict', conflict };
   }
 
-  if (phone && phoneHit && evidence.bookingDocumentMatch !== true && evidence.operatorConfirm !== true) {
+  if (phone && phoneHit && (evidence.channel === 'corporate' || evidence.channel === 'direct_corporate'
+      || evidence.bookingDocumentMatch !== true) && !hits.includes(phoneHit) && evidence.operatorConfirm !== true) {
     const conflict = recordConflict(store, {
-      reason: evidence.channel === 'corporate' ? 'corporate_phone' : 'shared_phone',
+      reason: evidence.channel === 'corporate' || evidence.channel === 'direct_corporate' ? 'corporate_phone' : 'shared_phone',
       existingGuestId: phoneHit,
       channel,
       externalRef,
@@ -369,7 +370,7 @@ function lookupInCache(
     const identity = guestId ? identityCache.get(guestId) ?? null : null;
     if (identity) return { identity, via: 'vk' };
   }
-  if (envelope.chatId && envelope.channel !== 'vk') {
+  if (envelope.chatId && envelope.channel === 'telegram') {
     const guestId = byTelegramId.get(envelope.chatId);
     const identity = guestId ? identityCache.get(guestId) ?? null : null;
     if (identity) return { identity, via: 'telegram' };
@@ -403,7 +404,7 @@ async function resolveFromDB(
     }
 
     // Telegram / generic chatId
-    if (envelope.chatId && envelope.channel !== 'vk') {
+    if (envelope.chatId && envelope.channel === 'telegram') {
       const { data } = await supabase
         .from('tg_contacts')
         .select('*')
@@ -468,7 +469,7 @@ async function persistContact(
     };
     if (envelope.channel === 'vk') {
       record.vk_id = envelope.externalUserId ?? null;
-    } else {
+    } else if (envelope.channel === 'telegram') {
       record.telegram_id = envelope.chatId ?? null;
     }
     const { error } = await supabase.from('tg_contacts').upsert(record, { onConflict: 'id', ignoreDuplicates: false });
@@ -495,7 +496,7 @@ async function mergeAndPersist(
       if (envelope.externalUserId && !identity.knownChatIds.includes(envelope.externalUserId)) {
         patch.vk_id = envelope.externalUserId;
       }
-    } else if (envelope.chatId && !identity.knownChatIds.includes(envelope.chatId)) {
+    } else if (envelope.channel === 'telegram' && envelope.chatId && !identity.knownChatIds.includes(envelope.chatId)) {
       patch.telegram_id = envelope.chatId;
     }
     if (envelope.phoneNumber && !identity.knownPhones.includes(normalisePhone(envelope.phoneNumber))) {
@@ -550,7 +551,7 @@ function mergeLocalFields(
 
   if (envelope.channel === 'vk' && envelope.externalUserId) {
     if (!knownVkIds.includes(envelope.externalUserId)) knownVkIds.push(envelope.externalUserId);
-  } else if (envelope.chatId && !knownChatIds.includes(envelope.chatId)) {
+  } else if (envelope.channel === 'telegram' && envelope.chatId && !knownChatIds.includes(envelope.chatId)) {
     knownChatIds.push(envelope.chatId);
   }
   if (envelope.phoneNumber) {

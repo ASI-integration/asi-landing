@@ -19,36 +19,60 @@ export class ConnectionValidationError extends Error {}
 
 const pilotDeps = () => ({ store: createSupabaseRuCommercialPilotStore(), ownsProperty: supabaseOwnsProperty, isReadinessSatisfied: supabaseReadinessProbe });
 
-export async function readConnection(accountId: string) {
-  const saved = await loadOnboarding(accountId);
-  const draft: RentalConnectionDraft = { ...EMPTY_CONNECTION, ...saved?.data.rentalConnection };
-  if (draft.step < 3) return { draft, readiness: null, pilotStatus: null };
-  const propertyId = connectionPropertyId(accountId);
+export async function loadDraft(accountId:string,slot?:string):Promise<RentalConnectionDraft>{
+  if(!slot){
+    const saved=await loadOnboarding(accountId);
+    return {...EMPTY_CONNECTION,...saved?.data.rentalConnection};
+  }
+  const {data,error}=await supabase.from('ru_rental_connection_drafts').select('draft')
+    .eq('account_id',accountId).eq('slot',slot).maybeSingle();
+  if(error)throw new Error('draft_unavailable');
+  return {...EMPTY_CONNECTION,...data?.draft};
+}
+
+export async function listConnectionSlots(accountId:string){
+  const first=await loadDraft(accountId);
+  const {data,error}=await supabase.from('ru_rental_connection_drafts').select('slot,draft').eq('account_id',accountId);
+  if(error)throw new Error('drafts_unavailable');
+  return [{slot:null,name:first.name||'Первый объект',step:first.step},
+    ...(data??[]).map(row=>({slot:String(row.slot),name:String(row.draft?.name||'Новый объект'),step:Number(row.draft?.step??0)}))];
+}
+
+export async function readConnection(accountId: string,slot?:string) {
+  const draft=await loadDraft(accountId,slot);
+  const slots=await listConnectionSlots(accountId);
+  if (draft.step < 3) return { draft, readiness: null, pilotStatus: null,slots };
+  const propertyId = connectionPropertyId(accountId,slot);
   const [readiness, pilot] = await Promise.all([
     getPilotReadinessForProperty(propertyId), getPilotLifecycle(pilotDeps(), accountId, propertyId),
   ]);
   if (!pilot.ok) throw new Error('Не удалось проверить принадлежность объекта.');
   return {
-    draft,
+    draft,slots,propertyId,
+    pilotEndsAt:pilot.state?.timestamps.pilotEndsAt?.toISOString()??null,
+    report:pilot.state?.report??null,
     readiness: readiness ? { ready: readiness.ready, checks: readiness.checks.map(({ id, labelRu, ok }) => ({ id, labelRu, ok })) } : null,
     pilotStatus: pilot.state?.status ?? null,
   };
 }
 
-export async function saveConnection(accountId: string, actorId: string, step: number, values: Partial<RentalConnectionDraft>) {
-  const saved = await loadOnboarding(accountId);
-  const draft: RentalConnectionDraft = { ...EMPTY_CONNECTION, ...saved?.data.rentalConnection, ...values, step: step + 1 };
+export async function saveConnection(accountId: string, actorId: string, step: number, values: Partial<RentalConnectionDraft>,slot?:string) {
+  const previous=await loadDraft(accountId,slot);
+  if(step>previous.step)throw new ConnectionValidationError('Сначала завершите предыдущий шаг.');
+  const draft: RentalConnectionDraft = { ...previous, ...values, step: step + 1 };
   const invalid = validateConnection(draft, step);
   if (invalid) throw new ConnectionValidationError(invalid);
 
-  const existingPilot = await pilotDeps().store.get(accountId, connectionPropertyId(accountId));
+  const existingPilot = await pilotDeps().store.get(accountId, connectionPropertyId(accountId,slot));
   if (existingPilot && !['application', 'setup'].includes(existingPilot.status)) {
     throw new ConnectionValidationError('Объект уже передан на запуск. Для изменений свяжитесь с ASI.');
   }
 
   if (step === 2) {
-    const propertyId = connectionPropertyId(accountId);
+    const propertyId = connectionPropertyId(accountId,slot);
     // IDs and account scope are server-derived, never accepted from client input.
+    const existing = await supabase.from('properties').select('account_id').eq('id',propertyId).maybeSingle();
+    if(existing.error||(existing.data&&existing.data.account_id!==accountId))throw new Error('property_scope_mismatch');
     const { error } = await supabase.from('properties').upsert({
       id: propertyId, account_id: accountId, name: draft.name, address_line: draft.address,
     }, { onConflict: 'id' });
@@ -87,10 +111,13 @@ export async function saveConnection(accountId: string, actorId: string, step: n
     if (!handoff.ok || !handoff.task) throw new Error('Не удалось передать данные оператору. Повторите попытку.');
   }
 
-  await saveOnboardingStep({
+  if(slot){
+    const {error}=await supabase.from('ru_rental_connection_drafts').upsert({account_id:accountId,slot,draft,updated_at:new Date().toISOString()},{onConflict:'account_id,slot'});
+    if(error)throw new Error('draft_save_failed');
+  } else await saveOnboardingStep({
     accountId, actorId,
     step: step === 0 ? 'channel_manager' : step === 1 ? 'reservations' : 'verification',
     patch: { rentalConnection: draft },
   });
-  return readConnection(accountId);
+  return readConnection(accountId,slot);
 }

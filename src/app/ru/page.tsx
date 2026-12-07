@@ -13,6 +13,7 @@ import { RuCommercialTimeline } from '@/components/ru/RuCommercialTimeline';
 import { RuComplianceFooter } from '@/components/ru/RuComplianceFooter';
 import { RuPublicNavHeader } from '@/components/ru/RuPublicNavHeader';
 import { RuAutomationStoryPreview } from '@/components/ru/RuAutomationStory';
+import { RuCommunicationDemo } from '@/components/ru/RuCommunicationDemo';
 
 export const metadata = RU_HOME_METADATA;
 
@@ -414,6 +415,7 @@ export default function HomeRu() {
                 </div>
               ))}
             </div>
+            <RuCommunicationDemo voiceEnabled={process.env.COMM_PUBLIC_VOICE_DEMO_ENABLED==='1'} />
           </div>
         </BrandSection>
 

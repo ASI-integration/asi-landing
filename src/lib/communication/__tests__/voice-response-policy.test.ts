@@ -27,6 +27,7 @@ describe('evaluateVoiceResponsePolicy', () => {
   it('enables voice for urgent intent', () => {
     const decision = evaluateVoiceResponsePolicy({
       ...baseInput,
+      inboundTransport: 'telegram_voice',
       detectedIntent: 'emergency_or_damage',
       domainZone: 'core',
       isUrgent: true,
@@ -39,6 +40,7 @@ describe('evaluateVoiceResponsePolicy', () => {
   it('enables voice with safe handoff for urgent operator escalation', () => {
     const decision = evaluateVoiceResponsePolicy({
       ...baseInput,
+      inboundTransport: 'telegram_voice',
       detectedIntent: 'emergency_or_damage',
       domainZone: 'core',
       responseMode: 'operator_escalation',
@@ -84,6 +86,7 @@ describe('evaluateVoiceResponsePolicy', () => {
   it('enables voice for night core stay issue in property timezone', () => {
     const decision = evaluateVoiceResponsePolicy({
       ...baseInput,
+      inboundTransport: 'telegram_voice',
       detectedIntent: 'guest_checkin',
       domainZone: 'core',
       responseMode: 'answer_from_property',
@@ -92,6 +95,48 @@ describe('evaluateVoiceResponsePolicy', () => {
     });
     expect(decision.shouldSendVoice).toBe(true);
     expect(decision.reason).toBe('night_core_stay_issue');
+  });
+
+  it('does not force audio on a text guest in urgent or night situations without saved voice choice', () => {
+    for (const detectedIntent of ['emergency_or_damage','guest_checkin']) {
+      const decision = evaluateVoiceResponsePolicy({
+        ...baseInput, detectedIntent, domainZone:'core',
+        now:new Date('2026-06-20T20:30:00Z'),
+      });
+      expect(decision.shouldSendVoice).toBe(false);
+    }
+  });
+
+  it('keeps passwords and access codes text-only even for urgent preferred voice', () => {
+    for (const replyText of ['Пароль: private123.', 'Код доступа: 4821.', 'SSID: private-network.']) {
+      const decision=evaluateVoiceResponsePolicy({
+        ...baseInput, inboundTransport:'telegram_voice', isUrgent:true,
+        userVoiceSettings:{...baseInput.userVoiceSettings,preferredResponseModality:'voice'},
+        domainZone:'core',detectedIntent:'emergency_or_damage',replyText,
+      });
+      expect(decision).toMatchObject({shouldSendVoice:false,reason:'copyable_data_text_only'});
+      expect(decision.voiceText).toBeUndefined();
+    }
+  });
+
+  it('never sends a raw financial reply to TTS even with an explicit voice preference', () => {
+    const decision=evaluateVoiceResponsePolicy({
+      ...baseInput,inboundTransport:'telegram_voice',domainZone:'core',detectedIntent:'money_sensitive',
+      messageRisk:'sensitive_money',isUrgent:true,replyText:'Возврат 99999 рублей уже оформлен.',
+      userVoiceSettings:{...baseInput.userVoiceSettings,preferredResponseModality:'voice'},
+    });
+    expect(decision.shouldSendVoice).toBe(true);
+    expect(decision.voiceText).not.toContain('99999');
+    expect(decision.voiceText).toContain('проверка оператора');
+  });
+
+  it('never reads unsplit credential-like tokens in a hybrid reply', () => {
+    const decision=evaluateVoiceResponsePolicy({
+      ...baseInput,inboundTransport:'telegram_voice',domainZone:'core',
+      replyText:'Адрес: Невский проспект, 10. Ваш ключ abc12345.',
+    });
+    expect(decision.shouldSendVoice).toBe(false);
+    expect(decision.voiceText).toBeUndefined();
   });
 
   it('disables voice for daytime adjacent restaurant question via text', () => {

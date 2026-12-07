@@ -96,7 +96,7 @@ export default async function CommunicationModulePage() {
         </section>
 
         {/* ── Demo ── */}
-        <CommDemo />
+        <CommDemo voiceEnabled={process.env.COMM_PUBLIC_VOICE_DEMO_ENABLED==='1'} />
 
         {/* ── How it works detail ── */}
         <section className="py-16 sm:py-20 px-4 sm:px-6 bg-slate-900/40 border-t border-slate-800/60">

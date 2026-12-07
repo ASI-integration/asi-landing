@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { CabinetVoicePreview } from '@/components/ru/CabinetVoicePreview';
 import {
   COMMUNICATION_CHANNEL_FOUNDATION,
   getCommunicationChannelFoundation,
@@ -1224,6 +1225,8 @@ export default function CommunicationPage() {
                     Для этого диалога пока нет черновика ASI.
                   </div>
                 )}
+
+                {selected.channel === 'telegram' && <CabinetVoicePreview key={selected.reviewId} reviewId={selected.reviewId} />}
 
                 <label className="mt-4 block text-sm font-medium text-slate-800">
                   Ответ гостю

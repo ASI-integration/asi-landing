@@ -85,6 +85,19 @@ export async function getWorkspace(accountId: string, requiredPropertyId?: strin
   if (properties.error) throw new Error('operational_readiness_unavailable');
   const ownedProperties = (properties.data ?? []) as Array<{ id: unknown; name?: unknown; address_line?: unknown }>;
   const readinessPropertyIds = resolvePilotPropertyIds(accountId, onboarding.data, ownedProperties);
+  if(onboarding.data.rentalConnection?.step && onboarding.data.rentalConnection.step>=3){
+    const {data:additional,error}=await supabase.from('ru_rental_connection_drafts').select('slot,draft').eq('account_id',accountId);
+    if(error)throw new Error('operational_readiness_unavailable');
+    const ownedIds=new Set(ownedProperties.map(p=>String(p.id)));
+    for(const row of additional??[]){
+      const id=connectionPropertyId(accountId,String(row.slot));
+      if(!ownedIds.has(id)){
+        if(row.draft?.step===3)throw new Error('operational_readiness_unavailable');
+        continue;
+      }
+      if(!readinessPropertyIds.includes(id))readinessPropertyIds.push(id);
+    }
+  }
   if (requiredPropertyId && !readinessPropertyIds.includes(requiredPropertyId)) {
     throw new Error('operational_readiness_unavailable');
   }

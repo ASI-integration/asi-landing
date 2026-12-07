@@ -13,8 +13,10 @@ describe('channel-connections foundation', () => {
     expect(codes).toEqual([
       'realtycalendar',
       'bnovo',
+      'travelline',
       'sutochno',
       'yandex_travel',
+      'ostrovok',
       'ozon_travel',
       'avito',
       'cian',
@@ -30,7 +32,7 @@ describe('channel-connections foundation', () => {
     const snapshot = buildChannelConnectionsFoundationSnapshot('acc_test');
     expect(snapshot.accountId).toBe('acc_test');
     expect(snapshot.connections).toEqual([]);
-    expect(snapshot.providers.length).toBe(11);
+    expect(snapshot.providers.length).toBe(13);
   });
 
   it('builds neutral placeholder connection', () => {

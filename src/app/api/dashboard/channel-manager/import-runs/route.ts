@@ -49,6 +49,14 @@ export async function POST(req: Request): Promise<NextResponse> {
       }, { status: 400 });
     }
     const action = String(body.action ?? '');
+    if(action==='run_reviewed_rental_import'){
+      if(Object.keys(body).some(k=>!['action','propertyId','source','providerAccountRef','externalObjectId','snapshot'].includes(k)))
+        return NextResponse.json({ok:false,message:'invalid_import_fields'},{status:400});
+      const {runReviewedRentalImport}=await import('@/lib/rental-connect/reviewed-import');
+      const result=await runReviewedRentalImport({propertyId:String(body.propertyId??''),source:body.source,
+        providerAccountRef:body.providerAccountRef,externalObjectId:body.externalObjectId,snapshot:body.snapshot});
+      return NextResponse.json({ok:result.status!=='failed',...result},{status:result.status==='failed'?409:200});
+    }
     if (action === 'upload_manual_snapshot') {
       const result = await registerManualChannelSnapshot(String(body.connectionId ?? ''), body.snapshot as ManualChannelSnapshot, body.metadata as Record<string, unknown> | undefined);
       return NextResponse.json({ ok: true, ...result });

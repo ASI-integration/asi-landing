@@ -3,8 +3,10 @@ import type { ChannelManagerProvider, ChannelManagerProviderCode } from './types
 export const CHANNEL_MANAGER_PROVIDER_CODES: readonly ChannelManagerProviderCode[] = [
   'realtycalendar',
   'bnovo',
+  'travelline',
   'sutochno',
   'yandex_travel',
+  'ostrovok',
   'ozon_travel',
   'avito',
   'cian',
@@ -34,6 +36,14 @@ export const CHANNEL_MANAGER_PROVIDERS: readonly ChannelManagerProvider[] = [
       'Подключение через действующий менеджер каналов, чтобы не перестраивать рабочий процесс объекта с нуля.',
   },
   {
+    code: 'travelline',
+    displayName: 'TravelLine',
+    primaryMarket: 'ru',
+    availability: 'on_request',
+    kind: 'channel_manager',
+    description: 'Переход с действующего менеджера: сначала проверка доступа и сверка календарей. Не подключён автоматически.',
+  },
+  {
     code: 'sutochno',
     displayName: 'Суточно',
     primaryMarket: 'ru',
@@ -49,6 +59,14 @@ export const CHANNEL_MANAGER_PROVIDERS: readonly ChannelManagerProvider[] = [
     availability: 'planned',
     kind: 'ota_adapter',
     description: 'Планируем адаптер для бронирований и сверки данных. Сейчас это не live-интеграция.',
+  },
+  {
+    code: 'ostrovok',
+    displayName: 'Островок',
+    primaryMarket: 'ru',
+    availability: 'planned',
+    kind: 'ota_adapter',
+    description: 'Кандидат для партнёрской интеграции. Реальный доступ и синхронизация пока не подтверждены.',
   },
   {
     code: 'ozon_travel',

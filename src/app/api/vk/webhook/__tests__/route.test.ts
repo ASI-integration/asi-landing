@@ -11,6 +11,8 @@ describe('VK webhook route', () => {
     mockProcessMessage.mockClear();
     delete process.env.VK_CONFIRMATION_CODE;
     delete process.env.VK_CALLBACK_SECRET;
+    process.env.VK_GROUP_ID = '77';
+    process.env.ASI_VK_ACCOUNT_ID = '10000000-0000-4000-8000-000000000001';
   });
 
   it('returns VK confirmation code for confirmation callback', async () => {
@@ -67,7 +69,7 @@ describe('VK webhook route', () => {
             id: 91,
             conversation_message_id: 15,
             from_id: 112233,
-            peer_id: 2000000411,
+            peer_id: 112233,
             date: 1715158800,
             text: 'вафля?',
           },
@@ -82,13 +84,34 @@ describe('VK webhook route', () => {
     expect(res.status).toBe(200);
     expect(text).toBe('ok');
     expect(mockProcessMessage).toHaveBeenCalledTimes(1);
+    expect(mockProcessMessage.mock.calls[0][1]).toEqual({accountId:'10000000-0000-4000-8000-000000000001',authenticatedExternalRef:'112233'});
     expect(mockProcessMessage.mock.calls[0][0]).toEqual(
       expect.objectContaining({
         channel: 'vk',
         externalUserId: '112233',
-        chatId: '2000000411',
+        chatId: '112233',
         messageText: 'вафля?',
       }),
     );
+  });
+});
+
+describe('VK account boundary', () => {
+  it.each(['group','peer','missing-account','forged-secret','forged-body-account'])('does not trust %s', async mode => {
+    mockProcessMessage.mockClear();
+    process.env.VK_CALLBACK_SECRET='fixture-secret';
+    process.env.VK_GROUP_ID='77';
+    process.env.ASI_VK_ACCOUNT_ID='10000000-0000-4000-8000-000000000001';
+    if(mode==='missing-account') delete process.env.ASI_VK_ACCOUNT_ID;
+    const payload={type:'message_new',group_id:mode==='group'?78:77,secret:mode==='forged-secret'?'bad':'fixture-secret',
+      account_id:'20000000-0000-4000-8000-000000000002',object:{message:{id:1,from_id:112233,peer_id:mode==='peer'?2000000411:112233,date:1,text:'hello'}}};
+    const {POST}=await import('../route');
+    const res=await POST(new Request('http://localhost/api/vk/webhook',{method:'POST',body:JSON.stringify(payload)}));
+    if(mode==='forged-body-account'){
+      expect(mockProcessMessage).toHaveBeenCalledWith(expect.anything(),{accountId:'10000000-0000-4000-8000-000000000001',authenticatedExternalRef:'112233'});
+    } else {
+      expect(mockProcessMessage).not.toHaveBeenCalled();
+      expect([200,403]).toContain(res.status);
+    }
   });
 });

@@ -4,6 +4,8 @@ const getPilotLifecycle = vi.fn();
 const deriveReady = vi.fn();
 const startPilot = vi.fn();
 const completePilot = vi.fn();
+const generatePilotReport = vi.fn();
+const decidePilotContinuation = vi.fn();
 const hasCurrentRuLegalAcceptance = vi.fn();
 
 vi.mock('@/lib/crm/api-auth', () => ({
@@ -18,6 +20,9 @@ vi.mock('@/lib/ru-legal', () => ({
 vi.mock('@/lib/ru-commercial-pilot', () => ({
   beginSetup: vi.fn(),
   completePilot,
+  generatePilotReport,
+  decidePilotContinuation,
+  supabasePilotMetrics: vi.fn(),
   createSupabaseRuCommercialPilotStore: vi.fn(() => ({})),
   deriveReady,
   ensureApplication: vi.fn(),
@@ -47,6 +52,8 @@ beforeEach(() => {
   deriveReady.mockReset();
   startPilot.mockReset();
   completePilot.mockReset();
+  generatePilotReport.mockReset();
+  decidePilotContinuation.mockReset();
   hasCurrentRuLegalAcceptance.mockReset();
   hasCurrentRuLegalAcceptance.mockResolvedValue(true);
   getPilotLifecycle.mockResolvedValue({ ok: true, state: null });
@@ -103,5 +110,36 @@ describe('/api/dashboard/ru-commercial-pilot', () => {
     }));
     expect(res.status).toBe(404);
     expect(startPilot).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('report and decision authorization', () => {
+  it('generates report from the canonical account and ignores client metrics', async () => {
+    generatePilotReport.mockResolvedValue({ ok: true, changed: true, state: { accountId:'account-A',propertyId:'property-A',status:'report_ready',timestamps:{} } });
+    const { POST } = await import('../route');
+    const res = await POST(new Request('http://local/api/dashboard/ru-commercial-pilot', {
+      method:'POST', body:JSON.stringify({ action:'generate_report',propertyId:'property-A',metrics:{ bookingRecordsCreated:999 } }),
+    }));
+    expect(res.status).toBe(200);
+    expect(generatePilotReport).toHaveBeenCalledWith(expect.anything(),'account-A','property-A');
+  });
+  it('does not allow a forged entitlement in the continuation request', async () => {
+    decidePilotContinuation.mockResolvedValue({ ok:false, reason:'continuation_entitlement_unverified' });
+    const { POST } = await import('../route');
+    const res = await POST(new Request('http://local/api/dashboard/ru-commercial-pilot', {
+      method:'POST', body:JSON.stringify({ action:'continue_pilot',propertyId:'property-A',entitlementVerified:true }),
+    }));
+    expect(res.status).toBe(409);
+    expect(decidePilotContinuation).toHaveBeenCalledWith(expect.objectContaining({hasContinuationEntitlement:expect.any(Function)}),'account-A','property-A','continued');
+  });
+  it('preserves the legal acceptance gate for report decisions', async () => {
+    hasCurrentRuLegalAcceptance.mockResolvedValue(false);
+    const { POST } = await import('../route');
+    const res = await POST(new Request('http://local/api/dashboard/ru-commercial-pilot', {
+      method:'POST', body:JSON.stringify({ action:'continue_pilot',propertyId:'property-A' }),
+    }));
+    expect(res.status).toBe(428);
+    expect(decidePilotContinuation).not.toHaveBeenCalled();
   });
 });

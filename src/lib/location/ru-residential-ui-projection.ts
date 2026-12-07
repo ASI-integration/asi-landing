@@ -6,6 +6,16 @@
 import type { LocationDecision, LocationEvidenceItem } from './location-decision-contract';
 import { formatDistanceRu } from './location-decision-rules';
 import { isCityLevelStrategicAnchor } from './location-evidence-anchor';
+import { resolveVziV2Public } from './location-score-public';
+import type { LocationAnalysis } from './types';
+
+/** Same immutable label and explanation consumed by saved reports and PDF. */
+export function resolveRuResidentialVziProjection(
+  analysis?: Partial<LocationAnalysis> | null,
+  decision?: LocationDecision | null,
+) {
+  return resolveVziV2Public(analysis, decision);
+}
 
 export const RU_RESIDENTIAL_NEUTRAL_EVIDENCE_LINE_RU =
   'Подтверждённых сильных магнитов в кратком отчёте не найдено.';

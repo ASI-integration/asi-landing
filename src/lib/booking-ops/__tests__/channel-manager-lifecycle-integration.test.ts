@@ -116,6 +116,38 @@ describe('ASI Channel Manager lifecycle integration (offline)', () => {
     expect(cm.getCommunicationDrafts('move').filter((item) => item.eventType === 'reservation.created')).toHaveLength(1);
   });
 
+  it('invalidates confirmed readiness when dates move, preserving the calendar and one task key', () => {
+    const cm = integration();
+    cm.applyChannelEvent(booking({ externalBookingId: 'approved-move', op: 'created', channel: 'avito' }));
+    const first = cm.confirmCleaning('approved-move', 'cleaner-1');
+    const taskId = first.id;
+    const moved = cm.applyChannelEvent(booking({ externalBookingId: 'approved-move', op: 'updated',
+      channel: 'avito', checkInDate: '2026-12-13', checkOutDate: '2026-12-15', status: 'modified' }));
+    expect(moved.accepted).toBe(true);
+    expect(cm.circuit.getAvailability(PROPERTY, '2026-12-10')).toBe('open');
+    expect(cm.circuit.getAvailability(PROPERTY, '2026-12-13')).toBe('booked');
+    expect(cm.getHousekeeping('approved-move')).toMatchObject({ id: taskId, confirmedReady: false });
+    expect(cm.getLifecycleGates('approved-move').find(gate => gate.gateKey === 'property_ready')?.status).not.toBe('completed');
+    expect(cm.attemptCheckin('approved-move').allowed).toBe(false);
+    cm.confirmCleaning('approved-move', 'cleaner-1');
+    expect(cm.attemptCheckin('approved-move').allowed).toBe(true);
+  });
+
+  it('never grants access after cancellation and reopens readiness only on a valid restore', () => {
+    const cm = integration();
+    cm.applyChannelEvent(booking({ externalBookingId: 'approved-cancel', op: 'created', channel: 'sutochno' }));
+    cm.confirmCleaning('approved-cancel', 'cleaner-1');
+    expect(cm.applyChannelEvent(booking({ externalBookingId: 'approved-cancel', op: 'cancelled', channel: 'sutochno' })).accepted).toBe(true);
+    expect(cm.circuit.getAvailability(PROPERTY, '2026-12-10')).toBe('open');
+    expect(cm.attemptCheckin('approved-cancel')).toMatchObject({ allowed: false, lock: { granted: false }, communication: null });
+    expect(() => cm.confirmCleaning('approved-cancel', 'cleaner-1')).toThrow('booking_cancelled');
+    expect(cm.applyChannelEvent(booking({ externalBookingId: 'approved-cancel', op: 'restored', channel: 'sutochno', status: 'restored' })).accepted).toBe(true);
+    expect(cm.getHousekeeping('approved-cancel')?.confirmedReady).toBe(false);
+    expect(cm.getLifecycleGates('approved-cancel').find(gate => gate.gateKey === 'booking_closed')?.status).toBe('pending');
+    expect(cm.attemptCheckin('approved-cancel').allowed).toBe(false);
+    expect(cm.getSentCount()).toBe(0);
+  });
+
   it('does not treat the property as ready without confirmed cleaning and offers alternative placement', () => {
     const cm = integration();
     cm.applyChannelEvent(booking({ externalBookingId: 'unready', op: 'created' }));

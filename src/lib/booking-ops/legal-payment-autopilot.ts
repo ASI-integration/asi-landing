@@ -435,7 +435,7 @@ async function upsertDeposit(
   const existing = await latestDeposit(bookingId);
   if (expectedScope) await requireBookingOpsRecordScope(bookingId, expectedScope);
   const now = new Date().toISOString();
-  await supabase
+  const { error } = await supabase
     .from('booking_deposits')
     .upsert({
       id: existing?.id ?? randomUUID(),
@@ -453,6 +453,7 @@ async function upsertDeposit(
       created_at: existing?.createdAt ?? now,
       updated_at: now,
     }, { onConflict: 'booking_id,provider' });
+  if (error) throw new Error('booking_deposit_persistence_failed');
 }
 
 async function upsertMvdReport(
@@ -961,23 +962,11 @@ export async function recomputePreCheckinReadiness(
   const record = await ensureBookingRecord(id, expectedScope);
   if (!record) throw new Error('booking_not_found');
   const status = await getLegalPaymentStatus(record.id, expectedScope);
-  const gates = status.lifecycle?.gates ?? [];
-  const required = [
-    'documents_verified',
-    'contract_signed',
-    'deposit_received',
-    'mvd_report_submitted',
-  ];
-  const completeOrSkipped = required.every((gateKey) => {
-    const gate = gates.find((item) => item.gateKey === gateKey);
-    return gate?.status === 'completed' || gate?.status === 'skipped';
-  });
-  if (completeOrSkipped && status.blockers.length === 0) {
+  // The legal module owns document, contract, deposit and MVD gates.
+  // Physical readiness (cleaning, linen, inspection and final approval)
+  // is independently computed by physical-readiness-execution.
+  if (status.blockers.length > 0) {
     if (expectedScope) await requireBookingOpsRecordScope(record.id, expectedScope);
-    await completeGate(id, 'property_ready', { legalPaymentReady: true }, expectedScope);
-  } else if (status.blockers.length > 0) {
-    if (expectedScope) await requireBookingOpsRecordScope(record.id, expectedScope);
-    await markGateInProgress(id, 'property_ready', { legalPaymentReady: false }, expectedScope);
     const refreshedRecord = await ensureBookingRecord(id, expectedScope);
     if (refreshedRecord) {
       await createOrUpdateCommunication({

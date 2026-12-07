@@ -1,11 +1,86 @@
 import type { LocationDecision } from './location-decision-contract';
 import type { LocationAnalysis, ScoreBand } from './types';
+import type { VziV2Result, VziV2Completeness } from './vzi-v2-core.mjs';
 import {
   inferPublicScoreConfidence,
   publicScoreLabelRuForConfidence,
   publicScoreNumericRange,
   type PublicScoreConfidence,
 } from './location-evidence-anchor';
+
+/** VZI is a separate overnight-demand index, not the legacy investment suitability score. */
+export interface VziV2PublicPresentation {
+  status: 'published' | 'interval' | 'insufficient_data';
+  score: number | null;
+  interval: { low: number; high: number } | null;
+  labelRu: string;
+  explanationRu: string;
+}
+
+export function unavailableVziV2Public(): VziV2PublicPresentation {
+  return {
+    status: 'insufficient_data',
+    score: null,
+    interval: null,
+    labelRu: 'ВЗИ: недостаточно данных',
+    explanationRu: 'Недостаточно подтверждённых данных о спросе на ночёвки. Это не означает, что спрос отсутствует.',
+  };
+}
+
+export function projectVziV2Public(result: VziV2Result, incomplete = false): VziV2PublicPresentation {
+  const valid = (value: number | null | undefined): value is number =>
+    typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100;
+  const interval = result.vziInterval;
+  const insufficient = incomplete || result.status === 'insufficient_data' || !valid(result.vzi)
+    || (result.status === 'interval' && (!interval || !valid(interval.low) || !valid(interval.high) || interval.low > interval.high));
+  if (insufficient) return unavailableVziV2Public();
+  const ranged = result.status === 'interval';
+  const labelRu = ranged ? `ВЗИ: ${interval!.low}–${interval!.high} из 100 (предварительно)` : `ВЗИ: ${result.vzi} из 100 (предварительно)`;
+  const explanationRu = [
+    'Индекс устойчивого спроса на ночёвки учитывает деловые, регулярные и необходимые поездки; метро не повышает ВЗИ.',
+    `Модельный вклад сезонности: ${result.seasonal.index} из 100, отдельно от ВЗИ.`,
+    'Это оценка по геоданным, а не измеренная загрузка или гарантированный доход.',
+  ].join(' ');
+  return {
+    status: ranged ? 'interval' : 'published',
+    score: ranged ? null : result.vzi,
+    interval: ranged ? { ...interval! } : null,
+    labelRu,
+    explanationRu,
+  };
+}
+
+/** One map source is partial coverage. Client coordinates alone are not verified geocoding. */
+export function vziV2MapCompleteness(args: {
+  elementsCount: number; hadProviderFailure: boolean; usedFallbackQuery?: boolean; verifiedAddress?: boolean;
+}): VziV2Completeness {
+  return {
+    sources: args.elementsCount > 0 && !args.hadProviderFailure && !args.usedFallbackQuery ? 0.5 : 0,
+    allowlist: 0,
+    geocode: args.verifiedAddress ? 1 : 0.5,
+  };
+}
+
+/** Remove raw research diagnostics from public responses and keep only the canonical projection. */
+export function withPublicVziV2(analysis: LocationAnalysis): LocationAnalysis {
+  const { vziV2, ...safe } = analysis;
+  return { ...safe, vziV2Public: vziV2 ? projectVziV2Public(vziV2) : unavailableVziV2Public() };
+}
+
+export function resolveVziV2Public(
+  analysis?: Partial<LocationAnalysis> | null,
+  decision?: LocationDecision | null,
+): VziV2PublicPresentation | null {
+  const incomplete = Boolean(analysis?.analysisIntegrity?.analysisIncomplete
+    || analysis?.analysisIntegrity?.scoreBlockedDueToIncompleteData
+    || decision?.dataIntegrity?.analysisIncomplete
+    || decision?.dataIntegrity?.scoreBlockedDueToIncompleteData);
+  const projected = decision?.vziV2Public ?? analysis?.vziV2Public
+    ?? (analysis?.vziV2 ? projectVziV2Public(analysis.vziV2, incomplete) : null);
+  if (!projected) return null;
+  if (incomplete && projected.status !== 'insufficient_data') return unavailableVziV2Public();
+  return projected;
+}
 
 /** Single public headline number: frozen trace outcome wired to `locationScore.location_score` when trace exists. */
 export function publicLocationScore(analysis: LocationAnalysis): number {
@@ -62,6 +137,13 @@ export function publicScorePresentationFromDecision(
   scoreOverride?: number | null,
 ): PublicScoreRange | null {
   if (!decision) return publicScoreRange(scoreOverride ?? null);
+  const vzi = resolveVziV2Public(null, decision);
+  if (vzi) return {
+    low: vzi.interval?.low ?? vzi.score ?? 0,
+    high: vzi.interval?.high ?? vzi.score ?? 0,
+    label: '',
+    labelRu: vzi.labelRu,
+  };
   const summary = decision.publicSummary;
   if (summary?.publicScoreLabelRu) {
     return {

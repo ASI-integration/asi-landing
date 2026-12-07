@@ -51,6 +51,11 @@ export async function ingestAvitoSnapshotIntoCircuit(input: {
   ownerMode?: OwnerAuthorityMode;
 }): Promise<AvitoIngestResult> {
   void input.ownerMode;
+  if (input.adapter.asiAccountId !== input.circuit.accountId) {
+    throw Object.assign(new Error('Avito adapter/circuit account mismatch'), {
+      code: 'account_scope_mismatch', statusCode: 403,
+    });
+  }
   const properties = await input.adapter.listExternalProperties();
   const unmatchedListings = input.adapter.unmatchedListings(properties).map((item) => item.externalObjectId);
   const bookings = await input.adapter.fetchInitialBookingSnapshot();
@@ -58,8 +63,9 @@ export async function ingestAvitoSnapshotIntoCircuit(input: {
 
   for (const booking of bookings) {
     const propertyId = booking.externalObjectId
-      ? input.adapter.matchedPropertyId(booking.externalObjectId) ?? input.circuit.propertyId
-      : input.circuit.propertyId;
+      ? input.adapter.matchedPropertyId(booking.externalObjectId)
+      : undefined;
+    if (!propertyId) continue;
     const event = toEvent(booking, propertyId);
     const result = input.lifecycle
       ? input.lifecycle.applyChannelEvent(event)

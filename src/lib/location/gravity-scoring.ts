@@ -26,8 +26,10 @@ import { classifyElement } from './overpass-classify';
 import { computeHeatmap } from './heatmap';
 import { generateConclusion } from './explanation';
 import { computeFootTrafficLayer, emptyFootTrafficSummary, type FootTrafficHeatmapFactors } from './foot-traffic';
-import { buildLocationScoreOutput, withAdjustedLocationScoreHeadline } from './location-score';
-import { scoreBandFromPublicScore } from './location-score-public';
+import { buildLocationScoreOutput, withAdjustedLocationScoreHeadline, scoreVziV2 } from './location-score';
+import { classifyLevel1Magnet } from './level1-magnet-taxonomy';
+import type { VziV2Completeness, VziV2Object } from './vzi-v2-core.mjs';
+import { scoreBandFromPublicScore, vziV2MapCompleteness, withPublicVziV2 } from './location-score-public';
 import { computeNeighborhoodEnvironmentCommercialModifier } from './neighborhood-environment-commercial-modifier';
 import { computeTerritorialScoringModifier } from './territorial-scoring-modifier';
 import { buildTerritorialScoringSignalsForAnalysis } from './territorial-scoring-bridge';
@@ -63,7 +65,95 @@ export type BuildAnalysisOptions = {
   spatialFoundation?: boolean;
   /** Optional audit metadata — never affects scoring math */
   inputAddress?: string;
+  /** Explicit internal opt-in. Completeness must come from the caller's observed source coverage. */
+  vziV2?: VziV2Completeness;
 };
+
+/** Reuse the current category taxonomy; never turn local accessibility into overnight demand. */
+export function vziV2ObjectFromMagnet(
+  m: Pick<MagnetItem, 'categoryId' | 'subType' | 'name' | 'distance'>,
+  tags: Record<string, string> = {},
+): VziV2Object | null {
+  const sub = m.subType ?? '';
+  if (m.categoryId === 'metro' || sub === 'metro_hub' || tags.station === 'subway' || tags.railway === 'subway_entrance') return null;
+  const level1 = classifyLevel1Magnet(m);
+  let category: string | null = null;
+  if (tags.natural === 'beach') category = 'beach_coast';
+  else if (tags.amenity === 'prison') category = 'correctional';
+  else if (m.categoryId === 'airport' || (m.categoryId === 'strategicTransportHub' && sub === 'airport')) {
+    if (tags.aeroway !== 'terminal' && tags.aerodrome !== 'military' && tags.aerodrome !== 'private') category = 'airport';
+  } else if (m.categoryId === 'railway_station' || m.categoryId === 'strategicTransportHub') {
+    if (sub === 'port' || sub === 'river_port') {
+      // Only confirmed passenger terminals receive the passenger coefficient.
+      category = tags.amenity === 'ferry_terminal' || tags.ferry === 'yes' || tags.harbour === 'passenger'
+        ? 'port_passenger' : 'port_cargo';
+    } else if (tags.amenity === 'bus_station' || sub === 'bus_station') category = 'bus_station';
+    else if (sub !== 'halt' && (m.categoryId === 'railway_station' || sub === 'railway_station')) category = 'railway_major';
+  } else if (m.categoryId === 'hospital' || m.categoryId === 'specializedMedicalAnchor') {
+    category = level1.entityType === 'federal_medical_center' ? 'medical_federal'
+      : m.categoryId === 'specializedMedicalAnchor' || qualifiesSpecializedMedicalAnchor(tags)
+        ? 'medical_regional' : 'medical_local';
+  } else if (m.categoryId === 'business') {
+    if (sub === 'factory' && (tags.name || !['Factory', 'Production', 'Завод', 'Производство'].includes(m.name))) category = 'industrial_major';
+    else if (sub === 'office' && level1.entityType === 'major_business_center') category = 'business_cbd';
+  } else if (m.categoryId === 'civic' && level1.entityType === 'court_government_cluster') category = 'gov_admin_cluster';
+  else if (m.categoryId === 'convention') category = 'expo';
+  else if (m.categoryId === 'university') category = 'university_federal';
+  else if (m.categoryId === 'shopping_major' && level1.isLevel1) category = 'retail_destination';
+  else if (m.categoryId === 'stadium' && sub !== 'sports_centre') category = 'venue_arena';
+  else if (m.categoryId === 'attraction') {
+    category = tags['heritage:operator'] === 'whc' ? 'attraction_unesco'
+      : level1.isLevel1 ? 'attraction_federal' : 'attraction_local';
+  }
+  // Unknown scale/significance are the prototype's neutral 1, never invented empirical evidence.
+  return category ? { name: m.name, category, d_geo: m.distance } : null;
+}
+
+/** Use the raw candidate set, before V1 distance filters or display limits. */
+export function vziV2ObjectsFromOsm(elements: OSMElement[], lat: number, lon: number): VziV2Object[] {
+  const candidates: Array<{ object: VziV2Object; lat: number; lon: number; key: string }> = [];
+  const seen = new Set<string>();
+  for (const element of elements) {
+    const elLat = element.lat ?? element.center?.lat;
+    const elLon = element.lon ?? element.center?.lon;
+    if (elLat == null || elLon == null || !Number.isFinite(elLat) || !Number.isFinite(elLon)) continue;
+    const tags = element.tags ?? {};
+    const classified = classifyElement(element);
+    if (!classified && tags.natural !== 'beach' && tags.amenity !== 'prison') continue;
+    const distance = haversineMeters(lat, lon, elLat, elLon);
+    const object = vziV2ObjectFromMagnet({
+      categoryId: classified?.categoryId ?? '',
+      subType: classified?.subType,
+      name: tags.name ?? classified?.name ?? tags.natural ?? tags.amenity ?? '',
+      distance,
+    }, tags);
+    if (!object) continue;
+    const id = element.type + '/' + element.id;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    object.id = id;
+    const name = (tags.name ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+    const key = tags.wikidata ? 'wikidata:' + tags.wikidata
+      : object.category === 'airport' && tags.iata ? 'iata:' + tags.iata
+        : name ? object.category + ':' + name : '';
+    candidates.push({ object, lat: elLat, lon: elLon, key });
+  }
+  candidates.sort((a, b) => a.object.d_geo - b.object.d_geo || (a.object.id ?? '').localeCompare(b.object.id ?? ''));
+  const unique: typeof candidates = [];
+  const byKey = new Map<string, typeof candidates>();
+  for (const candidate of candidates) {
+    const prior = candidate.key ? byKey.get(candidate.key) ?? [] : [];
+    if (prior.some(item => candidate.key.startsWith('wikidata:') || candidate.key.startsWith('iata:') ||
+       haversineMeters(item.lat, item.lon, candidate.lat, candidate.lon) < 200)) continue;
+    unique.push(candidate);
+    if (candidate.key) {
+      prior.push(candidate);
+      byKey.set(candidate.key, prior);
+    }
+  }
+  return unique.map(row => row.object);
+}
+
 
 // ── Business subType weight adjustments ──────────────────────────────────────
 // Generic/unnamed offices, industrial landuse, and commercial zones score
@@ -918,6 +1008,7 @@ export function buildAnalysis(
   const strategicTransportHubMagnets = magnets.filter(m => m.categoryId === 'strategicTransportHub');
 
   const baseAnalysis = {
+    ...(options?.vziV2 ? { vziV2: scoreVziV2(vziV2ObjectsFromOsm(elements, lat, lon), options.vziV2) } : {}),
     evergreenIndex,
     scoreBand,
     locationScore: locationScoreFinal,
@@ -949,4 +1040,18 @@ export function buildAnalysis(
     ...baseAnalysis,
     residentialAnalysis: buildResidentialAnalysis(baseAnalysis),
   };
+}
+
+
+/** RU report entry: one map source without independent coverage proof cannot publish a point estimate.
+ * Use the same V2 model as the offline replay; keep V1 commercial suitability separate.
+ */
+export function buildRuVziV2Analysis(
+  elements: OSMElement[],
+  lat: number,
+  lon: number,
+  options: BuildAnalysisOptions & { hadProviderFailure: boolean; usedFallbackQuery?: boolean; verifiedAddress?: boolean },
+): LocationAnalysis {
+  const completeness = vziV2MapCompleteness({ elementsCount: elements.length, ...options });
+  return withPublicVziV2(buildAnalysis(elements, lat, lon, { ...options, vziV2: completeness }));
 }

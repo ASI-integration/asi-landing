@@ -228,6 +228,7 @@ export class AsiLiveCoreOfflineCircuit {
   private disconnected = false;
   private queuedEvents: CircuitBookingEvent[] = [];
   private cutover: CutoverPhase = 'idle';
+  private cleanBookingComparison: string | null = null;
   private ownerMode: OwnerAuthorityMode = 'green';
   private confirmedActions = new Set<string>();
   private outboundWrites = 0;
@@ -537,7 +538,15 @@ export class AsiLiveCoreOfflineCircuit {
     for (const diff of diffs) {
       this.note('dual_run_diff', `Расхождение ${diff.externalBookingId}.${diff.field}.`);
     }
+    this.cleanBookingComparison = diffs.length === 0 && this.cutover === 'dual_run'
+      ? this.bookingComparisonFingerprint() : null;
     return { diffs, wroteOutbound: false, journaled: diffs.length };
+  }
+
+  private bookingComparisonFingerprint(): string {
+    return createHash('sha256').update(JSON.stringify(this.getBookings()
+      .map(b => [b.externalBookingId,b.propertyId,b.channel,b.status,b.checkInDate,b.checkOutDate])
+      .sort((a,b) => String(a[0]).localeCompare(String(b[0]))))).digest('hex');
   }
 
   importFromExternalCm(bookings: CircuitBooking[]): void {
@@ -552,19 +561,21 @@ export class AsiLiveCoreOfflineCircuit {
     if (this.cutover !== 'imported' && this.cutover !== 'reconciled' && this.cutover !== 'rolled_back') {
       throw new Error('dual_run_requires_import');
     }
+    this.cleanBookingComparison = null;
     this.cutover = 'dual_run';
     this.note('cutover_dual_run', 'Dual-run: ASI читает, наружу не пишет.');
   }
 
   acceptEquivalence(): void {
     if (this.cutover !== 'dual_run') throw new Error('accept_requires_dual_run');
+    if (!this.cleanBookingComparison || this.cleanBookingComparison !== this.bookingComparisonFingerprint()) throw new Error('clean_comparison_required');
     this.cutover = 'accepted';
     this.note('cutover_accepted', 'Эквивалентность dual-run принята владельцем.');
   }
 
   disableExternalCm(): { ok: boolean; code?: string } {
     const decision = decideOwnerAction(this.ownerMode, 'disable_external');
-    if (this.cutover !== 'accepted') {
+    if (this.cutover !== 'accepted' || !this.cleanBookingComparison || this.cleanBookingComparison !== this.bookingComparisonFingerprint()) {
       this.note('cutover_blocked', 'Отключение внешнего МК до приёмки запрещено.');
       return { ok: false, code: 'acceptance_required' };
     }
@@ -577,6 +588,7 @@ export class AsiLiveCoreOfflineCircuit {
   }
 
   rollbackCutover(): void {
+    this.cleanBookingComparison = null;
     this.cutover = 'rolled_back';
     this.note('cutover_rollback', 'Откат: внешний МК снова источник, ASI write остаётся выключенным.');
   }

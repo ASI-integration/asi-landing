@@ -2,9 +2,12 @@ import { NextResponse } from 'next/server';
 import { requireCrmOperatorSession, requireOpsAdminSession } from '@/lib/crm/api-auth';
 import { isOpsAdminEmail } from '@/lib/crm/access';
 import { supabase } from '@/lib/supabase';
+import { hasUnifiedSubscriptionEntitlement } from '@/lib/ru-commercial-pilot/unified-subscription';
 import {
   beginSetup,
   completePilot,
+  generatePilotReport,
+  decidePilotContinuation,
   createSupabaseRuCommercialPilotStore,
   deriveReady,
   ensureApplication,
@@ -12,6 +15,7 @@ import {
   startPilot,
   supabaseOwnsProperty,
   supabaseReadinessProbe,
+  supabasePilotMetrics,
   type RuCommercialPilotServiceDeps,
   type RuCommercialPilotState,
 } from '@/lib/ru-commercial-pilot';
@@ -25,6 +29,8 @@ function deps(): RuCommercialPilotServiceDeps {
     store: createSupabaseRuCommercialPilotStore(),
     isReadinessSatisfied: supabaseReadinessProbe,
     ownsProperty: supabaseOwnsProperty,
+    readPilotMetrics: supabasePilotMetrics,
+    hasContinuationEntitlement: hasUnifiedSubscriptionEntitlement,
   };
 }
 
@@ -44,6 +50,7 @@ function serializeState(state: RuCommercialPilotState | null) {
     accountId: state.accountId,
     propertyId: state.propertyId,
     status: state.status,
+    report: state.report ?? null,
     timestamps: {
       setupStartedAt: state.timestamps.setupStartedAt?.toISOString() ?? null,
       readyAt: state.timestamps.readyAt?.toISOString() ?? null,
@@ -87,7 +94,10 @@ type Action =
   | 'begin_setup'
   | 'derive_ready'
   | 'start_pilot'
-  | 'complete_pilot';
+  | 'complete_pilot'
+  | 'generate_report'
+  | 'continue_pilot'
+  | 'stop_pilot';
 
 export async function POST(req: Request): Promise<NextResponse> {
   const auth = await requireOpsAdminSession();
@@ -139,6 +149,15 @@ export async function POST(req: Request): Promise<NextResponse> {
       break;
     case 'complete_pilot':
       result = await completePilot(d, accountId, propertyId);
+      break;
+    case 'generate_report':
+      result = await generatePilotReport(d, accountId, propertyId);
+      break;
+    case 'continue_pilot':
+      result = await decidePilotContinuation(d, accountId, propertyId, 'continued');
+      break;
+    case 'stop_pilot':
+      result = await decidePilotContinuation(d, accountId, propertyId, 'stopped');
       break;
     default:
       return NextResponse.json({ ok: false, message: 'Unknown action.' }, { status: 400 });

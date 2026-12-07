@@ -509,3 +509,42 @@ describe('Channel Manager dashboard API auth', () => {
     expect(responses.map((response) => response.status)).toEqual([401, 401, 401, 401, 401, 401, 401, 401]);
   });
 });
+
+
+describe('CM-03 independent source connections',()=>{
+ it('keeps three OTA identities and their imports separate on one property',async()=>{
+   const sources=['avito','sutochno','yandex_travel'];
+   const cs=await Promise.all(sources.map(cm02SourceId=>initializeChannelManagerConnection(PROPERTY_ID,'other',{cm02SourceId,accountId:'acct-access-import'})));
+   expect(new Set(cs.map(c=>c.id)).size).toBe(3);
+   expect(cs.map(c=>c.sourceId)).toEqual(sources);
+   for(const c of cs){
+     await importChannelObjects(c.id,[{external_object_id:'same',title:'Fixture'}]);
+     await importChannelBookings(c.id,[{external_booking_id:'same',external_object_id:'same',status:'confirmed'}]);
+     await importChannelCalendar(c.id,[{external_object_id:'same',date:'2026-12-10',availability_status:'blocked',price_amount:5000,currency:'RUB'}]);
+   }
+   for(const table of ['booking_channel_imported_objects','booking_channel_imported_bookings','booking_channel_calendar_snapshots']){
+     expect(rows(table)).toHaveLength(3);expect(new Set(rows(table).map(r=>r.connection_id)).size).toBe(3);
+   }
+   expect((await initializeChannelManagerConnection(PROPERTY_ID,'other',{cm02SourceId:'avito'})).id).toBe(cs[0].id);
+   await expect(initializeChannelManagerConnection(PROPERTY_ID,'other',{cm02SourceId:'fake'})).rejects.toThrow('channel_source_invalid');
+ });
+});
+
+
+describe('CM-03 duplicate candidates cannot become authoritative on retry',()=>{
+ it('keeps possible duplicate status across repeated reconciliation, rejects foreign pointer',async()=>{
+   const c=await initializeChannelManagerConnection(PROPERTY_ID,'other',{cm02SourceId:'avito',accountId:'acct-access-import'});
+   await importChannelBookings(c.id,[{external_booking_id:'avito:b',external_object_id:'avito:o',checkin_date:'2026-12-10',checkout_date:'2026-12-12',status:'confirmed'}]);
+   const candidate=rows('booking_channel_imported_bookings')[0];
+   rows('booking_ops_records').push({id:'candidate-booking',account_id:'acct-access-import',property_id:'prop-a',booking_id:'other:b'});
+   candidate.matched_booking_id='candidate-booking';candidate.match_status='possible_duplicate';
+   for(let i=0;i<2;i++){
+     expect(await reconcileImportedBookings(c.id)).toMatchObject({matched:0,possibleDuplicates:1});
+     expect(candidate.match_status).toBe('possible_duplicate');
+   }
+   rows('booking_ops_records')[0].account_id='foreign';
+   const denied=await reconcileImportedBookings(c.id);
+   expect(denied.blockers).toEqual([expect.objectContaining({type:'account_scope_mismatch'})]);
+   expect(candidate.matched_booking_id).toBeNull();
+ });
+});

@@ -284,7 +284,7 @@ export async function runLlmSafeDomainLayer(input: {
   }
 }
 
-function validateLlmSafeDomainDecision(
+export function validateLlmSafeDomainDecision(
   raw: unknown,
 ): { ok: true; decision: LlmSafeDomainDecision } | { ok: false; reason: Exclude<LlmSafeDomainLayerResult, { applied: true }>['reason'] } {
   if (!raw || typeof raw !== 'object') return { ok: false, reason: 'invalid_json' };

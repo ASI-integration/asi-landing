@@ -50,11 +50,31 @@ export type RuCommercialPilotTimestamps = {
   continuationDecidedAt: Date | null;
 };
 
+export type RuCommercialPilotMetrics = {
+  bookingRecordsCreated: number;
+  guestConversationsCreated: number;
+  guestUserTurns: number;
+  guestAssistantTurns: number;
+  guestOperatorTurns: number;
+};
+
+export type RuCommercialPilotReport = {
+  version: 1;
+  accountId: string;
+  propertyId: string;
+  windowStart: string;
+  windowEnd: string;
+  generatedAt: string;
+  coverage: 'canonical_records_created_during_pilot';
+  metrics: RuCommercialPilotMetrics;
+};
+
 export type RuCommercialPilotState = {
   accountId: string;
   propertyId: string;
   status: RuCommercialPilotStatus;
   timestamps: RuCommercialPilotTimestamps;
+  report?: RuCommercialPilotReport;
 };
 
 export type RuCommercialPilotTransitionResult =
@@ -263,4 +283,81 @@ export function applyCompletePilot(
       },
     },
   };
+}
+
+
+/** The canonical completed window is exactly 14 UTC days; no caller dates. */
+export function completedPilotWindow(state: RuCommercialPilotState): { start: string; end: string } | null {
+  const { readyAt, pilotStartedAt, pilotEndsAt, pilotCompletedAt } = state.timestamps;
+  if (!readyAt || !pilotStartedAt || !pilotEndsAt || !pilotCompletedAt
+      || ![readyAt,pilotStartedAt,pilotEndsAt,pilotCompletedAt].every(d => Number.isFinite(d.getTime()))
+      || readyAt > pilotStartedAt || pilotCompletedAt < pilotEndsAt
+      || derivePilotWindow(pilotStartedAt).pilotEndsAt.getTime() !== pilotEndsAt.getTime()) return null;
+  return { start: pilotStartedAt.toISOString(), end: pilotEndsAt.toISOString() };
+}
+
+const REPORT_METRICS = ['bookingRecordsCreated','guestConversationsCreated','guestUserTurns','guestAssistantTurns','guestOperatorTurns'] as const;
+
+function validMetrics(value: unknown): value is RuCommercialPilotMetrics {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const row = value as Record<string, unknown>;
+  return REPORT_METRICS.every(key => typeof row[key] === 'number' && Number.isSafeInteger(row[key]) && Number(row[key]) >= 0);
+}
+
+/** Persisted report must refer to the same account, property and exact window. */
+export function isPilotReportForState(state: RuCommercialPilotState, value: unknown): value is RuCommercialPilotReport {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const r = value as Partial<RuCommercialPilotReport>;
+  const window = completedPilotWindow(state);
+  const completed = state.timestamps.pilotCompletedAt;
+  const reportAt = state.timestamps.reportReadyAt;
+  return Boolean(window && completed && reportAt && r.version === 1
+    && r.accountId === state.accountId && r.propertyId === state.propertyId
+    && r.windowStart === window.start && r.windowEnd === window.end
+    && r.generatedAt === reportAt.toISOString() && reportAt >= completed
+    && r.coverage === 'canonical_records_created_during_pilot' && validMetrics(r.metrics));
+}
+
+export function applyReportReady(
+  state: RuCommercialPilotState, metrics: RuCommercialPilotMetrics | null, now: Date,
+): RuCommercialPilotTransitionResult {
+  if (state.status === 'report_ready' || state.status === 'continued' || state.status === 'stopped') {
+    return isPilotReportForState(state, state.report)
+      ? { ok: true, state, changed: false } : { ok: false, reason: 'pilot_report_missing_or_invalid' };
+  }
+  if (state.status !== 'pilot_completed') return { ok: false, reason: 'pilot_not_completed' };
+  const window = completedPilotWindow(state);
+  const completed = state.timestamps.pilotCompletedAt;
+  if (!window || !completed || !Number.isFinite(now.getTime()) || now < completed)
+    return { ok: false, reason: 'pilot_window_invalid' };
+  if (!validMetrics(metrics)) return { ok: false, reason: 'pilot_report_metrics_unavailable' };
+  const report: RuCommercialPilotReport = {
+    version: 1, accountId: state.accountId, propertyId: state.propertyId,
+    windowStart: window.start, windowEnd: window.end, generatedAt: now.toISOString(),
+    coverage: 'canonical_records_created_during_pilot',
+    metrics: {
+      bookingRecordsCreated: metrics.bookingRecordsCreated,
+      guestConversationsCreated: metrics.guestConversationsCreated,
+      guestUserTurns: metrics.guestUserTurns,
+      guestAssistantTurns: metrics.guestAssistantTurns,
+      guestOperatorTurns: metrics.guestOperatorTurns,
+    },
+  };
+  return { ok: true, changed: true, state: { ...state, status: 'report_ready', report,
+    timestamps: { ...state.timestamps, reportReadyAt: now } } };
+}
+
+/** A decision is not billing: never create payments or activate subscriptions here. */
+export function applyContinuationDecision(
+  state: RuCommercialPilotState, decision: 'continued' | 'stopped', entitlementVerified: boolean, now: Date,
+): RuCommercialPilotTransitionResult {
+  if (state.status === decision && isPilotReportForState(state, state.report)
+      && state.timestamps.continuationDecidedAt) return { ok: true, state, changed: false };
+  if (state.status !== 'report_ready') return { ok: false, reason: 'pilot_report_not_ready_or_decision_final' };
+  const reportAt = state.timestamps.reportReadyAt;
+  if (!isPilotReportForState(state, state.report) || !reportAt || !Number.isFinite(now.getTime()) || now < reportAt)
+    return { ok: false, reason: 'pilot_report_missing_or_invalid' };
+  if (decision === 'continued' && !entitlementVerified) return { ok: false, reason: 'continuation_entitlement_unverified' };
+  return { ok: true, changed: true, state: { ...state, status: decision,
+    timestamps: { ...state.timestamps, continuationDecidedAt: now } } };
 }

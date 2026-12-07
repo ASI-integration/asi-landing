@@ -1,4 +1,11 @@
 import { describe, it, expect } from 'vitest';
+import { vziV2ObjectFromMagnet, vziV2ObjectsFromOsm } from '../gravity-scoring';
+import { readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
+import { resolve } from 'node:path';
+import { haversineMeters } from '../geometry';
+import coefficients from '../vzi-v2-coefficients.json';
+import { scoreVziV2 } from '../location-score';
 import {
   applyResidentialDemoSanity,
   computeResidentialDemoPresentation,
@@ -1067,6 +1074,22 @@ describe('RU residential canonical calibration matrix (deterministic harness)', 
     },
   ];
 
+  // V1 corridors are not V2 targets. Reuse the exact synthetic matrix magnets for V2 invariants only.
+  it.each(cases)('VZI V2 invariant: $address', (c) => {
+    const mapped = c.analysis.magnets.map(m => vziV2ObjectFromMagnet(m)).filter(m => m !== null);
+    const completeness = { sources: 1, allowlist: 1, geocode: 1 };
+    const result = scoreVziV2(mapped, completeness);
+    expect(result.vzi).not.toBeNull();
+    expect(result.vzi!).toBeGreaterThanOrEqual(0);
+    expect(result.vzi!).toBeLessThanOrEqual(100);
+    expect(result.seasonal.index).toBeGreaterThanOrEqual(0);
+    expect(result.seasonal.index).toBeLessThanOrEqual(100);
+    expect(result.objects.every(m => m.category !== 'metro')).toBe(true);
+    expect(([1, 3, 5, 10, 'beyond'] as const).reduce<number>((sum, ring) => sum + result.rings[ring].length, 0)).toBe(mapped.length);
+    expect(scoreVziV2(mapped, completeness)).toEqual(result);
+    expect(scoreVziV2(mapped, { sources: 0, allowlist: 0, geocode: 0 }).vzi).toBeNull();
+  });
+
   it('covers 50 calibration locations', () => {
     expect(cases).toHaveLength(50);
   });
@@ -1180,3 +1203,60 @@ describe('RU residential canonical calibration matrix (deterministic harness)', 
   });
 });
 
+
+
+// Real OSM replay, separate from the 50 synthetic legacy cases. All anchors
+// retain source type/id/coordinates/tags; only the nearest grid address is selected.
+type RealReplayCity = {
+  city: string; source: string; sha256: string;
+  addresses: Array<{ type: string; id: number; lat: number; lon: number; street: string; number: string; gridOffsetM: number }>;
+  elements: import('../types').OSMElement[];
+};
+const realReplay = JSON.parse(gunzipSync(readFileSync(resolve(
+  process.cwd(), 'src/lib/location/__fixtures__/vzi-v2-real-addresses.json.gz',
+))).toString('utf8')) as { cities: RealReplayCity[] };
+const realCases = realReplay.cities.flatMap(city => city.addresses.map(address => ({ city, address })));
+const rmax = new Map(coefficients.categories.map(c => [c.id, c.Rmax_m]));
+
+describe('LOC-02 real OSM VZI V2 replay', () => {
+  it('contains 30 distinct sourced street addresses and immutable extract provenance', () => {
+    expect(realCases).toHaveLength(30);
+    expect(new Set(realCases.map(({ city, address }) => city.city + address.street + address.number)).size).toBe(30);
+    for (const city of realReplay.cities) {
+      expect(city.sha256).toMatch(/^[a-f0-9]{64}$/);
+      expect(city.addresses).toHaveLength(15);
+      expect(city.elements.length).toBeGreaterThan(100);
+      expect(new Set(city.elements.map(el => el.type + '/' + el.id)).size).toBe(city.elements.length);
+    }
+  });
+  it.each(realCases)('real address: $city.city $address.street $address.number', ({ city, address }) => {
+    expect(address.number).not.toMatch(/\d{5,}/);
+    expect(address.gridOffsetM).toBeLessThan(3000);
+    const objects = vziV2ObjectsFromOsm(city.elements, address.lat, address.lon);
+    const selected = objects.filter(o => o.d_geo <= (rmax.get(o.category) ?? 0));
+    // One open map source, no independent scale/coverage evidence. Do not claim a precise score.
+    const result = scoreVziV2(selected, { sources: 0.5, allowlist: 0, geocode: 1 });
+    expect(result.status).toBe('interval');
+    expect(result.completeness.C).toBe(0.5);
+    expect(result.vziInterval).not.toBeNull();
+    expect(result.vzi!).toBeGreaterThanOrEqual(0);
+    expect(result.vzi!).toBeLessThanOrEqual(100);
+    expect(selected.length).toBeGreaterThan(0);
+    expect(new Set(selected.map(o => o.id)).size).toBe(selected.length);
+    const original = new Map(city.elements.map(el => [el.type + '/' + el.id, el]));
+    for (const row of result.objects) {
+      const source = original.get(row.id);
+      expect(source).toBeDefined();
+      expect(row.d_geo).toBeCloseTo(haversineMeters(address.lat, address.lon, source!.lat!, source!.lon!), 5);
+      expect(row.category).not.toBe('metro');
+      expect(row.ring).toBe(row.d_geo <= 1000 ? 1 : row.d_geo <= 3000 ? 3 : row.d_geo <= 5000 ? 5 : row.d_geo <= 10000 ? 10 : 'beyond');
+      expect(Number.isFinite(row.contribution)).toBe(true);
+    }
+    expect(scoreVziV2(selected, { sources: 0, allowlist: 0, geocode: 1 }).vzi).toBeNull();
+    console.log('REAL_VZI', JSON.stringify({
+      city: city.city, address: address.street + ', ' + address.number, anchors: selected.length,
+      raw: result.vzi_raw, vzi: result.vzi, interval: result.vziInterval,
+      seasonal: result.seasonal.index, corporate: result.corporateRepeat.index,
+    }));
+  }, 30000);
+});

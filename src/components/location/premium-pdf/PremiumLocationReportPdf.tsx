@@ -185,14 +185,14 @@ function AudiencePills({ items }: { items: PremiumPdfTextField[] }) {
   );
 }
 
-function CoverScoreBlock({ score, recommendation }: { score: number; recommendation: PremiumPdfTextField }) {
+function CoverScoreBlock({ score, recommendation }: { score: { value: number; isPlaceholder: boolean }; recommendation: PremiumPdfTextField }) {
   return (
     <div className="premium-pdf-avoid-break mt-10 flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
       <div className="flex items-end gap-4">
-        <p className="text-[72px] font-bold leading-none tabular-nums tracking-tight text-white">{score}</p>
+        <p className="text-[72px] font-bold leading-none tabular-nums tracking-tight text-white">{score.isPlaceholder ? '—' : score.value}</p>
         <div className="pb-2">
           <p className="text-sm font-semibold uppercase tracking-[0.12em] text-indigo-100/90">из 100</p>
-          <p className="mt-1 text-sm text-indigo-100/80">итоговый балл</p>
+          <p className="mt-1 text-sm text-indigo-100/80">итоговый балл локации</p>
         </div>
       </div>
       <div className="max-w-md rounded-2xl border border-white/25 bg-white/10 px-5 py-4">
@@ -218,7 +218,7 @@ export function PremiumLocationReportPdf({ model }: { model: PremiumPdfViewModel
             <h1 className="mt-6 max-w-2xl text-[44px] font-bold leading-[1.08] tracking-tight">{model.cover.title}</h1>
             <p className="mt-4 max-w-xl text-lg leading-relaxed text-indigo-100/95">{model.cover.subtitle}</p>
             <CoverScoreBlock
-              score={model.cover.score.value}
+              score={model.cover.score}
               recommendation={model.cover.recommendationLabel}
             />
           </div>

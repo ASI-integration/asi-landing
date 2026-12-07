@@ -66,6 +66,7 @@ export interface MaxWebhookMessage {
   user_id?: string | number;
   chat_id?: string | number;
   sender?: {
+    is_bot?: boolean;
     user_id?: string | number;
     id?: string | number;
   } | null;
@@ -74,6 +75,7 @@ export interface MaxWebhookMessage {
     id?: string | number;
   } | null;
   recipient?: {
+    chat_type?: 'chat' | 'channel' | 'dialog';
     chat_id?: string | number;
     user_id?: string | number;
   } | null;

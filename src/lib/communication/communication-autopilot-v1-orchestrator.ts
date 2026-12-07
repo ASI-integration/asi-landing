@@ -26,6 +26,8 @@ import { SessionStatus, transitionSessionStatus } from './session-status';
 import { MessageCategory, ProcessOutcome, type IdentityResolution, type InboundMessageEnvelope, type ProcessResult } from './types';
 
 type AutopilotV1OrchestratorInput = {
+  suppressLegacyVoice?: boolean;
+  memoryBinding?: {channel:string;authenticatedExternalRef:string};
   text: string;
   chatId: number;
   update_id: number;
@@ -122,7 +124,9 @@ export function shouldSkipAutopilotV1KnowledgeBoundary(message: string, channel:
   // Mixed fact requests still stay behind the provenance boundary; V1 only owns
   // a single operational/fact turn at a time here.
   const requested = requestedCommunicationFacts(message);
-  if (requested.length > 1) return false;
+  // A crib's availability is a property fact, not an instruction or
+  // context-free operational policy. Use the independent provenance review.
+  if (requested.includes('baby_crib') || requested.length > 1) return false;
 
   // Telegram operational turns that V1 can classify safely must reach the verified
   // booking/object path instead of being swallowed by the legacy generic knowledge
@@ -159,12 +163,13 @@ export async function tryCommunicationAutopilotV1OrchestratorTurn(
         message: input.text, coverUnclassified: true, channel: input.envelope.channel,
         chatId: input.chatId, ru: true,
         propertyId: input.identity.propertyId, reservationId: input.identity.reservationId,
+        accountId: input.identity.accountId, guestId: input.identity.guestId,
       });
   if (prepared) {
     const target = input.resolveOutboundTargetId(input.envelope, input.identity.guestId);
     if (!target) return { outcome: ProcessOutcome.Error, update_id: input.update_id, chat_id: input.chatId };
     requestOperatorHandoff({
-      accountId: prepared.result.scope?.accountId, propertyId: prepared.result.scope?.propertyId,
+      accountId: prepared.result.scope?.accountId ?? (input.identity.status === 'resolved' ? input.identity.accountId : undefined), propertyId: prepared.result.scope?.propertyId,
       sessionId: input.sessionId, channel: input.envelope.channel, targetId: String(target),
       actorId: input.guestIdentity ?? undefined, role: 'guest',
       escalationReason: 'communication_knowledge_review', detail: prepared.summary,
@@ -199,9 +204,10 @@ export async function tryCommunicationAutopilotV1OrchestratorTurn(
     null;
   const passport = propertyId ? await getGroundedKnowledge(propertyId) : null;
   const guestMemory = await loadRelevantGuestMemory({
-    propertyId,
-    reservationId: input.identity.reservationId,
-    guestId: input.identity.guestId,
+    accountId: input.identity.status === 'resolved' ? input.identity.accountId : null,
+    propertyId: input.identity.accountId ? propertyId : null,
+    binding: input.memoryBinding,
+    guestId: input.identity.status === 'resolved' && input.identity.accountId ? input.identity.guestId : null,
     requestText: input.text,
   });
   const autopilotResult = runCommunicationAutopilotV1({
@@ -322,7 +328,7 @@ export async function tryCommunicationAutopilotV1OrchestratorTurn(
   if (!targetId) {
     return { outcome: ProcessOutcome.Error, update_id: input.update_id, chat_id: input.chatId };
   }
-  const voiceMetadata = buildVoiceOutboundMetadata({
+  const voiceMetadata = input.suppressLegacyVoice ? {} : buildVoiceOutboundMetadata({
     envelope: input.envelope,
     replyText: autopilotResult.replyText,
     chatId: input.chatId,

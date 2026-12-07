@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useState, useCallback, useEffect } from 'react';
 import { readResponseJson } from '@/lib/safeResponseJson';
+import type { RuCommercialPilotReport } from '@/lib/ru-commercial-pilot/lifecycle';
 
 type Session = {
   user: { id: string; email: string };
@@ -23,6 +24,7 @@ type Session = {
     status: string;
     pilot_started_at: string | null;
     pilot_ends_at: string | null;
+    report?: RuCommercialPilotReport | null;
   } | null;
   isCrmOperator?: boolean;
   isDevelopmentOwner?: boolean;

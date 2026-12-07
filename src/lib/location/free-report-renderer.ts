@@ -4,7 +4,8 @@ import {
   FREE_TOP_EVIDENCE_BULLETS_LIMIT,
   forbiddenFreeReportFields,
 } from './report-scope-contract';
-import { publicLocationScore } from './location-score-public';
+import { publicLocationScore, type VziV2PublicPresentation } from './location-score-public';
+import { resolveRuResidentialVziProjection } from './ru-residential-ui-projection';
 import {
   FREE_LOCATION_REPORT_CTA,
   FREE_PAID_REPORT_TEASER_RU,
@@ -59,6 +60,7 @@ export interface FreeLocationReportViewModel {
   dataFreshness?: string;
   publicScore: number | null;
   publicScoreLabelRu?: string | null;
+  vziV2Public?: VziV2PublicPresentation;
   shortVerdict: string;
   topEvidenceBullets: FreeLocationReportEvidenceBullet[];
   shortRecommendation: string;
@@ -290,8 +292,9 @@ function buildHeroContractRu(args: {
   shortRecommendation: string;
   topEvidenceBullets: FreeLocationReportEvidenceBullet[];
   publicScoreLabelRu: string;
+  vziV2Public?: VziV2PublicPresentation;
 }): FreeLocationHeroContractRu | undefined {
-  if (isNovorossiyskCityLevelStrategic(args.decision, args.address)) {
+  if (!args.vziV2Public && isNovorossiyskCityLevelStrategic(args.decision, args.address)) {
     return {
       card1: {
         title: 'Есть факторы спроса',
@@ -358,13 +361,15 @@ export function buildFreeLocationReportViewModel(
       : {}),
   };
   const shortRecommendation = recommendationForDecision(decision);
+  const vziV2Public = resolveRuResidentialVziProjection(input.analysis, decision);
   const shortVerdict =
+    vziV2Public?.explanationRu ??
     cleanText(decision?.publicSummary?.audienceVerdictRu) ??
     cleanText(decision?.uiProjection?.heroTitle) ??
     cleanText((input.analysis as LocationAnalysis | null | undefined)?.conclusion) ??
     DEFAULT_SHORT_VERDICT_RU;
   const topEvidenceBullets = buildEvidenceBullets(decision);
-  const publicScoreLabelRu = decision?.publicSummary?.publicScoreLabelRu ?? 'Предварительный потенциал: средний';
+  const publicScoreLabelRu = vziV2Public?.labelRu ?? decision?.publicSummary?.publicScoreLabelRu ?? 'Предварительный потенциал: средний';
   const heroContractRu = buildHeroContractRu({
     decision,
     address: resolvedAddress,
@@ -372,6 +377,7 @@ export function buildFreeLocationReportViewModel(
     shortRecommendation,
     topEvidenceBullets,
     publicScoreLabelRu,
+    ...(vziV2Public ? { vziV2Public } : {}),
   });
 
   const viewModel: FreeLocationReportViewModel = {
@@ -383,8 +389,9 @@ export function buildFreeLocationReportViewModel(
     ...(cleanText(input.dataFreshness) ?? metaFreshness(input.meta)
       ? { dataFreshness: cleanText(input.dataFreshness) ?? metaFreshness(input.meta) }
       : {}),
-    publicScore: resolvePublicScore(input.analysis, decision),
-    publicScoreLabelRu: decision?.publicSummary?.publicScoreLabelRu ?? null,
+    publicScore: vziV2Public ? vziV2Public.score : resolvePublicScore(input.analysis, decision),
+    publicScoreLabelRu: vziV2Public?.labelRu ?? decision?.publicSummary?.publicScoreLabelRu ?? null,
+    ...(vziV2Public ? { vziV2Public } : {}),
     shortVerdict,
     topEvidenceBullets,
     shortRecommendation,

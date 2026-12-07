@@ -11,6 +11,7 @@ type PageProps = {
     objectId?: string;
     source?: string;
     setup?: string;
+    slot?: string;
   };
 };
 
@@ -21,7 +22,7 @@ export default async function ChannelConnectionsPage({ searchParams }: PageProps
     if (!session.userId) redirect('/ru/legal-onboarding');
     const legal = await getRuLegalOnboardingStateForUser(session.userId);
     if (!legal?.complete) redirect('/ru/legal-onboarding');
-    return <RentalConnectionFlow />;
+    return <RentalConnectionFlow key={searchParams.slot??"first"} slot={searchParams.slot} />;
   }
   const contactId = searchParams?.contactId?.trim() ?? '';
   const objectId = searchParams?.objectId?.trim() ?? '';

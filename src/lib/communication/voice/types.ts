@@ -57,6 +57,8 @@ export type VoiceOutput = {
   text: string;
   shouldEndTurn: boolean;
   shouldEscalate: boolean;
+  /** Must be rendered as text; cannot invoke a paid TTS provider. */
+  textOnly?: boolean;
 };
 
 export type VoiceChannelCapabilities = {

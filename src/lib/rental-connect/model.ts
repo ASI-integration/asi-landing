@@ -7,13 +7,14 @@ export const CONNECTION_STEPS = ['Менеджер каналов', 'Площа�
 export const MANAGERS = [
   { value: 'bnovo', label: 'Bnovo' },
   { value: 'realtycalendar', label: 'RealtyCalendar' },
+  { value: 'travelline', label: 'TravelLine' },
   { value: 'other', label: 'Другой сервис' },
   { value: 'none_yet', label: 'Пока нет менеджера каналов' },
 ] as const;
 export const BOOKING_SITES = [
   ...CHANNEL_MANAGER_PROVIDERS.filter((p) => p.kind === 'ota_adapter' || p.kind === 'marketplace_adapter')
     .map((p) => ({ value: p.code as string, label: p.displayName })),
-  { value: 'direct', label: 'Свой сайт / соцсети' },
+  { value: 'direct', label: 'Прямые бронирования (Свой сайт / соцсети)' },
   { value: 'other', label: 'Другие площадки' },
 ] as const;
 
@@ -41,9 +42,9 @@ export const EMPTY_CONNECTION: RentalConnectionDraft = {
 };
 
 export function validateConnection(draft: RentalConnectionDraft, throughStep: number): string | null {
-  if (!(CHANNEL_MANAGER_CONNECTION_METHOD_VALUES as readonly string[]).includes(draft.manager)) return 'Укажите ваш менеджер каналов.';
+  if (!(CHANNEL_MANAGER_CONNECTION_METHOD_VALUES as readonly string[]).includes(draft.manager) && draft.manager !== 'travelline') return 'Укажите ваш менеджер каналов.';
   if (draft.manager === 'other' && !draft.otherManager.trim()) return 'Напишите название сервиса.';
-  if (throughStep >= 1 && !draft.channels.length) return 'Выберите хотя бы одну площадку или свой сайт / соцсети.';
+  if (throughStep >= 1 && (!draft.channels.length || draft.channels.some(code => !BOOKING_SITES.some(site => site.value === code)))) return 'Выберите хотя бы одну площадку или свой сайт / соцсети.';
   if (throughStep >= 2) {
     if (!draft.name || !draft.address || !draft.description || !draft.rules || !draft.instructions) return 'Заполните название, адрес, описание, правила и инструкции для гостей.';
     if (![draft.checkIn, draft.checkOut].every((value) => /^([01]\d|2[0-3]):[0-5]\d$/.test(value))) return 'Укажите время заезда и выезда.';

@@ -18,9 +18,6 @@ interface Step {
 interface Preset {
   label: string;
   userText: string;
-  reply: string;
-  escalate: boolean;
-  stepLabels: string[];
 }
 
 function now() {
@@ -28,11 +25,10 @@ function now() {
   return `${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}`;
 }
 
-export function CommDemo() {
+export function CommDemo({voiceEnabled=false}:{voiceEnabled?:boolean}) {
   const { t, get } = useTranslation();
 
   const presets = (get<Preset[]>('commDemo.presets') ?? []).filter(Boolean);
-  const defaultStepLabels = get<string[]>('commDemo.defaultSteps') ?? [];
 
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
@@ -46,7 +42,8 @@ export function CommDemo() {
   const [input, setInput] = useState('');
   const [escalated, setEscalated] = useState(false);
   const chatContainerRef = useRef<HTMLDivElement>(null);
-  const timerRefs = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const inFlight = useRef(false);
+  const [remaining, setRemaining] = useState(8);
   const msgId = useRef(1);
 
   // Scroll chat container (not the page) when messages update
@@ -56,53 +53,42 @@ export function CommDemo() {
     }
   }, [messages, phase]);
 
-  function clearTimers() {
-    timerRefs.current.forEach(clearTimeout);
-    timerRefs.current = [];
-  }
-
-  function sendMessage(text: string, preset?: Preset) {
-    if (phase === 'processing') return;
-    clearTimers();
-
-    const userMsg: ChatMessage = { id: msgId.current++, role: 'guest', text };
-    setMessages(prev => [...prev, userMsg]);
+  async function sendMessage(text: string, file?:File) {
+    if (inFlight.current || remaining <= 0) return;
+    if(file&&(!file.size||file.size>2*1024*1024))return;
+    inFlight.current = true;
+    setMessages(prev => [...prev, { id: msgId.current++, role: 'guest', text }]);
     setPhase('processing');
-    setEscalated(preset?.escalate ?? false);
-
-    const stepLabels = preset?.stepLabels?.length ? preset.stepLabels : defaultStepLabels;
-
-    const activeSteps: Step[] = stepLabels.map((label, i) => ({
-      label,
-      status: 'pending' as const,
-      escalate: preset?.escalate && i === stepLabels.length - 1,
-    }));
-    setSteps(activeSteps);
-
-    // Animate steps sequentially
-    activeSteps.forEach((_, i) => {
-      const delay = 380 + i * 430;
-      const t1 = setTimeout(() => {
-        setSteps(prev => prev.map((s, idx) => idx === i ? { ...s, status: 'active' } : s));
-      }, delay);
-      const t2 = setTimeout(() => {
-        setSteps(prev => prev.map((s, idx) => idx === i ? { ...s, status: 'done' } : s));
-      }, delay + 360);
-      timerRefs.current.push(t1, t2);
-    });
-
-    // Bot reply after all steps settle
-    const replyDelay = 380 + (stepLabels.length - 1) * 430 + 720;
-    const replyText = preset?.reply ?? t('commDemo.defaultReply');
-    const timer = setTimeout(() => {
-      setMessages(prev => [...prev, { id: msgId.current++, role: 'asi', text: replyText }]);
+    setEscalated(false);
+    setSteps([{label:t('commDemo.liveReceived'),status:'active'}]);
+    try {
+      const lang = /[А-Яа-яЁё]/.test(t('commDemo.title')) ? 'ru' : 'en';
+      const response = await fetch('/api/communication-demo', {method:'POST',headers:{'Content-Type':file?'application/octet-stream':'application/json'},body:file??JSON.stringify({text,lang})});
+      const data = await response.json();
+      if (!response.ok || data.ok !== true || typeof data.reply !== 'string') {
+        if (response.status === 429) setRemaining(0);
+        throw new Error('demo_unavailable');
+      }
+      if(file&&typeof data.transcript==='string')setMessages(prev=>prev.map((msg,index)=>index===prev.length-1?{...msg,text:data.transcript}:msg));
+      const needsOperator = data.action === 'escalate';
+      setRemaining(data.remaining);
+      setEscalated(needsOperator);
+      setSteps([
+        {label:t('commDemo.liveReceived'),status:'done'},
+        {label:t('commDemo.liveDecision'),status:'done'},
+        {label:t(needsOperator?'commDemo.liveReview':'commDemo.liveReply'),status:'done',escalate:needsOperator},
+      ]);
+      setMessages(prev => [...prev, {id:msgId.current++,role:'asi',text:data.reply}]);
       setPhase('done');
-    }, replyDelay);
-    timerRefs.current.push(timer);
+    } catch {
+      setSteps([]);
+      setMessages(prev => [...prev, {id:msgId.current++,role:'asi',text:t('commDemo.liveUnavailable')}]);
+      setPhase('idle');
+    } finally { inFlight.current = false; }
   }
 
   function handlePreset(preset: Preset) {
-    sendMessage(preset.userText, preset);
+    void sendMessage(preset.userText);
     setInput('');
   }
 
@@ -110,7 +96,7 @@ export function CommDemo() {
     e.preventDefault();
     const trimmed = input.trim();
     if (!trimmed || phase === 'processing') return;
-    sendMessage(trimmed);
+    void sendMessage(trimmed);
     setInput('');
   }
 
@@ -192,6 +178,7 @@ export function CommDemo() {
                       key={p.label}
                       type="button"
                       onClick={() => handlePreset(p)}
+                      disabled={remaining <= 0}
                       className="text-[11px] px-2.5 py-1 rounded-lg border border-slate-700 text-slate-400 hover:border-indigo-500/50 hover:text-indigo-300 hover:bg-indigo-500/5 transition-all"
                     >
                       {p.label}
@@ -203,13 +190,13 @@ export function CommDemo() {
                 <input
                   value={input}
                   onChange={e => setInput(e.target.value)}
-                  disabled={phase === 'processing'}
+                  disabled={phase === 'processing' || remaining <= 0}
                   placeholder={t('commDemo.inputPlaceholder')}
                   className="flex-1 bg-slate-800/60 border border-slate-700/60 rounded-xl px-3 py-2 text-sm text-white placeholder-slate-600 outline-none focus:border-indigo-500/50 disabled:opacity-50 transition-colors"
                 />
                 <button
                   type="submit"
-                  disabled={!input.trim() || phase === 'processing'}
+                  disabled={!input.trim() || phase === 'processing' || remaining <= 0}
                   className="px-3 py-2 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-xl transition-colors"
                   aria-label="Send message"
                 >
@@ -219,6 +206,9 @@ export function CommDemo() {
                   </svg>
                 </button>
               </form>
+              {voiceEnabled&&<label className="block text-xs text-slate-400">{t('commDemo.voiceUpload')}
+                <input type="file" accept="audio/wav,audio/ogg,audio/webm" disabled={phase==='processing'||remaining<=0} onChange={event=>{const file=event.target.files?.[0];event.target.value='';if(file)void sendMessage(t('commDemo.voiceUpload'),file);}} className="mt-2 block text-xs" />
+              </label>}
             </div>
           </div>
 

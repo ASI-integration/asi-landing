@@ -5,6 +5,7 @@ import { supabase } from '@/lib/supabase';
 import { isCrmOperatorEmail, isOpsAdminEmail } from '@/lib/crm/access';
 import { isDevelopmentOwnerEmail } from '@/lib/development/access';
 import { getIsRuHost } from '@/lib/getIsRuHost';
+import type { RuCommercialPilotReport } from '@/lib/ru-commercial-pilot/lifecycle';
 
 const emptySessionPayload = { user: null, subscription: null, account: null, ruCommercialPilot: null };
 
@@ -55,21 +56,31 @@ export async function GET() {
     account = null;
   }
 
-  let ruCommercialPilot: { status: string; pilot_started_at: string | null; pilot_ends_at: string | null } | null = null;
+  let ruCommercialPilot: { status: string; pilot_started_at: string | null; pilot_ends_at: string | null; report?: RuCommercialPilotReport | null } | null = null;
   if (accountId && await getIsRuHost()) {
     const { data: pilot, error: pilotError } = await supabase
       .from('ru_commercial_pilot_lifecycle')
-      .select('status, pilot_started_at, pilot_ends_at')
+      .select('status, pilot_started_at, pilot_ends_at, property_id')
       .eq('account_id', accountId)
       .order('updated_at', { ascending: false })
       .limit(1)
       .maybeSingle();
     if (pilotError) console.warn('[Session] RU pilot lookup failed', pilotError);
+    let report: RuCommercialPilotReport | null = null;
+    if (!pilotError && pilot?.property_id && ['report_ready','continued','stopped'].includes(pilot.status)) {
+      try {
+        const { readOwnedPilotReport } = await import('@/lib/ru-commercial-pilot/repository');
+        report = await readOwnedPilotReport(accountId, pilot.property_id);
+      } catch {
+        // Missing migration or report evidence must never synthesize metrics.
+      }
+    }
     ruCommercialPilot = pilot
       ? {
           status: pilot.status,
           pilot_started_at: pilot.pilot_started_at,
           pilot_ends_at: pilot.pilot_ends_at,
+          report,
         }
       : { status: 'not_started', pilot_started_at: null, pilot_ends_at: null };
   }

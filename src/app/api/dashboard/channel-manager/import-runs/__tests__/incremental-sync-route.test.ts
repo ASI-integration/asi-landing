@@ -47,6 +47,8 @@ vi.mock('@/lib/booking-ops/channel-manager-live-core', () => ({
   toSafeIncrementalRunSummary,
 }));
 
+const reviewedImport=vi.hoisted(()=>vi.fn());
+vi.mock('@/lib/rental-connect/reviewed-import',()=>({runReviewedRentalImport:reviewedImport}));
 import { GET, POST } from '../route';
 
 const RAW_CHECKPOINT = 'raw-checkpoint-should-never-leak';
@@ -173,4 +175,25 @@ describe('import-runs incremental sync route', () => {
     });
     expect(JSON.stringify(json)).not.toContain(RAW_CHECKPOINT);
   });
+});
+
+
+describe('LAUNCH-01 reviewed normalized import route',()=>{
+ beforeEach(()=>{
+   vi.clearAllMocks();requireOpsAdminSession.mockResolvedValue({session:{email:'ops@asi.test',userId:'ops-1'}});
+   reviewedImport.mockResolvedValue({status:'completed',counters:{objects:1},runId:'fixture-run',connectionId:'fixture-conn'});
+ });
+ it('passes only explicit reviewed source and mapping to server import',async()=>{
+   const snapshot={format:'asi-normalized-export-v1'};
+   const response=await POST(postIncremental({action:'run_reviewed_rental_import',propertyId:'property-A',source:'avito',providerAccountRef:'provider-owner',externalObjectId:'listing-1',snapshot}));
+   expect(response.status).toBe(200);
+   expect(reviewedImport).toHaveBeenCalledWith({propertyId:'property-A',source:'avito',providerAccountRef:'provider-owner',externalObjectId:'listing-1',snapshot});
+   expect((await POST(postIncremental({action:'run_reviewed_rental_import',accountId:'forged'}))).status).toBe(400);
+   expect(reviewedImport).toHaveBeenCalledTimes(1);
+ });
+ it('requires operator administration before import',async()=>{
+   requireOpsAdminSession.mockResolvedValue({error:new Response(null,{status:403})});
+   expect((await POST(postIncremental({action:'run_reviewed_rental_import'}))).status).toBe(403);
+   expect(reviewedImport).not.toHaveBeenCalled();
+ });
 });

@@ -304,6 +304,10 @@ describe('ASI Channel Manager Live Core offline circuit', () => {
     cm.importFromExternalCm([booking({ externalBookingId: 'ext-1', op: 'created', channel: 'bnovo' })]);
     expect(cm.disableExternalCm()).toEqual({ ok: false, code: 'acceptance_required' });
     cm.enterDualRun();
+    expect(()=>cm.acceptEquivalence()).toThrow('clean_comparison_required');
+    expect(cm.dualRunCompare([]).diffs.length).toBeGreaterThan(0);
+    expect(()=>cm.acceptEquivalence()).toThrow('clean_comparison_required');
+    expect(cm.dualRunCompare(cm.getBookings()).diffs).toEqual([]);
     cm.acceptEquivalence();
     expect(cm.disableExternalCm()).toEqual({ ok: true });
     expect(cm.getCutoverPhase()).toBe('external_disabled');

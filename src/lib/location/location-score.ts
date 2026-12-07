@@ -9,6 +9,37 @@ import type {
 import { GRAVITY_CONFIG } from './config';
 import { LOCATION_SCORE_COMPONENT_WEIGHTS } from './location-scoring-rules';
 import type { LocationScoreFeatures } from './location-scoring-trace';
+import vziV2Coefficients from './vzi-v2-coefficients.json';
+import { scoreLocation as scoreVziV2Core } from './vzi-v2-core.mjs';
+import type { VziV2Completeness, VziV2Object, VziV2Result } from './vzi-v2-core.mjs';
+
+const vziV2CoefficientIndex = {
+  ...vziV2Coefficients,
+  byId: new Map(vziV2Coefficients.categories.map(category => [category.id, category])),
+};
+
+/** LOC-01: independent overnight-demand score. Not the V1 headline or a calibrated forecast. */
+export function scoreVziV2(objects: VziV2Object[], completeness: VziV2Completeness): VziV2Result {
+  for (const key of ['sources', 'allowlist', 'geocode'] as const) {
+    const value = completeness[key];
+    if (!Number.isFinite(value) || value < 0 || value > 1) throw new Error('Invalid VZI V2 completeness');
+  }
+  const ids = new Set<string>();
+  for (const item of objects) {
+    if (!Number.isFinite(item.d_geo) || item.d_geo < 0) throw new Error('Invalid VZI V2 distance');
+    if (!vziV2CoefficientIndex.byId.has(item.category)) throw new Error('Unknown VZI V2 category');
+    if (item.id && ids.has(item.id)) throw new Error('Duplicate VZI V2 anchor');
+    if (item.id) ids.add(item.id);
+    for (const value of [item.S, item.Sig]) {
+      if (value !== undefined && (!Number.isFinite(value) || value < 0)) throw new Error('Invalid VZI V2 scale/significance');
+    }
+    for (const value of [item.L, item.Y, item.R, item.confidence, item.overlapFactor]) {
+      if (value !== undefined && (!Number.isFinite(value) || value < 0 || value > 1)) throw new Error('Invalid VZI V2 probability');
+    }
+  }
+  return scoreVziV2Core({ objects, completeness }, vziV2CoefficientIndex);
+}
+
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));

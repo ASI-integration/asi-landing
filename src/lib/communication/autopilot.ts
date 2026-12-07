@@ -387,7 +387,7 @@ const CHANNEL_MODE: Record<CommunicationAutopilotChannel, CommunicationAutopilot
   phone: 'planned',
 };
 
-export function decideCommunicationAutopilotResponse(input: {
+function decideCommunicationAutopilotResponseInternal(input: {
   channel: CommunicationAutopilotChannel;
   messageText: string;
   context?: CommunicationAutopilotContext;
@@ -598,6 +598,35 @@ export function decideCommunicationAutopilotResponse(input: {
   };
 }
 
+/** Localize deterministic decisions without changing policy, urgency or authorization. */
+export function decideCommunicationAutopilotResponse(input: Parameters<typeof decideCommunicationAutopilotResponseInternal>[0]): CommunicationAutopilotDecision {
+  const decision=decideCommunicationAutopilotResponseInternal(input);
+  if(input.context?.session?.language!=='en')return decision;
+  const intent=decision.metadata.intent;
+  const context=input.context;
+  let replyText:string;
+  if(decision.action==='escalate'||intent==='urgent_access_problem')replyText='This request needs urgent operator assistance. Please contact the operator for safe access support.';
+  else if(decision.action==='needs_context')replyText='Please provide the booking reference or property details so I can check the information safely.';
+  else {
+    // Only confirmed, non-secret facts. Free-form Russian property notes cannot
+    // be translated reliably by these deterministic rules; ask for clarification.
+    const englishNote=(value?:string)=>value&&/[A-Za-z]/.test(value)&&!/[А-Яа-яЁё]/.test(value)?value:undefined;
+    switch(intent){
+      case 'checkout': replyText=context?.booking?.checkoutTime?`Checkout is by ${context.booking.checkoutTime}. Please follow the check-in instructions for returning the keys.`:'Please confirm your checkout time with the operator.';break;
+      case 'parking': replyText=englishNote(context?.object?.parkingText)??'I do not have confirmed parking instructions in English. Please ask the operator to clarify.';break;
+      case 'waste_disposal_info': replyText=englishNote(context?.object?.wasteDisposalText??context?.object?.trashBinsLocation)??'Please ask the operator to confirm the waste disposal instructions.';break;
+      case 'baby_crib_request': replyText=context?.object?.babyCribAvailable===true?'A baby crib is available. Please confirm any special requirements with the operator.':'A baby crib is not confirmed as available.';break;
+      case 'early_checkin_late_checkout': replyText=`Early check-in is ${context?.booking?.earlyCheckInAvailable?'available':'not confirmed'}. Late checkout is ${context?.booking?.lateCheckoutAvailable?'available':'not confirmed'}. Please confirm your requested time.`;break;
+      case 'check_in_access': replyText=context?.booking?.checkInTime?`Check-in: ${context.booking.checkInTime}. Please follow the verified booking instructions.`:'Please check your verified booking instructions for access.';break;
+      case 'address_instruction': replyText=englishNote(context?.object?.directionsText)??'Please check the verified property directions or ask the operator for assistance.';break;
+      case 'wifi': case 'wifi_access': replyText='Please check your verified booking instructions for Wi-Fi details.';break;
+      case 'wifi_problem': replyText='Please check whether the router is powered on. If the connection still fails, contact the operator.';break;
+      default: replyText='Please clarify your request so I can check the verified information.';
+    }
+  }
+  return {...decision,replyText};
+}
+
 export async function decideCommunicationAutopilotResponseWithLlmRouter(input: {
   channel: CommunicationAutopilotChannel;
   messageText: string;
@@ -663,89 +692,94 @@ export async function decideCommunicationAutopilotResponseWithLlmRouter(input: {
     deterministic.metadata.semanticRouter = semanticRouterMeta;
   }
 
-  if (input.channel === 'telegram') {
-    const guestAgentMode = getTelegramGuestAgentMode();
-    if (guestAgentMode === 'primary') {
-      const agentDecision = await decideTelegramGuestAgentTurn({
-        messageText: input.messageText,
-        context: input.context,
-        deterministic,
-        llmRouterProvider: input.llmRouterProvider,
-      });
-      return mapAgentDecisionToAutopilot(agentDecision, deterministic);
-    }
-
-    if (guestAgentMode === 'shadow') {
-      const agentDecision = await decideTelegramGuestAgentTurn({
-        messageText: input.messageText,
-        context: input.context,
-        deterministic,
-        llmRouterProvider: input.llmRouterProvider,
-      });
-      const mvpIntent = semanticRouterMeta?.mvpIntent ?? deterministic.metadata.intent;
-      const semanticIntent = semanticRouterMeta?.semanticIntent ?? null;
-      const finalLiveIntent = deterministic.metadata.intent;
-      deterministic.metadata.guestAgentShadow = {
-        mode: 'shadow',
-        mvp_intent: mvpIntent,
-        semantic_intent: semanticIntent,
-        semantic_confidence: semanticRouterMeta?.semanticConfidence ?? null,
-        final_live_intent: finalLiveIntent,
-        agent: buildTelegramGuestAgentShadowDraft(agentDecision),
-        mismatch_reason: resolveGuestAgentMismatchReason({
-          mvpIntent,
-          semanticIntent,
-          finalLiveIntent,
-          agentIntent: agentDecision.intent,
-        }),
-        would_agent_have_helped: wouldGuestAgentHaveHelped({
-          finalLiveIntent,
-          finalReply: deterministic.replyText,
-          agentIntent: agentDecision.intent,
-          agentConfidence: agentDecision.confidence,
-          agentReply: agentDecision.reply_text,
-        }),
-      };
-    }
-  }
-
-  if (!shouldUseLlmRouterFallback(input.channel, input.messageText, deterministic)) {
-    return deterministic;
-  }
-
-  if (input.llmRouterProvider) {
-    return decideWithSingleInjectedProvider(input, deterministic);
-  }
-
-  const forceStrongerProvider = detectsMisunderstanding(input.messageText);
-  const result = await classifyWithConfiguredLlmRouter({
-    messageText: input.messageText,
-    lang: input.context?.session?.language ?? 'ru',
-    bookingId: input.context?.booking?.id,
-    conversationId: input.context?.session?.id,
-    sessionId: input.context?.session?.id,
-    canonIntent: deterministic.metadata.intent,
-    canonConfidence: deterministic.confidence,
-    forceStrongerProvider,
-  });
-
-  if (!result.ok) {
-    return withLlmRouterMetadata(buildSafeClarificationDecision(deterministic), {
-      provider: 'disabled',
-      intent: 'unknown',
-      validation: 'provider_failed',
-      reason: result.reason,
-      attempts: result.attempts,
+  const guestAgentMode = input.channel === 'telegram' ? getTelegramGuestAgentMode() : 'off';
+  if (guestAgentMode === 'primary') {
+    const agentDecision = await decideTelegramGuestAgentTurn({
+      messageText: input.messageText,
+      context: input.context,
+      deterministic,
+      llmRouterProvider: input.llmRouterProvider,
     });
+    return mapAgentDecisionToAutopilot(agentDecision, deterministic);
   }
 
-  return mapLlmRouterDecisionToAutopilotDecision(
-    deterministic,
-    result.decision,
-    result.provider,
-    result.modelName,
-    result.attempts,
-  );
+  // Resolve the actual live route first. Shadow observation cannot determine
+  // which live fallback runs or consume its injected provider before it runs.
+  const resolveLive = async (): Promise<CommunicationAutopilotDecision> => {
+    if (!shouldUseLlmRouterFallback(input.channel, input.messageText, deterministic)) {
+      return deterministic;
+    }
+
+    if (input.llmRouterProvider) {
+      return decideWithSingleInjectedProvider(input, deterministic);
+    }
+
+    const forceStrongerProvider = detectsMisunderstanding(input.messageText);
+    const result = await classifyWithConfiguredLlmRouter({
+      messageText: input.messageText,
+      lang: input.context?.session?.language ?? 'ru',
+      bookingId: input.context?.booking?.id,
+      conversationId: input.context?.session?.id,
+      sessionId: input.context?.session?.id,
+      canonIntent: deterministic.metadata.intent,
+      canonConfidence: deterministic.confidence,
+      forceStrongerProvider,
+    });
+
+    if (!result.ok) {
+      return withLlmRouterMetadata(buildSafeClarificationDecision(deterministic), {
+        provider: 'disabled',
+        intent: 'unknown',
+        validation: 'provider_failed',
+        reason: result.reason,
+        attempts: result.attempts,
+      });
+    }
+
+    return mapLlmRouterDecisionToAutopilotDecision(
+      deterministic,
+      result.decision,
+      result.provider,
+      result.modelName,
+      result.attempts,
+    );
+  };
+  const live = await resolveLive();
+  if (guestAgentMode === 'shadow') {
+    try {
+        const agentDecision = await decideTelegramGuestAgentTurn({
+          messageText: input.messageText,
+          context: input.context,
+          deterministic,
+          llmRouterProvider: input.llmRouterProvider,
+        });
+        const mvpIntent = semanticRouterMeta?.mvpIntent ?? deterministic.metadata.intent;
+        const semanticIntent = semanticRouterMeta?.semanticIntent ?? null;
+        const finalLiveIntent = live.metadata.intent;
+        live.metadata.guestAgentShadow = {
+          mode: 'shadow',
+          mvp_intent: mvpIntent,
+          semantic_intent: semanticIntent,
+          semantic_confidence: semanticRouterMeta?.semanticConfidence ?? null,
+          final_live_intent: finalLiveIntent,
+          agent: buildTelegramGuestAgentShadowDraft(agentDecision),
+          mismatch_reason: resolveGuestAgentMismatchReason({
+            mvpIntent,
+            semanticIntent,
+            finalLiveIntent,
+            agentIntent: agentDecision.intent,
+          }),
+          would_agent_have_helped: wouldGuestAgentHaveHelped({
+            finalLiveIntent,
+            finalReply: live.replyText,
+            agentIntent: agentDecision.intent,
+            agentConfidence: agentDecision.confidence,
+            agentReply: agentDecision.reply_text,
+          }),
+        };
+    } catch { /* Shadow diagnostics must not interrupt a valid live result. */ }
+  }
+  return live;
 }
 
 function resolveGuestAgentMismatchReason(input: {

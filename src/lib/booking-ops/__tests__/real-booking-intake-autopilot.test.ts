@@ -59,10 +59,14 @@ function makeSelect(table: keyof typeof tables) {
       return query;
     },
     is(column: string, value: unknown) {
-      result = result.filter((row) => row[column] === value);
+      result = result.filter((row) => (row[column] ?? null) === value);
       return query;
     },
-    or() { return query; },
+    or(filters: string) {
+      const pairs = filters.split(',').map(filter => filter.split('.eq.'));
+      result = result.filter(row => pairs.some(([column, value]) => String(row[column] ?? '') === value));
+      return query;
+    },
     in(column: string, values: unknown[]) {
       result = result.filter((row) => values.includes(row[column]));
       return query;
@@ -80,21 +84,54 @@ function makeSelect(table: keyof typeof tables) {
   return query;
 }
 
+const executions = new Map<string, string>();
+async function automationRpc(name: string, args: { p_booking: string; p_token: string }) {
+  if (name === 'g0_begin_automation') {
+    if (executions.has(args.p_token)) return { data: false, error: { message: 'duplicate_token' } };
+    executions.set(args.p_token, args.p_booking);
+    return { data: true, error: null };
+  }
+  if (name === 'g0_end_automation') {
+    if (executions.get(args.p_token) !== args.p_booking) return { data: false, error: null };
+    executions.delete(args.p_token);
+    return { data: true, error: null };
+  }
+  throw new Error('unexpected RPC: ' + name);
+}
+
 vi.mock('@/lib/supabase', () => ({
   supabase: {
+    rpc: automationRpc,
     from: vi.fn((table: keyof typeof tables) => ({
       select: vi.fn(() => makeSelect(table)),
       insert: vi.fn((input: Row | Row[]) => {
-        tableRows(table).push(...(Array.isArray(input) ? input : [input]));
-        return { then: (resolve: (v: unknown) => void) => resolve({ data: input, error: null }) };
+        const rows = Array.isArray(input) ? input : [input];
+        if (table === 'booking_inbound_intake_events' && rows.some(inputRow =>
+          tableRows(table).some(row => row.idempotency_key === inputRow.idempotency_key
+            && (row.account_id ?? null) === (inputRow.account_id ?? null)))) {
+          return { select: () => ({ single: async () => ({ data: null, error: { code: '23505', message: 'duplicate' } }) }) };
+        }
+        tableRows(table).push(...rows);
+        return {
+          select: () => ({ single: async () => ({ data: rows[0], error: null }) }),
+          then: (resolve: (v: unknown) => void) => resolve({ data: input, error: null }),
+        };
       }),
-      update: vi.fn((patch: Row) => ({
-        eq: vi.fn((column: string, value: unknown) => {
-          const row = tableRows(table).find((item) => item[column] === value);
-          if (row) Object.assign(row, patch);
-          return { then: (resolve: (v: unknown) => void) => resolve({ data: row, error: null }) };
-        }),
-      })),
+      update: vi.fn((patch: Row) => {
+        let rows = [...tableRows(table)];
+        const apply = () => {
+          rows.forEach(row => Object.assign(row, patch));
+          return { data: rows[0] ?? null, error: null };
+        };
+        const query = {
+          eq: (column: string, value: unknown) => { rows = rows.filter(row => row[column] === value); return query; },
+          is: (column: string, value: unknown) => { rows = rows.filter(row => (row[column] ?? null) === value); return query; },
+          select: () => query,
+          single: async () => apply(),
+          then: (resolve: (v: unknown) => void) => resolve(apply()),
+        };
+        return query;
+      }),
       upsert: vi.fn((input: Row) => {
         const sameScope = (row: Row) => (
           row.idempotency_key === input.idempotency_key
@@ -116,6 +153,10 @@ vi.mock('@/lib/supabase', () => ({
   },
 }));
 
+vi.mock('../availability-overbooking-protection', () => ({
+  checkAvailabilityConflict: vi.fn(async () => ({ status: 'missing_data' })),
+  createAvailabilityHold: vi.fn(async () => ({ status: 'active', conflict_status: 'clear' })),
+}));
 vi.mock('../repository', () => ({
   attachBookingOpsRecordProperty,
   createBookingOpsRecord,
@@ -166,6 +207,13 @@ const bookingRecord = {
 describe('Real Booking Intake Autopilot v1', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    for (const mock of [attachBookingOpsRecordProperty, createBookingOpsRecord,
+      getBookingOpsRecord, requireBookingOpsRecordScope, updateBookingOpsRecord,
+      updateUnboundBookingOpsReviewData, initializeCheckinExecutionBaseline,
+      initializeInStayCheckoutBaseline, recomputeBookingCheckinReadiness,
+      syncBookingOpsTasksForRecordId, getLifecycleStatus, canAutoSendCommunicationIntent,
+      recordAndProcessBookingEvent]) mock.mockReset();
+    executions.clear();
     tables.booking_inbound_intake_events = [];
     tables.booking_ops_records = [];
     tables.booking_ops_communication_intents = [];
@@ -305,9 +353,9 @@ describe('Real Booking Intake Autopilot v1', () => {
     const incomplete = { ...bookingRecord, accountId: 'account-a', guestName: 'Guest', guestPhone: null, guestEmail: null, guestTelegram: null };
     getBookingOpsRecord.mockResolvedValueOnce(incomplete);
     updateBookingOpsRecord.mockResolvedValue({ ok: true, record: { ...incomplete, guestPhone: '+79990000001' } });
-    tables.booking_ops_records.push({ id: incomplete.id, account_id: 'account-a', guest_name: incomplete.guestName, property_id: 'OBJ-1' });
+    tables.booking_ops_records.push({ id: incomplete.id, booking_id: incomplete.bookingId, account_id: 'account-a', guest_name: incomplete.guestName, property_id: 'OBJ-1' });
     const { processInboundBookingRequest: process } = await import('../real-booking-intake-autopilot');
-    await process({ guestName: 'Guest', guestPhone: '+79990000001', propertyId: 'OBJ-1', externalSourceId: 'sync-complete-1' }, 'admin', { accountId: 'account-a' });
+    await process({ guestName: 'Guest', guestPhone: '+79990000001', propertyId: 'OBJ-1', bookingReference: incomplete.bookingId, externalSourceId: 'sync-complete-1' }, 'admin', { accountId: 'account-a' });
     expect(recordAndProcessBookingEvent).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'guest.data_submitted', source: 'real_booking_intake' }),
       { accountId: 'account-a', propertyId: 'OBJ-1' },
@@ -673,7 +721,7 @@ describe('Real Booking Intake Autopilot v1', () => {
     );
   });
 
-  it('rejects a foreign duplicate target before writing intake state', async () => {
+  it('holds a scoped duplicate action before writing intake state', async () => {
     const api = await import('../real-booking-intake-autopilot');
     getBookingOpsRecord.mockResolvedValueOnce({ ...bookingRecord, id: 'foreign-booking', accountId: 'account-b' });
 
@@ -681,13 +729,13 @@ describe('Real Booking Intake Autopilot v1', () => {
       guestName: 'Guest', externalSourceId: 'duplicate-check',
     }, 'admin', {
       accountId: 'account-a', action: 'mark_duplicate', duplicateOfBookingId: 'foreign-booking',
-    })).rejects.toMatchObject({ code: 'account_scope_mismatch' });
+    })).resolves.toMatchObject({ intakeStatus: 'failed', bookingId: null, nextRequiredActions: ['manual_reconciliation'] });
 
     expect(tables.booking_inbound_intake_events).toHaveLength(0);
     expect(updateBookingOpsRecord).not.toHaveBeenCalled();
   });
 
-  it('revalidates an intake-linked booking before attach mutation', async () => {
+  it('holds a scoped attach action before mutating an intake-linked booking', async () => {
     const api = await import('../real-booking-intake-autopilot');
     const now = new Date().toISOString();
     tables.booking_inbound_intake_events.push({
@@ -703,7 +751,7 @@ describe('Real Booking Intake Autopilot v1', () => {
       guestName: 'Guest', externalSourceId: 'attach-check',
     }, 'admin', {
       accountId: 'account-a', action: 'attach_guest', intakeEventId: 'intake-a', attachGuestName: 'Updated Guest',
-    })).rejects.toMatchObject({ code: 'account_scope_mismatch' });
+    })).resolves.toMatchObject({ intakeStatus: 'failed', bookingId: null, nextRequiredActions: ['manual_reconciliation'] });
 
     expect(updateBookingOpsRecord).not.toHaveBeenCalled();
   });

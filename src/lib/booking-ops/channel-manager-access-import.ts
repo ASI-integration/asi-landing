@@ -42,6 +42,7 @@ export type ChannelManagerConnection = {
   propertySetupId: string | null;
   ownerId: string | null;
   provider: ChannelManagerProvider;
+  sourceId: string;
   status: string;
   accessStatus: string;
   safeAccessRef: string | null;
@@ -185,7 +186,7 @@ function safeMetadata(metadata?: Record<string, unknown>): Record<string, unknow
 function mapConnection(row: Record<string, unknown>): ChannelManagerConnection {
   return {
     id: text(row.id), ownerSetupId: nullableText(row.owner_setup_id), propertySetupId: nullableText(row.property_setup_id),
-    ownerId: nullableText(row.owner_id), provider: normalizeProvider(row.provider), status: text(row.status),
+    ownerId: nullableText(row.owner_id), provider: normalizeProvider(row.provider), sourceId: text(row.source_id) || 'legacy', status: text(row.status),
     accessStatus: text(row.access_status), safeAccessRef: nullableText(row.safe_access_ref),
     providerAccountRef: nullableText(row.provider_account_ref), lastImportAt: nullableText(row.last_import_at),
     lastSuccessAt: nullableText(row.last_success_at), lastFailureAt: nullableText(row.last_failure_at),
@@ -403,6 +404,13 @@ export const CHANNEL_PROVIDER_ADAPTERS: Record<ChannelManagerProvider, ChannelPr
 export async function initializeChannelManagerConnection(propertySetupId: string, provider: ChannelManagerProvider, metadata?: Record<string, unknown>): Promise<ChannelManagerConnection> {
   const propertyId = assertUuid(propertySetupId, 'ID профиля объекта');
   const normalizedProvider = normalizeProvider(provider);
+  const tag = metadata?.cm02SourceId;
+  const otaSources = ['avito','sutochno','yandex_travel','ostrovok','ozon_travel'];
+  if (tag !== undefined && (typeof tag !== 'string'
+      || (normalizedProvider === 'other' ? !otaSources.includes(tag) : tag !== normalizedProvider))) {
+    throw new Error('channel_source_invalid');
+  }
+  const sourceId = normalizedProvider === 'other' && typeof tag === 'string' ? tag : 'legacy';
   const { data: property, error: propertyError } = await supabase.from('booking_property_setup_profiles').select('*').eq('id', propertyId).maybeSingle();
   if (propertyError || !property) throw new Error('Профиль объекта не найден.');
   const expectedOwnerSetupId = text(property.owner_setup_id);
@@ -412,17 +420,17 @@ export async function initializeChannelManagerConnection(propertySetupId: string
   const now = new Date().toISOString();
   const row = {
     id: randomUUID(), owner_setup_id: expectedOwnerSetupId, property_setup_id: propertyId,
-    owner_id: null, provider: normalizedProvider, status: 'not_started', access_status: 'unknown',
+    owner_id: null, provider: normalizedProvider, source_id: sourceId, status: 'not_started', access_status: 'unknown',
     metadata: safeMetadata(metadata), created_at: now, updated_at: now,
   };
-  const { data, error } = await supabase.from('booking_channel_manager_connections').upsert(row, { onConflict: 'property_setup_id,provider', ignoreDuplicates: true }).select('*').maybeSingle();
+  const { data, error } = await supabase.from('booking_channel_manager_connections').upsert(row, { onConflict: 'property_setup_id,provider,source_id', ignoreDuplicates: true }).select('*').maybeSingle();
   if (error) throw new Error(error.message);
   if (data) {
     const connection = mapConnection(data as Record<string, unknown>);
     await assertInitializedConnectionScopeCurrent(connection, expectedOwnerSetupId, propertyId, expectedPropertyId);
     return connection;
   }
-  const { data: existing, error: existingError } = await supabase.from('booking_channel_manager_connections').select('*').eq('property_setup_id', propertyId).eq('provider', normalizedProvider).single();
+  const { data: existing, error: existingError } = await supabase.from('booking_channel_manager_connections').select('*').eq('property_setup_id', propertyId).eq('provider', normalizedProvider).eq('source_id', sourceId).single();
   if (existingError || !existing) throw new Error(existingError?.message ?? 'Не удалось создать подключение.');
   const connection = mapConnection(existing as Record<string, unknown>);
   await assertInitializedConnectionScopeCurrent(connection, expectedOwnerSetupId, propertyId, expectedPropertyId);
@@ -435,7 +443,11 @@ export async function requestChannelManagerAccess(
   metadata?: Record<string, unknown>,
   expectedScope?: ChannelManagerCanonicalScope,
 ): Promise<ChannelManagerConnection> {
-  const connection = await initializeChannelManagerConnection(propertySetupId, provider, metadata);
+  const connection = expectedScope ? await getConnection(expectedScope.connectionId)
+    : await initializeChannelManagerConnection(propertySetupId, provider, metadata);
+  if (connection.propertySetupId !== propertySetupId || connection.provider !== provider) {
+    throw connectionScopeMismatch('Контур запроса доступа не совпадает с подключением.');
+  }
   const scope = expectedScope ?? await resolveChannelManagerConnectionScope(connection);
   const now = new Date().toISOString();
   const updated = await updateChannelManagerConnectionWithinScope(
@@ -928,7 +940,8 @@ export async function reconcileImportedBookings(
           continue;
         }
       }
-      matched += 1;
+      if (booking.match_status === 'possible_duplicate') possibleDuplicates += 1;
+      else matched += 1;
       continue;
     }
     let byReferenceQuery = supabase
@@ -962,17 +975,19 @@ export type ChannelImportConflict = { type: string; severity: 'warning' | 'block
 export async function getChannelImportConflicts(connectionId: string): Promise<ChannelImportConflict[]> {
   const connection = await getConnection(connectionId);
   const scope = await resolveChannelManagerConnectionScope(connection);
-  const [{ data: objects }, { data: bookings }, { data: calendar }] = await Promise.all([
+  const [{ data: objects, error: objectsError }, { data: bookings, error: bookingsError }, { data: calendar, error: calendarError }] = await Promise.all([
     supabase.from('booking_channel_imported_objects').select('id,match_status').eq('connection_id', connection.id),
     supabase.from('booking_channel_imported_bookings').select('id,match_status,matched_booking_id').eq('connection_id', connection.id),
     supabase.from('booking_channel_calendar_snapshots').select('id,external_object_id,date,price_amount,availability_status').eq('connection_id', connection.id),
   ]);
+  if(objectsError||bookingsError||calendarError)throw new Error('channel_import_conflict_evidence_unavailable');
   const conflicts: ChannelImportConflict[] = [];
   for (const item of objects ?? []) if (item.match_status === 'unmatched' || item.match_status === 'possible_match') conflicts.push({ type: 'object_not_confirmed', severity: 'warning', entityId: item.id, message: 'Объект импорта не сопоставлен однозначно.' });
   for (const item of bookings ?? []) if (item.match_status === 'unmatched' || item.match_status === 'possible_duplicate') conflicts.push({ type: item.match_status === 'possible_duplicate' ? 'possible_duplicate_booking' : 'booking_missing_in_asi', severity: 'warning', entityId: item.id, message: item.match_status === 'possible_duplicate' ? 'Возможен дубликат брони.' : 'Бронь есть в импорте, но ещё не создана в ASI.' });
   for (const item of calendar ?? []) if (item.price_amount === null) conflicts.push({ type: 'price_missing', severity: 'warning', entityId: item.id, message: 'Для даты не указана цена.' });
   const confirmedBookings = ((bookings ?? []) as Record<string, unknown>[]).filter((item) => ['unmatched', 'matched', 'imported_to_booking_ops'].includes(text(item.match_status)));
-  const { data: importedBookingRows } = await supabase.from('booking_channel_imported_bookings').select('id,external_object_id,checkin_date,status,matched_booking_id').eq('connection_id', connection.id);
+  const { data: importedBookingRows, error: importedBookingError } = await supabase.from('booking_channel_imported_bookings').select('id,external_object_id,checkin_date,status,matched_booking_id').eq('connection_id', connection.id);
+  if(importedBookingError)throw new Error('channel_import_conflict_evidence_unavailable');
   for (const booking of importedBookingRows ?? []) {
     const availableDay = (calendar ?? []).find((day) => day.availability_status === 'available' && day.date === booking.checkin_date && day.external_object_id === booking.external_object_id);
     if (booking.status !== 'cancelled' && availableDay) conflicts.push({ type: 'availability_mismatch', severity: 'warning', entityId: booking.id, message: 'На дату существующей брони календарь показывает доступность.' });
@@ -981,7 +996,8 @@ export async function getChannelImportConflicts(connectionId: string): Promise<C
   if (scope.propertyId) {
     let asiBookingsQuery = supabase.from('booking_ops_records').select('id').eq('property_id', scope.propertyId);
     if (scope.accountId) asiBookingsQuery = asiBookingsQuery.eq('account_id', scope.accountId);
-    const { data: asiBookings } = await asiBookingsQuery;
+    const { data: asiBookings, error: asiBookingError } = await asiBookingsQuery;
+    if(asiBookingError)throw new Error('channel_import_conflict_evidence_unavailable');
     const importedIds = new Set(confirmedBookings.map((item) => text(item.matched_booking_id)).filter(Boolean));
     for (const booking of asiBookings ?? []) if (!importedIds.has(text(booking.id))) conflicts.push({ type: 'booking_missing_in_cm', severity: 'warning', entityId: booking.id, message: 'Бронь есть в ASI, но отсутствует в снимке менеджера каналов.' });
   }

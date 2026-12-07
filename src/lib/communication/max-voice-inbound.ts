@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import { auditError } from './audit';
 import { checkAndMarkKey } from './idempotency';
 import { processMessage } from './orchestrator';
+import type { VerifiedInboundScope } from './identity-binding';
+import { verifiedMaxGuestScope } from './webhook-guest-scope';
 import {
   MaxAdapter,
   type MaxWebhookPayload,
@@ -153,7 +155,12 @@ async function sendSttFallback(payload: MaxWebhookPayload): Promise<MaxVoiceInbo
   return { outcome: 'voice_fallback_sent', reason: 'stt_failed' };
 }
 
-export async function processMaxVoiceUpdate(payload: MaxWebhookPayload): Promise<MaxVoiceInboundResult> {
+export async function processMaxVoiceUpdate(payload: MaxWebhookPayload, scope: VerifiedInboundScope): Promise<MaxVoiceInboundResult> {
+  const expected = verifiedMaxGuestScope(payload);
+  if (!expected || !scope || scope.accountId !== expected.accountId
+      || scope.authenticatedExternalRef !== expected.authenticatedExternalRef) {
+    return {outcome:'ignored',reason:'unverified_scope'};
+  }
   const attachment = maxWebhookAudioAttachment(payload);
   if (!attachment) return { outcome: 'ignored', reason: 'no_audio_attachment' };
 
@@ -245,7 +252,8 @@ export async function processMaxVoiceUpdate(payload: MaxWebhookPayload): Promise
   };
 
   try {
-    const result = await processMessage(envelope);
+    if (envelope.externalUserId !== scope.authenticatedExternalRef) return {outcome:'ignored',reason:'sender_mismatch'};
+    const result = await processMessage(envelope, scope);
     console.info('[max:voice] brain.done', {
       update_id: envelope.update_id,
       outcome: result.outcome,

@@ -542,6 +542,23 @@ describe('Check-in Execution Autopilot v1', () => {
     expect(tables.booking_checkin_execution).toHaveLength(0);
   });
 
+  it.each(['prepareCheckinInstructions', 'queueCheckinInstructions', 'markCheckinInstructionsSent',
+    'markAccessReady', 'markGuestCheckedIn'] as const)(
+    '%s rejects a current legal/deposit or physical blocker despite a stale ready projection', async action => {
+      const { shouldBlockCheckinInstructions } = await import('../guest-legal-deposit-mvd-execution');
+      const current = await shouldBlockCheckinInstructions(record.id);
+      vi.mocked(shouldBlockCheckinInstructions).mockResolvedValueOnce({
+        ...current, block: true, reason: 'deposit_or_physical_readiness_blocked',
+      });
+      const service = await import('../checkin-execution-autopilot');
+      await expect(service[action](record.id)).rejects.toThrow('deposit_or_physical_readiness_blocked');
+      expect(tables.booking_checkin_execution).toHaveLength(0);
+      expect(tables.booking_ops_communication_intents).toHaveLength(0);
+      expect(lifecycle.completed).toHaveLength(0);
+      expect(updateBookingOpsRecord).not.toHaveBeenCalled();
+    },
+  );
+
   it.each(['markGuestCheckedIn', 'markAccessReady', 'markCheckinInstructionsSent'] as const)(
     '%s fails closed when the required lifecycle write fails',
     async (action) => {

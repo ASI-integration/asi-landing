@@ -1,0 +1,10 @@
+[Unit]
+Description=Nightly ASI guest-memory retention, independent of Engine
+
+[Timer]
+OnCalendar=*-*-* 03:17:00 UTC
+Persistent=true
+Unit=asi-guest-memory-expire.service
+
+[Install]
+WantedBy=timers.target

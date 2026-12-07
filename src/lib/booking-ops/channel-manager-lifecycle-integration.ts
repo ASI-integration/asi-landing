@@ -275,9 +275,22 @@ export class AsiChannelLifecycleIntegration {
   }
 
   applyChannelEvent(event: CircuitBookingEvent): ApplyResult {
+    const previous = this.circuit.getBookings().find(item => item.externalBookingId === event.externalBookingId);
     const result = this.circuit.applyEvent(event);
     if (result.accepted && !result.replayed && result.booking) {
-      this.syncFromBooking(result.booking, event.op);
+      const current = result.booking;
+      const changedStay = previous && (previous.checkInDate !== current.checkInDate
+        || previous.checkOutDate !== current.checkOutDate || previous.propertyId !== current.propertyId
+        || previous.status === 'cancelled');
+      const alreadyCheckedIn = this.getLifecycleGates(current.externalBookingId)
+        .some(gate => gate.gateKey === 'guest_checked_in' && gate.status === 'completed');
+      if (current.status === 'cancelled' || (changedStay && !alreadyCheckedIn)) {
+        this.invalidatePreArrivalReadiness(current.externalBookingId);
+      }
+      if (previous?.status === 'cancelled' && current.status !== 'cancelled' && !alreadyCheckedIn) {
+        this.noteGate(current.externalBookingId, 'booking_closed', 'pending');
+      }
+      this.syncFromBooking(current, event.op);
     }
     return result;
   }
@@ -344,6 +357,7 @@ export class AsiChannelLifecycleIntegration {
   }
 
   confirmCleaning(bookingId: string, cleanerId: string): HousekeepingTaskState {
+    if (this.requireBooking(bookingId).status === 'cancelled') throw new Error('booking_cancelled');
     const task = this.requireHousekeeping(bookingId);
     const executorId = cleanerId || task.assignedCleanerId;
     if (!executorId) throw new Error('cleaning_executor_required');
@@ -392,6 +406,11 @@ export class AsiChannelLifecycleIntegration {
     placement: AlternativePlacementIntent | null;
   } {
     const booking = this.requireBooking(bookingId);
+    if (booking.status === 'cancelled') {
+      const lock: LockAccessIntent = { bookingId, granted: false, codeStored: false, reason: 'booking_cancelled' };
+      this.locks.push(lock);
+      return { allowed: false, ready: false, lock, communication: null, placement: null };
+    }
     const ready = this.isPropertyReady(bookingId);
     const legal = this.mvd.get(bookingId);
     const physical = computePhysicalReadiness({
@@ -424,6 +443,7 @@ export class AsiChannelLifecycleIntegration {
 
   checkout(bookingId: string): HousekeepingTaskState {
     const booking = this.requireBooking(bookingId);
+    if (booking.status === 'cancelled') throw new Error('booking_cancelled');
     this.completeGate(bookingId, 'guest_checked_out');
     this.queueGuestSupport(booking, 'guest.checked_out', true);
     return this.planHousekeepingAfterCheckout(booking);
@@ -510,7 +530,7 @@ export class AsiChannelLifecycleIntegration {
     const gates = this.gates.get(bookingId) ?? [];
     this.gates.set(bookingId, gates.map((gate) => (
       gate.gateKey === gateKey
-        ? { ...gate, status, reason: reason ?? gate.reason, updatedAt: now, completedAt: status === 'completed' || status === 'skipped' ? now : gate.completedAt }
+        ? { ...gate, status, reason: reason ?? gate.reason, updatedAt: now, completedAt: status === 'completed' || status === 'skipped' ? now : null }
         : gate
     )));
   }
@@ -616,6 +636,21 @@ export class AsiChannelLifecycleIntegration {
     return task;
   }
 
+  /** An old pre-arrival approval cannot authorize a different or cancelled stay.
+   * Keep the same task key; a replacement task will be planned from current dates.
+   * Only offline drafts are invalidated here, never a real sent-message record.
+   */
+  private invalidatePreArrivalReadiness(bookingId: string): void {
+    const task = this.housekeeping.get(taskKey(bookingId, 'cleaning_needed'));
+    if (task) { task.status = 'cancelled'; task.confirmedReady = false; }
+    for (const key of ['cleaning_scheduled', 'linen_scheduled', 'inspection_scheduled',
+      'property_ready', 'checkin_instructions_sent'] as const) {
+      this.noteGate(bookingId, key, 'pending', 'Stay changed; fresh readiness required.');
+    }
+    this.drafts = this.drafts.filter(draft => draft.bookingId !== bookingId
+      || !['checkin.ready', 'stay.checkin_followup'].includes(draft.eventType));
+  }
+
   private cancelOpenHousekeeping(bookingId: string): void {
     for (const task of this.housekeeping.values()) {
       if (task.bookingId === bookingId && task.status !== 'verified') {
@@ -640,7 +675,7 @@ export class AsiChannelLifecycleIntegration {
 
   private isPropertyReady(bookingId: string): boolean {
     const booking = this.circuit.getBookings().find((item) => item.externalBookingId === bookingId);
-    if (!booking) return false;
+    if (!booking || booking.status === 'cancelled') return false;
     const cleaning = this.getHousekeeping(bookingId);
     const tasks: BookingOpsTask[] = [
       opsTask(bookingId, 'checkout_confirmed', 'completed'),

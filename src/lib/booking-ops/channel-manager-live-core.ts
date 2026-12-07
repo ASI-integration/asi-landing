@@ -4,6 +4,7 @@
  * No real provider APIs, polling, webhooks, or outbound OTA writes.
  */
 import { createHash, randomUUID } from 'node:crypto';
+import { Cm02NormalizedExportAdapter, cm02ManualRows, cm02StorageProvider, validateCm02Config, type Cm02ImportInput } from './channel-manager-provider-import';
 import { supabase } from '@/lib/supabase';
 import { cancelReservation, getUnifiedAvailability, restoreReservation } from '@/lib/reservations/ledger';
 import {
@@ -2479,6 +2480,8 @@ export async function runChannelManagerInitialSync(input: {
   connectionId: string;
   snapshot?: ManualChannelSnapshot;
   reuseImportedRows?: boolean;
+  /** Trusted server-only normalized export; never forwarded from public request metadata. */
+  providerImport?: Cm02ImportInput;
   metadata?: Record<string, unknown>;
   /** Test/harness-only: fail immediately after Booking Ops create. */
   injectFailureAfterBookingOpsCreate?: boolean;
@@ -2508,13 +2511,33 @@ export async function runChannelManagerInitialSync(input: {
 
     stage = 'load_provider_data';
     await updateRunProgress(runId, { stage, counters });
-    const adapter = createChannelLiveCoreAdapter(connection.provider, {
-      snapshot: input.snapshot,
-      reuseImportedRows: input.reuseImportedRows === true,
-      connectionId: connection.id,
-    });
+    let adapter: ChannelManagerLiveCoreAdapter;
+    if (input.providerImport) {
+      // The persisted connection has one explicit source and canonical property.
+      // No source selection, account or local mapping is inferred from the export.
+      const cfg = validateCm02Config(input.providerImport.config);
+      if (input.snapshot || input.reuseImportedRows || !connectionScope.accountId
+        || cfg.connectionId !== connection.id || cfg.accountId !== connectionScope.accountId
+        || cm02StorageProvider(cfg.source) !== connection.provider
+        || cfg.source !== connection.metadata.cm02SourceId
+        || (connection.provider === 'other' && cfg.source !== connection.sourceId)
+        || cfg.providerAccountRef !== connection.providerAccountRef
+        || cfg.mappings.length !== 1 || cfg.mappings[0].propertySetupId !== connectionScope.propertySetupId) {
+        throw Object.assign(new Error('account_scope_mismatch'),{code:'account_scope_mismatch'});
+      }
+      adapter = new Cm02NormalizedExportAdapter({config:cfg,snapshot:input.providerImport.snapshot});
+    } else {
+      adapter = createChannelLiveCoreAdapter(connection.provider, {
+        snapshot: input.snapshot,
+        reuseImportedRows: input.reuseImportedRows === true,
+        connectionId: connection.id,
+      });
+    }
     if (input.snapshot) receipt = snapshotReceipt(input.snapshot, runId);
     const snapshot = await adapter.loadInitialSnapshot();
+    if (input.providerImport) {
+      receipt = snapshotReceipt(cm02ManualRows(snapshot), runId);
+    }
     cursors = snapshot.cursors;
 
     const skipRowImport = input.reuseImportedRows === true && !input.snapshot;
@@ -2582,6 +2605,7 @@ export async function runChannelManagerInitialSync(input: {
           reservationMetadata,
           injectFailureAfterBookingOpsCreate: input.injectFailureAfterBookingOpsCreate === true,
           scope: connectionScope,
+          externalBookingIds: input.providerImport ? snapshot.bookings.map(b => b.externalBookingId) : undefined,
         },
       );
     };

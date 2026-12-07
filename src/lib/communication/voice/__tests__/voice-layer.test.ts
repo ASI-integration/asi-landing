@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { handleVoiceTranscript } from '../orchestrator';
+import { EscalationReason } from '../../types';
 import { VOICE_CHANNEL_CAPABILITIES } from '../capabilities';
 import { canTransitionVoiceState, transitionVoiceState } from '../state-machine';
 import { formatVoiceSafeText } from '../formatter';
@@ -51,11 +52,12 @@ describe('voice layer', () => {
     expect(r.brain.outcome).toBe('replied');
     expect(r.output.text.length).toBeGreaterThan(0);
     expect(r.output.text.length).toBeLessThanOrEqual(360);
-    expect(r.output.mode).toBe('speak');
+    // The greeting asks the caller to identify their role: this is a legitimate clarification.
+    expect(r.output.mode).toBe('clarify');
     expect(r.session.state).toBe('awaiting_user');
   });
 
-  it('escalation creates/uses operator review and returns handoff voice output', async () => {
+  it('unverified urgent access returns immediate text-only escalation without an unscoped review', async () => {
     const r = await handleVoiceTranscript({
       channel: 'telegram_voice',
       actorId: 'test-user-2',
@@ -68,9 +70,23 @@ describe('voice layer', () => {
 
     const reviews = listEscalationReviews({ limit: 50 });
     const voiceReview = reviews.find(x => x.channel === 'telegram_voice' && x.targetId === 'test-user-2');
-    expect(voiceReview).toBeTruthy();
-    expect(voiceReview?.source?.source).toBe('voice');
-    expect(String(voiceReview?.source?.transcript ?? '')).toMatch(/urgent lock failed/i);
+    expect(voiceReview).toBeUndefined();
+    expect(r.brain.escalation?.reason).toBe(EscalationReason.UrgentIssue);
+    expect(r.brain.voiceTextOnly).toBe(true);
+    expect(r.output.textOnly).toBe(true);
+    expect(r.output.text).toMatch(/booking contacts/i);
+    expect(r.output.text).not.toMatch(/I.ve forwarded|I.m passing/i);
+  });
+
+  it('immediate Russian danger returns deterministic text without waiting for identity', async () => {
+    const r = await handleVoiceTranscript({
+      channel: 'telegram_voice', actorId: 'safety-ru', transcript: 'В квартире пахнет газом',
+      providerUpdateId: 90001,
+    });
+    expect(r.output.shouldEscalate).toBe(true);
+    expect(r.output.textOnly).toBe(true);
+    expect(r.output.text).toMatch(/экстренные службы/iu);
+    expect(listEscalationReviews({limit:50}).find(x=>x.targetId==='safety-ru')).toBeUndefined();
   });
 });
 

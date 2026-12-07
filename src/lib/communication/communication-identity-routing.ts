@@ -235,7 +235,8 @@ export function shouldSavePendingIdentityMessage(messageText: string): boolean {
   if (!normalized) return false;
   if (normalized.startsWith('/')) return false;
   if (IDENTITY_SELECTION_TEXTS.has(normalized)) return false;
-  if (isGuestSelfDeclaration(normalized) || isOwnerSelfDeclaration(normalized)) return false;
+  // Preserve a mixed role declaration + substantive question for replay.
+  if (/^(?:я\s+гость|гость|я\s+владелец|я\s+управляющий)$/iu.test(normalized)) return false;
   return true;
 }
 
@@ -353,6 +354,32 @@ export async function resolveCommunicationIdentityRoute(params: {
 }): Promise<CommunicationIdentityRoutingDecision> {
   const { envelope, identity } = params;
   const messageText = text(envelope.messageText);
+  // A denied server-verified binding is authoritative. A sender's declared
+  // role, old conversation selection or CRM alias cannot undo that denial.
+  if (identity.reason === 'verified_sender_scope_conflict'
+      || identity.reason === 'verified_account_channel_binding_required') {
+    return {
+      senderIdentity: 'unknown',
+      route: 'unknown_clarify',
+      shouldRunGuestConcierge: false,
+      replyText: UNKNOWN_IDENTITY_CLARIFY_RU,
+      reason: identity.reason,
+      audit: { identityStatus: identity.status, identityReason: identity.reason },
+    };
+  }
+  // Verified identity must not be overridden by client-supplied role hints.
+  // This branch does not authorize any property fact or reservation operation.
+  if (identity.reason === 'verified_account_channel_binding'
+      && identity.status === 'resolved' && identity.role === 'guest'
+      && identity.accountId && identity.guestId) {
+    return {
+      senderIdentity: 'guest',
+      route: 'guest_concierge',
+      shouldRunGuestConcierge: true,
+      reason: 'verified_account_channel_binding',
+      audit: { identityStatus: identity.status, identityReason: identity.reason },
+    };
+  }
   const metaIdentity = metadataIdentity(envelope);
   const boundIdentity = identityFromBinding(identity);
   const telegramMeta =
@@ -363,6 +390,20 @@ export async function resolveCommunicationIdentityRoute(params: {
         })
       : null;
 
+  // A greeting from an unidentified sender must offer the role chooser,
+  // not silently start a guest session. Other neutral meta questions remain
+  // context-free and never authorize a reservation.
+  if (telegramMeta?.kind === 'greeting' && !metaIdentity && !boundIdentity
+      && !params.rememberedIdentity) {
+    return {
+      senderIdentity: 'unknown', route: 'unknown_clarify', shouldRunGuestConcierge: false,
+      replyText: telegramMeta.classification.lang === 'en'
+        ? 'Hello! Are you an owner/manager or a guest?' : UNKNOWN_IDENTITY_CLARIFY_RU,
+      replyMarkup: UNKNOWN_IDENTITY_INLINE_KEYBOARD,
+      reason: 'unknown_sender_greeting_needs_role',
+      audit: { identityStatus: identity.status, identityReason: identity.reason },
+    };
+  }
   if (telegramMeta) {
     return {
       senderIdentity: metaIdentity ?? boundIdentity ?? params.rememberedIdentity ?? 'unknown',
@@ -468,13 +509,16 @@ export async function resolveCommunicationIdentityRoute(params: {
     messageText,
     currentIdentity: senderIdentity,
   });
+  const explicitGuestTurn = guestSelfDeclared
+    || currentIntentRoute.detectedIntent === 'guest_local_recommendation';
+
 
   if (
     !metaIdentity &&
     (senderIdentity === 'owner' || senderIdentity === 'manager') &&
     isGuestConciergeIntent(currentIntentRoute.detectedIntent) &&
     currentIntentRoute.shouldAskRoleConfirmation &&
-    (!onboarding.active || !looksLikeOwnerOnboardingContinuation(messageText, onboarding.missing))
+    (!onboarding.active || explicitGuestTurn || !looksLikeOwnerOnboardingContinuation(messageText, onboarding.missing))
   ) {
     return {
       senderIdentity,
@@ -498,7 +542,7 @@ export async function resolveCommunicationIdentityRoute(params: {
     senderIdentity === 'lead' &&
     isGuestConciergeIntent(currentIntentRoute.detectedIntent) &&
     currentIntentRoute.shouldAskRoleConfirmation &&
-    !looksLikeOwnerOnboardingContinuation(messageText, onboarding.missing)
+    (explicitGuestTurn || !looksLikeOwnerOnboardingContinuation(messageText, onboarding.missing))
   ) {
     return {
       senderIdentity,

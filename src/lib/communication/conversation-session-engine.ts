@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { randomUUID } from 'crypto';
+import { randomUUID, createHash } from 'crypto';
 import {
   DeliveryStatus,
   MessageDirection,
@@ -22,6 +22,13 @@ interface Store {
 
 const SESSION_DIR = process.env.CONVERSATION_SESSION_DIR ?? process.env.SESSION_STORE_DIR ?? '/tmp';
 const MAX_LAST_MESSAGES = Number(process.env.CONVERSATION_SESSION_MAX_MESSAGES ?? 20);
+const SCOPED_PREFIX = 'scoped-guest-v1:';
+function isScopedKey(key: string): boolean {
+  return /^scoped-guest-v1:[a-f0-9]{64}$/.test(key);
+}
+function sessionMatchesKey(key: string, session: ConversationSession): boolean {
+  return isScopedKey(key) ? session.scopedMemoryKey === key : session.scopedMemoryKey === undefined;
+}
 
 class FileBackedStore implements Store {
   private cache = new Map<string, ConversationSession>();
@@ -40,18 +47,51 @@ class FileBackedStore implements Store {
     }
   }
 
+  private scopedDirectory(): string {
+    const dir = path.join(SESSION_DIR, 'asi-conv-scoped-v1');
+    try { fs.mkdirSync(dir, { mode: 0o700 }); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    }
+    const st = fs.lstatSync(dir);
+    if (!st.isDirectory() || st.isSymbolicLink() || (st.mode & 0o077) !== 0 ||
+        (typeof process.getuid === 'function' && st.uid !== process.getuid())) {
+      throw new Error('conversation_session_private_directory_required');
+    }
+    return dir;
+  }
+
   private filePath(key: string): string {
+    // Separate namespace: a legacy sanitized actor string can never alias a
+    // scoped guest file. Do not migrate unscoped history into scoped memory.
+    if (isScopedKey(key)) return path.join(this.scopedDirectory(), key.slice(SCOPED_PREFIX.length) + '.json');
     // keep filenames stable and safe
     const safe = key.replace(/[^a-zA-Z0-9._-]/g, '_');
     return path.join(SESSION_DIR, `asi-conv-sess-${safe}.json`);
   }
 
   get(key: string): ConversationSession | undefined {
-    if (this.cache.has(key)) return this.cache.get(key);
+    if (this.cache.has(key)) {
+      const cached = this.cache.get(key)!;
+      return sessionMatchesKey(key, cached) ? cached : undefined;
+    }
     if (!this.fsAvailable) return undefined;
     try {
-      const raw = fs.readFileSync(this.filePath(key), 'utf-8');
+      let raw: string;
+      const file = this.filePath(key);
+      if (isScopedKey(key)) {
+        const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+        try {
+          const st = fs.fstatSync(fd);
+          if (!st.isFile() || st.size > 2 * 1024 * 1024 || (st.mode & 0o077) !== 0 ||
+              (typeof process.getuid === 'function' && st.uid !== process.getuid())) return undefined;
+          raw = fs.readFileSync(fd, 'utf-8');
+        } finally { fs.closeSync(fd); }
+      } else {
+        raw = fs.readFileSync(file, 'utf-8');
+      }
       const s = JSON.parse(raw) as ConversationSession;
+      if (!sessionMatchesKey(key, s)) return undefined;
       this.cache.set(key, s);
       return s;
     } catch {
@@ -60,10 +100,22 @@ class FileBackedStore implements Store {
   }
 
   set(key: string, session: ConversationSession): void {
+    if (!sessionMatchesKey(key, session)) throw new Error('conversation_session_scope_mismatch');
     this.cache.set(key, session);
     if (!this.fsAvailable) return;
     try {
-      fs.writeFileSync(this.filePath(key), JSON.stringify(session), 'utf-8');
+      if (isScopedKey(key)) {
+        const target = this.filePath(key);
+        const temporary = target + '.' + randomUUID() + '.tmp';
+        try {
+          fs.writeFileSync(temporary, JSON.stringify(session), { encoding: 'utf-8', mode: 0o600, flag: 'wx' });
+          fs.renameSync(temporary, target);
+        } finally {
+          try { fs.unlinkSync(temporary); } catch { /* already renamed */ }
+        }
+      } else {
+        fs.writeFileSync(this.filePath(key), JSON.stringify(session), 'utf-8');
+      }
     } catch {
       // best-effort
     }
@@ -78,6 +130,19 @@ const store: Store = new FileBackedStore();
 
 function sessionKey(channel: string, actorId: string): string {
   return `${channel}:${actorId}`;
+}
+
+/** Session history belongs to a verified account/guest and exact stay.
+ * The durable 24-month guest profile is separately scoped by account+guest
+ * and can carry approved preferences across stays. No chat-ID-only fallback
+ * is used for an established scoped identity. */
+function scopedGuestSessionKey(envelope: InboundMessageEnvelope, identity?: IdentityResolution): string | undefined {
+  if (identity?.status !== 'resolved' || identity.role !== 'guest' || !identity.accountId || !identity.guestId) return undefined;
+  const ids = [identity.accountId, identity.guestId, identity.propertyId ?? null, identity.reservationId ?? null];
+  if (ids.some(v => v !== null && (typeof v !== 'string' || !v || v.length > 320 || /\s/u.test(v)))) {
+    throw new Error('invalid_conversation_session_scope');
+  }
+  return SCOPED_PREFIX + createHash('sha256').update(JSON.stringify([envelope.channel, ...ids])).digest('hex');
 }
 
 export function resolveActorId(envelope: InboundMessageEnvelope, identity?: IdentityResolution): string {
@@ -268,7 +333,8 @@ export function getOrCreateConversationSession(params: {
   identity?: IdentityResolution;
 }): { session: ConversationSession; created: boolean; key: string } {
   const actorId = resolveActorId(params.envelope, params.identity);
-  const key = sessionKey(params.envelope.channel, actorId);
+  const scopedKey = scopedGuestSessionKey(params.envelope, params.identity);
+  const key = scopedKey ?? sessionKey(params.envelope.channel, actorId);
   const existing = store.get(key);
   if (existing) {
     const updated = mergeLinkedEntities({ ...existing, updatedAt: nowIso() }, params.identity);
@@ -282,8 +348,11 @@ export function getOrCreateConversationSession(params: {
     role: params.identity?.role ?? 'unknown',
     identity: params.identity,
   });
-  store.set(key, created);
-  return { session: created, created: true, key };
+  const session = scopedKey
+    ? { ...mergeLinkedEntities(created, params.identity), scopedMemoryKey: scopedKey }
+    : created;
+  store.set(key, session);
+  return { session, created: true, key };
 }
 
 export function appendSessionMessage(params: {

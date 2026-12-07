@@ -9,7 +9,7 @@
 import { randomUUID } from 'node:crypto';
 import { EmailAdapter, type EmailInboundPayload, getPrimaryEmailAddress } from './channels/email';
 import { processMessage } from './orchestrator';
-import { bindIdentity } from './identity-binding';
+import { bindIdentity, type VerifiedInboundScope } from './identity-binding';
 import { resolveCommunicationIdentityRoute } from './communication-identity-routing';
 import {
   appendSessionMessage,
@@ -56,6 +56,7 @@ export type EmailInboundProcessingResult = {
 export async function processEmailInbound(params: {
   payload: EmailInboundPayload;
   adapter?: EmailAdapter;
+  verifiedScope?: VerifiedInboundScope;
 }): Promise<EmailInboundProcessingResult> {
   const adapter = params.adapter ?? new EmailAdapter();
   const from = getPrimaryEmailAddress(params.payload.from);
@@ -91,7 +92,7 @@ export async function processEmailInbound(params: {
     text: envelope.messageText ?? subject ?? '',
   });
 
-  const orchestratorResult = await processMessage(envelope);
+  const orchestratorResult = await (params.verifiedScope ? processMessage(envelope, params.verifiedScope) : processMessage(envelope));
 
   if (orchestratorResult.outcome === ProcessOutcome.Duplicate) {
     return {
@@ -104,7 +105,7 @@ export async function processEmailInbound(params: {
     };
   }
 
-  const identity = await bindIdentity(envelope).catch(() => null);
+  const identity = await (params.verifiedScope ? bindIdentity(envelope, params.verifiedScope) : bindIdentity(envelope)).catch(() => null);
   const groundedOrchestrator = await recoverDraftOnlyGroundedGuestReply({
     envelope,
     orchestrator: orchestratorResult,
@@ -148,6 +149,7 @@ export async function processEmailInbound(params: {
 export async function processEmailInboundMessage(params: {
   payload: EmailInboundPayload;
   adapter?: EmailAdapter;
+  verifiedScope?: VerifiedInboundScope;
 }): Promise<EmailInboundProcessingResult> {
   return processEmailInbound(params);
 }
@@ -173,7 +175,9 @@ async function recoverDraftOnlyGroundedGuestReply(params: {
   identity: IdentityResolution | null;
   adapter: EmailAdapter;
 }): Promise<ProcessResult> {
-  if (!isEmailDraftOnly() || !isResolvedGuestIdentity(params.identity)) {
+  if (!isEmailDraftOnly() || !isResolvedGuestIdentity(params.identity)
+      || params.identity?.reason !== 'verified_account_channel_binding'
+      || !params.identity.accountId || !params.identity.guestId) {
     return params.orchestrator;
   }
 
@@ -196,6 +200,7 @@ async function recoverDraftOnlyGroundedGuestReply(params: {
   const bookingObjectContext = await resolveEmailGuestBookingObjectContext({
     guest_email: guestEmail,
     text: messageText,
+    verifiedIdentity: params.identity,
   }).catch(() => null);
   if (
     !bookingObjectContext?.booking_resolved ||
