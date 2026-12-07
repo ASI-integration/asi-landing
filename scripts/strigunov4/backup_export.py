@@ -171,10 +171,16 @@ def export(source):
         key = tmp / "ssh_key"
         key.write_text(source["STAGING_SSH_PRIVATE_KEY"].rstrip("\n") + "\n")
         key.chmod(0o600)
-        common = ["-i", str(key), "-p", str(port),
+        # Ignore system/user SSH config and all trust sources except the pinned scan.
+        common = ["-F", "/dev/null", "-i", str(key), "-p", str(port),
                   "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
                   "-o", "StrictHostKeyChecking=yes",
                   "-o", "UserKnownHostsFile=" + str(known),
+                  "-o", "GlobalKnownHostsFile=/dev/null",
+                  "-o", "KnownHostsCommand=none",
+                  "-o", "VerifyHostKeyDNS=no",
+                  "-o", "UpdateHostKeys=no",
+                  "-o", "HostKeyAlgorithms=ssh-ed25519",
                   "-o", "ConnectTimeout=20"]
         remote = user + "@" + host
         folder = ".strigunov4-staging-backups"
