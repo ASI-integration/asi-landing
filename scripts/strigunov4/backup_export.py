@@ -12,7 +12,7 @@ from urllib.parse import urlparse, unquote
 from preflight import PROJECT, target_valid
 from tls_guard import ca_bytes
 
-EXPECTED_HOST_FP = "SHA256:LeYiv/JvQBkIbDBo6J5LtLKOFEQTkf6xxbgWXNcKt3g"
+EXPECTED_HOST_FP = "SHA256:4jthmV4T6fPI1UfSOqqZ/21Qf0H0AcJ9GgE641Xzz4k"
 RECIPIENT_FP = "6A:FA:98:2F:3E:07:37:E1:56:7E:13:BF:DB:85:8D:9E:EF:00:ED:E8:6B:48:1A:69:D7:58:A7:F3:E1:07:A7:33"
 PG_IMAGE = "postgres:17@sha256:2d2b8998d31037bf721cfdf764d76ba74171b4fab3431b7f72c27c56ddbdf9e3"
 WORKFLOW = "ASI-integration/asi-landing/.github/workflows/strigunov4-staging-secure-backup.yml@refs/heads/main"
@@ -98,7 +98,8 @@ def ssh_identity(tmp, host, port):
     keyfile.chmod(0o600)
     fingerprint = checked(["ssh-keygen", "-lf", str(keyfile)],
                           category="SSH_HOSTKEY_FINGERPRINT")
-    if EXPECTED_HOST_FP not in fingerprint:
+    fields = fingerprint.split()
+    if len(fields) < 3 or fields[1] != EXPECTED_HOST_FP or fields[-1] != "(ED25519)":
         raise GateError("SSH_HOSTKEY_MISMATCH")
     return keyfile
 
@@ -125,6 +126,8 @@ def export(source):
     with tempfile.TemporaryDirectory(prefix="strigunov4-backup-") as td:
         tmp = Path(td)
         tmp.chmod(0o700)
+        # Check the independently verified server identity before accessing the DB.
+        known = ssh_identity(tmp, host, port)
         root = tmp / "roots.pem"
         root.write_bytes(Path("/etc/ssl/certs/ca-certificates.crt").read_bytes()
                          + b"\n" + ca_bytes())
@@ -165,9 +168,6 @@ def export(source):
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
         for fn in ("db.dump", "globals.sql", "toc.txt", "plaintext.tar.gz"):
             (tmp / fn).unlink()
-        # Host-key trust established from an independently accepted SSH
-        # fingerprint of the same VPS over Tailscale; do not use TOFU.
-        known = ssh_identity(tmp, host, port)
         key = tmp / "ssh_key"
         key.write_text(source["STAGING_SSH_PRIVATE_KEY"].rstrip("\n") + "\n")
         key.chmod(0o600)
