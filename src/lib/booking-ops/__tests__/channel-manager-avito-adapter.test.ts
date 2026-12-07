@@ -311,3 +311,25 @@ describe('Avito official offline Live Core adapter', () => {
     }
   });
 });
+
+describe('Avito snapshot pagination',()=>{
+  it('delivers immutable pages before a changed snapshot and detects rate-only changes',async()=>{
+    const a=adapter();
+    a.transport.seedBooking(ITEM,seedBooking('active',{avito_booking_id:22222}));
+    const first=await a.loadIncrementalBatch({cursor:null,limit:1});
+    expect(first.hasMore).toBe(true);
+    a.transport.seedBooking(ITEM,seedBooking('active',{avito_booking_id:9999}));
+    const retry=await a.loadIncrementalBatch({cursor:null,limit:1});
+    expect(retry).toEqual(first);
+    const second=await a.loadIncrementalBatch({cursor:first.nextCursor,limit:1});
+    expect(second.hasMore).toBe(false);
+    expect([...first.bookings,...second.bookings].map(x=>x.externalBookingId).sort()).toEqual(['11111','22222']);
+    const changed=await a.loadIncrementalBatch({cursor:second.nextCursor});
+    expect(changed.bookings.map(x=>x.externalBookingId).sort()).toEqual(['11111','22222','9999']);
+    a.simulatePriceWrite(ITEM,{prices:[{date_from:'2026-12-20',date_to:'2026-12-20',night_price:5500}]});
+    const rates=await a.loadIncrementalBatch({cursor:changed.nextCursor});
+    expect(rates.nextCursor.checkpoint).not.toBe(changed.nextCursor.checkpoint);
+    expect(rates.pricing.some(x=>x.priceAmount===5500)).toBe(true);
+    await expect(adapter().loadIncrementalBatch({cursor:first.nextCursor,limit:1})).rejects.toThrow('offline_snapshot_continuation_unavailable');
+  });
+});

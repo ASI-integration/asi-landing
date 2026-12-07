@@ -207,6 +207,8 @@ export async function tryCommunicationAutopilotV1OrchestratorTurn(
     accountId: input.identity.status === 'resolved' ? input.identity.accountId : null,
     propertyId: input.identity.accountId ? propertyId : null,
     binding: input.memoryBinding,
+    ...(input.identity.status === 'resolved' && input.identity.reservationId
+      ? {reservationId:input.identity.reservationId,reservationSource:'telegram' as const} : {}),
     guestId: input.identity.status === 'resolved' && input.identity.accountId ? input.identity.guestId : null,
     requestText: input.text,
   });

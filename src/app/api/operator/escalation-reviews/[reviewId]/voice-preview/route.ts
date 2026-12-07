@@ -82,7 +82,7 @@ export async function POST(req:Request,{params}:{params:{reviewId:string}}){
     const lang=detected;
     const booking=await resolveTelegramGuestBookingObjectContext({telegram_chat_id:Number(actor),verifiedIdentity:identity});
     if(!booking.booking_resolved||!booking.property_resolved||!booking.access_verified)return response({ok:false,error:'verified_guest_required'},409);
-    const memory=await loadRelevantGuestMemory({accountId,guestId,propertyId:review.propertyId,reservationId:review.reservationId,requestText:transcript});
+    const memory=await loadRelevantGuestMemory({accountId,guestId,propertyId:review.propertyId,reservationId:review.reservationId,reservationSource:'telegram',requestText:transcript});
     if(!memory)return response({ok:false,error:'guest_memory_unavailable'},409);
     const fields=bookingObjectContextToAutopilotFields(booking);
     // Preview only non-secret object context; do not voice codes, addresses or credentials.

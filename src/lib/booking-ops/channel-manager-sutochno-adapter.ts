@@ -3,7 +3,6 @@
  * contract through SimulatedSutochnoTransport. Real HTTP, credentials and
  * outbound live writes stay off.
  */
-import { createHash } from 'node:crypto';
 import {
   SUTOCHNO_ACCOUNT_SCOPE_MISMATCH_CODE,
   SUTOCHNO_DISCONNECTED_CODE,
@@ -30,6 +29,10 @@ import {
 } from './channel-manager-sutochno-schema-validator';
 import {
   classifyBookingChange,
+  createOfflineSnapshotPage,
+  offlineSnapshotPageCheckpoint,
+  readOfflineSnapshotPage,
+  type OfflineSnapshotPage,
   normalizeExternalBookingStatus,
   rejectLiveCoreOutboundWrite,
   type ChannelLiveAdapterIdentity,
@@ -112,6 +115,8 @@ export class SutochnoOfflineLiveCoreAdapter implements ChannelManagerLiveCoreAda
   readonly listingMap: SutochnoListingMap;
   private readonly previousByObjectId = new Map<string, Map<string, NormalizedExternalBookingStatus>>();
   private lastCheckpoint: string | null = null;
+  private pendingSnapshot: OfflineSnapshotPage | null = null;
+  private incrementalBusy = false;
 
   constructor(input: {
     asiAccountId: string;
@@ -212,7 +217,8 @@ export class SutochnoOfflineLiveCoreAdapter implements ChannelManagerLiveCoreAda
     const bookings = await this.fetchInitialBookingSnapshot();
     const calendar = await this.fetchCalendarSnapshot();
     const pricing = await this.fetchPricingSnapshot();
-    this.lastCheckpoint = this.hashBookings(bookings);
+    this.pendingSnapshot = null;
+    this.lastCheckpoint = offlineSnapshotPageCheckpoint(createOfflineSnapshotPage({startCheckpoint:null,bookings,calendar,pricing}));
     return {
       properties,
       bookings,
@@ -226,23 +232,30 @@ export class SutochnoOfflineLiveCoreAdapter implements ChannelManagerLiveCoreAda
     cursor: ChannelLiveProviderCursor | null;
     limit?: number;
   }): Promise<ChannelLiveIncrementalBatch> {
-    const bookings = await this.fetchInitialBookingSnapshot();
-    const next = this.hashBookings(bookings);
-    const unchanged = Boolean(input.cursor?.checkpoint) && input.cursor?.checkpoint === next;
-    const calendar = unchanged ? [] : await this.fetchCalendarSnapshot();
-    this.lastCheckpoint = next;
-    return {
-      bookings: unchanged ? [] : bookings.slice(0, input.limit ?? bookings.length),
-      calendar,
-      pricing: [],
-      currentCursor: input.cursor,
-      nextCursor: {
-        stream: 'incremental',
-        checkpoint: next,
-        note: 'Derived from official iCal export, not a Sutochno cursor API.',
-      },
-      hasMore: false,
-    };
+    if (this.incrementalBusy) throw new Error('offline_snapshot_busy');
+    this.incrementalBusy = true;
+    try {
+    const current=input.cursor?.checkpoint??null;
+    if(input.limit!==undefined&&(!Number.isSafeInteger(input.limit)||input.limit<=0))throw new Error('offline_snapshot_invalid_limit');
+    if(this.pendingSnapshot&&current===offlineSnapshotPageCheckpoint(this.pendingSnapshot)){
+      // Only the caller's final checkpoint acknowledges delivery of every page.
+      this.pendingSnapshot=null;
+    }
+    if(!this.pendingSnapshot){
+      if(current?.includes(':offset:'))throw new Error('offline_snapshot_continuation_unavailable');
+      // Observe other streams before mutating local booking history.
+      const calendar=await this.fetchCalendarSnapshot();
+      const pricing=await this.fetchPricingSnapshot();
+      const bookings=await this.fetchInitialBookingSnapshot();
+      const snapshot=createOfflineSnapshotPage({startCheckpoint:current,bookings,calendar,pricing});
+      const next=offlineSnapshotPageCheckpoint(snapshot);
+      if(current===next)return {bookings:[],calendar:[],pricing:[],currentCursor:input.cursor,nextCursor:{stream:'incremental',checkpoint:next},hasMore:false};
+      this.pendingSnapshot=snapshot;
+    }
+    const page=readOfflineSnapshotPage(this.pendingSnapshot,input.cursor,input.limit);
+    if(!page.hasMore)this.lastCheckpoint=page.nextCursor.checkpoint;
+    return page;
+    } finally { this.incrementalBusy = false; }
   }
 
   async readBookings(): Promise<ChannelLiveExternalBooking[]> {
@@ -405,15 +418,6 @@ export class SutochnoOfflineLiveCoreAdapter implements ChannelManagerLiveCoreAda
     return bookings;
   }
 
-  private hashBookings(bookings: ChannelLiveExternalBooking[]): string {
-    return createHash('sha256').update(JSON.stringify(bookings.map((item) => ({
-      id: item.externalBookingId,
-      objectId: item.externalObjectId,
-      status: item.status,
-      checkInDate: item.checkInDate,
-      checkOutDate: item.checkOutDate,
-    })))).digest('hex');
-  }
 
   private call(
     method: 'GET' | 'PUT' | 'OWNER_BINDING',

@@ -359,6 +359,8 @@ export async function resolveOperatorHandoffWithReply(input: {
       accountId: review.accountId,
       propertyId: review.propertyId,
       reservationId: review.reservationId,
+      guestId,
+      ...(review.source?.reservation_source === 'telegram' ? {reservationSource:'telegram' as const} : {}),
     });
     const reason = String(review.escalationReason ?? '').toLowerCase();
     const eventType: GuestMemoryEventType = reason.includes('maintenance')

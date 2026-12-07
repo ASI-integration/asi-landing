@@ -165,6 +165,64 @@ export type ChannelLiveIncrementalBatch = {
   hasMore: boolean;
 };
 
+/** Offline providers expose full snapshots, not a provider-owned cursor.
+ * Keep a single immutable pending snapshot until the caller presents its final
+ * checkpoint. Partial cursor without that snapshot is refused, never guessed.
+ */
+export type OfflineSnapshotPage = {
+  startCheckpoint: string | null;
+  digest: string;
+  bookings: ChannelLiveExternalBooking[];
+  calendar: ChannelLiveCalendarDay[];
+  pricing: ChannelLiveCalendarDay[];
+};
+
+export function createOfflineSnapshotPage(input: {
+  startCheckpoint: string | null;
+  bookings: ChannelLiveExternalBooking[];
+  calendar: ChannelLiveCalendarDay[];
+  pricing: ChannelLiveCalendarDay[];
+}): OfflineSnapshotPage {
+  const bookings = structuredClone(input.bookings).sort((a,b) =>
+    JSON.stringify([a.externalObjectId,a.externalBookingId]).localeCompare(JSON.stringify([b.externalObjectId,b.externalBookingId])));
+  const calendar = structuredClone(input.calendar).sort((a,b) =>
+    JSON.stringify([a.externalObjectId,a.date]).localeCompare(JSON.stringify([b.externalObjectId,b.date])));
+  const pricing = structuredClone(input.pricing).sort((a,b) =>
+    JSON.stringify([a.externalObjectId,a.date]).localeCompare(JSON.stringify([b.externalObjectId,b.date])));
+  // Change-kind describes local observation history, not provider snapshot identity.
+  const digest = createHash('sha256').update(stableJsonValue({
+    bookings:bookings.map(({changeKind: _changeKind,...row})=>row),calendar,pricing,
+  })).digest('hex');
+  return {...input,bookings,calendar,pricing,digest};
+}
+
+export function offlineSnapshotPageCheckpoint(snapshot: OfflineSnapshotPage): string {
+  return 'snapshot-v2:'+snapshot.digest;
+}
+
+export function readOfflineSnapshotPage(snapshot: OfflineSnapshotPage, cursor: ChannelLiveProviderCursor | null, limit?:number): ChannelLiveIncrementalBatch {
+  if (limit !== undefined && (!Number.isSafeInteger(limit)||limit<=0)) throw new Error('offline_snapshot_invalid_limit');
+  const current=cursor?.checkpoint??null;
+  const final=offlineSnapshotPageCheckpoint(snapshot);
+  const partialPrefix=final+':offset:';
+  let offset=0;
+  if(current!==snapshot.startCheckpoint){
+    if(!current?.startsWith(partialPrefix))throw new Error('offline_snapshot_continuation_unavailable');
+    const suffix=current.slice(partialPrefix.length);
+    if(!/^[1-9]\d*$/.test(suffix))throw new Error('offline_snapshot_invalid_cursor');
+    offset=Number(suffix);
+    if(!Number.isSafeInteger(offset)||offset>=snapshot.bookings.length)throw new Error('offline_snapshot_invalid_cursor');
+  }
+  const end=Math.min(snapshot.bookings.length,offset+(limit??Math.max(1,snapshot.bookings.length)));
+  const hasMore=end<snapshot.bookings.length;
+  return {bookings:structuredClone(snapshot.bookings.slice(offset,end)),
+    calendar:offset===0?structuredClone(snapshot.calendar):[],
+    pricing:offset===0?structuredClone(snapshot.pricing):[],
+    currentCursor:cursor,
+    nextCursor:{stream:'incremental',checkpoint:hasMore?partialPrefix+end:final},
+    hasMore};
+}
+
 export type ManualChannelIncrementalDelta = {
   bookings?: Array<Record<string, unknown>>;
   calendar?: Array<Record<string, unknown>>;
@@ -2584,6 +2642,7 @@ export async function runChannelManagerInitialSync(input: {
 
     stage = 'process_bookings';
     await updateRunProgress(runId, { stage, counters, warnings });
+    warnings = []; // Processing failures are tracked separately from pre-import observations.
     const harnessMeta = input.metadata;
     const isAcceptanceHarness = harnessMeta?.acceptanceHarness === LIVE_CORE_ACCEPTANCE_HARNESS
       && typeof harnessMeta.acceptanceExecutionId === 'string'
@@ -2618,6 +2677,17 @@ export async function runChannelManagerInitialSync(input: {
       }, processBookings);
     } else {
       await processBookings();
+    }
+
+    const finalAvailability = await auditChannelImportAvailability(connection.id);
+    warnings.push(...await getChannelImportConflicts(connection.id));
+    for (const check of finalAvailability) {
+      if (check.status === 'no_conflict') continue;
+      warnings.push({
+        type: 'availability_conflict',
+        severity: check.status === 'confirmed_conflict' ? 'blocker' : 'warning',
+        message: check.safeSummary,
+      });
     }
 
     stage = 'persist_counters';

@@ -1528,6 +1528,8 @@ export async function processMessage(envelope: InboundMessageEnvelope, verifiedS
     accountId: identity.status === 'resolved' ? identity.accountId : null,
     propertyId: identity.accountId ? identity.propertyId : null,
     binding: memoryBinding,
+    ...(envelope.channel === 'telegram' && identity.status === 'resolved' && identity.reservationId
+      ? {reservationId:identity.reservationId,reservationSource:'telegram' as const} : {}),
     guestId: identity.status === 'resolved' && identity.accountId ? identity.guestId : null,
     senderIdentity: senderRoute.senderIdentity,
     messageText: text,
@@ -2713,6 +2715,8 @@ export async function processMessage(envelope: InboundMessageEnvelope, verifiedS
             accountId: identity.status === 'resolved' ? identity.accountId : null,
             propertyId: identity.accountId ? propertyId : null,
             binding: memoryBinding,
+            ...(identity.status === 'resolved' && identity.reservationId
+              ? {reservationId:identity.reservationId,reservationSource:'telegram' as const} : {}),
             guestId: identity.status === 'resolved' && identity.accountId ? identity.guestId : null,
             requestText: text,
           });

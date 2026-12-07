@@ -11,7 +11,7 @@ import { generateSpeech, isTtsConfigured } from '../../voice-tts';
 const text = 'Здравствуйте, ASI.';
 function emit(s: any, event: object) { s.emit('message', Buffer.from(JSON.stringify(event)), false); }
 beforeEach(() => {
-  mock.sockets.length = 0;
+  mock.sockets.length = 0;vi.stubEnv('ASI_SYNTHETIC_NO_SEND','');
   vi.stubEnv('COMM_SALUTESPEECH_TTS_ENABLED', '1');
   vi.stubEnv('COMM_SALUTESPEECH_API_KEY', 'fixture-secret');
   vi.stubEnv('COMM_SALUTESPEECH_VOICE', 'Elena');
@@ -20,6 +20,10 @@ beforeEach(() => {
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 describe('product SaluteSpeech transport, no Engine dependency', () => {
+  it('synthetic interlock denies WebSocket and stops text at open after revocation', async () => {
+    vi.stubEnv('ASI_SYNTHETIC_NO_SEND','YES');vi.stubEnv('CI','false');expect(await generateSpeech(text)).toMatchObject({audio:null});expect(mock.sockets).toHaveLength(0);
+    vi.stubEnv('ASI_SYNTHETIC_NO_SEND','');const pending=generateSpeech(text);const socket=mock.sockets[0];vi.stubEnv('ASI_SYNTHETIC_NO_SEND','YES');socket.emit('open');expect(await pending).toMatchObject({audio:null});expect(socket.send).not.toHaveBeenCalled();
+  });
   it('uses the pinned TLS endpoint, approved voice and one request, returns valid WAV', async () => {
     expect(isTtsConfigured()).toBe(true);
     const pending = generateSpeech(text); const s = mock.sockets[0];

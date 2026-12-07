@@ -147,6 +147,17 @@ describe('YooKassa authenticated object verification', () => {
   });
 });
 
+describe('legacy subscription fail closed', () => {
+  it.each([false, true])('does not grant legacy entitlement even when provider verifies payment (test=%s)', async (test) => {
+    mockApi({...actual(), test, metadata:{user_id:'legacy-user'}});
+    expect((await handleYookassaWebhook(notification())).status).toBe(500);
+    expect(mocks.from).not.toHaveBeenCalled();
+    expect(mocks.rpc).not.toHaveBeenCalled();
+    expect(mocks.send).not.toHaveBeenCalled();
+    expect(mocks.release).toHaveBeenCalledWith('yookassa',id);
+  });
+});
+
 describe('unified order webhook', () => {
   const orderId = '10000000-0000-4000-8000-000000000001';
   const payment = () => ({ ...actual(), test:false, metadata:{ plan_code:'asi_global_unified_v1', order_id:orderId, user_id:'ignored' } });

@@ -1,3 +1,4 @@
+import { guardExternalEffect } from '@/lib/safety/no-external-effects';
 import { randomUUID } from 'node:crypto';
 import { normalizeProductSttPcm } from './product-stt-audio';
 import { productSaluteSttConfig } from './product-salute-config';
@@ -8,6 +9,7 @@ let cache: {credentials:string;scope:string;token:string;expires:number} | undef
 let pending: {credentials:string;scope:string;promise:Promise<string>} | undefined;
 function fail(): never { throw Error('PRODUCT_SALUTE_STT_UNAVAILABLE'); }
 async function json(url:string, init:RequestInit):Promise<any> {
+  guardExternalEffect('voice.saluteStt');
   const response = await fetch(url,{...init,redirect:'error',signal:AbortSignal.timeout(30000)});
   if (!response.ok || !response.body) return fail();
   const reader=response.body.getReader(); let total=0; const chunks:Uint8Array[]=[];
@@ -27,6 +29,7 @@ async function token(config:NonNullable<ReturnType<typeof productSaluteSttConfig
   try{return await promise;}finally{if(pending?.promise===promise)pending=undefined;}
 }
 export async function transcribeProductSalute(audio:ArrayBuffer):Promise<string> {
+  guardExternalEffect('voice.saluteStt');
   const config=productSaluteSttConfig(); if(!config)return fail();
   const pcm=await normalizeProductSttPcm(audio); const access=await token(config);
   const data=await json(STT,{method:'POST',headers:{Authorization:'Bearer '+access,'Content-Type':'audio/x-pcm;bit=16;rate=16000',Accept:'application/json'},body:new Uint8Array(pcm)});

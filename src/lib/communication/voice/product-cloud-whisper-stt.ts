@@ -1,3 +1,4 @@
+import { guardExternalEffect } from '@/lib/safety/no-external-effects';
 import type { DialogueLanguage } from './dialogue-languages';
 import { detectProductTranscriptLanguage } from './product-language';
 export { detectProductTranscriptLanguage } from './product-language';
@@ -8,9 +9,11 @@ import { normalizeProductSttPcm, productSttPcmToWav } from './product-stt-audio'
 const ENDPOINT='https://foundation-models.api.cloud.ru/v1/audio/transcriptions';
 const MODEL='openai/whisper-large-v3';
 export async function transcribeProductCloudWhisper(audio:ArrayBuffer):Promise<{text:string;language?:DialogueLanguage;unsupportedLanguage?:boolean}>{
+  guardExternalEffect('voice.cloudWhisper');
   const config=productCloudWhisperConfig();if(!config)throw Error('PRODUCT_CLOUD_WHISPER_UNAVAILABLE');
   const wav=productSttPcmToWav(await normalizeProductSttPcm(audio));
   const body=new FormData();body.set('model',MODEL);body.set('file',new Blob([new Uint8Array(wav)],{type:'audio/wav'}),'voice.wav');
+  guardExternalEffect('voice.cloudWhisper');
   const result=await fetch(ENDPOINT,{method:'POST',headers:{Authorization:'Bearer '+config.key,Accept:'application/json'},body,redirect:'error',signal:AbortSignal.timeout(30000)});
   if(!result.ok){await result.body?.cancel().catch(()=>undefined);throw Object.assign(Error('PRODUCT_CLOUD_WHISPER_HTTP'),{status:result.status});}
   if(!result.body)throw Error('PRODUCT_CLOUD_WHISPER_EMPTY');

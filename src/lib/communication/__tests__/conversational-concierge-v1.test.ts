@@ -224,7 +224,8 @@ describe('Conversational Concierge v1 dialogue pack', () => {
     expect(shouldSkipAutopilotV1KnowledgeBoundary('В ванной грязно, нет полотенец', 'telegram')).toBe(true);
     expect(shouldSkipAutopilotV1KnowledgeBoundary('Не работает душ', 'telegram')).toBe(true);
     expect(shouldSkipAutopilotV1KnowledgeBoundary('Куда выбросить мусор?', 'telegram')).toBe(true);
-    expect(shouldSkipAutopilotV1KnowledgeBoundary('Есть детская кроватка?', 'telegram')).toBe(true);
+    // A crib fact requires independent provenance review, even on Telegram.
+    expect(shouldSkipAutopilotV1KnowledgeBoundary('Есть детская кроватка?', 'telegram')).toBe(false);
     expect(shouldSkipAutopilotV1KnowledgeBoundary('Позовите живого оператора', 'telegram')).toBe(true);
     expect(shouldSkipAutopilotV1KnowledgeBoundary('Оплата не прошла, что делать?', 'telegram')).toBe(true);
     expect(shouldSkipAutopilotV1KnowledgeBoundary('Мне нужна помощь', 'telegram')).toBe(false);

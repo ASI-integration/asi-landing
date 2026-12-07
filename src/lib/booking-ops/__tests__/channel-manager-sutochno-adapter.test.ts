@@ -381,3 +381,27 @@ describe('Sutochno official offline Live Core adapter', () => {
     }
   });
 });
+
+describe('Sutochno snapshot pagination',()=>{
+  it('retains the pending snapshot and emits disappearance in the next snapshot',async()=>{
+    const a=adapter();
+    const before=occupancy('first');
+    before.events.push(...occupancy('second').events);
+    a.transport.seedOccupancy(OBJECT,before);
+    const first=await a.loadIncrementalBatch({cursor:null,limit:1});
+    expect(first.hasMore).toBe(true);
+    const after=occupancy('second');
+    after.events.push(...occupancy('new').events);
+    a.transport.seedOccupancy(OBJECT,after);
+    expect(await a.loadIncrementalBatch({cursor:null,limit:1})).toEqual(first);
+    const second=await a.loadIncrementalBatch({cursor:first.nextCursor,limit:1});
+    expect(second.hasMore).toBe(false);
+    expect([...first.bookings,...second.bookings].map(x=>x.externalBookingId).sort()).toEqual(['first','second']);
+    const changed=await a.loadIncrementalBatch({cursor:second.nextCursor});
+    expect(changed.bookings).toEqual(expect.arrayContaining([
+      expect.objectContaining({externalBookingId:'first',status:'cancelled'}),
+      expect.objectContaining({externalBookingId:'new'}),
+    ]));
+    await expect(adapter().loadIncrementalBatch({cursor:first.nextCursor,limit:1})).rejects.toThrow('offline_snapshot_continuation_unavailable');
+  });
+});

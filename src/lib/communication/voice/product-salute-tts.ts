@@ -1,3 +1,4 @@
+import { guardExternalEffect } from '@/lib/safety/no-external-effects';
 import WebSocket from 'ws';
 import { productSaluteConfig } from './product-salute-config';
 import { prepareRussianSaluteSpeech, createSaluteSpeechAudioCollector, salutePcmToWav } from './provider-wire-contract';
@@ -7,6 +8,7 @@ import { prepareRussianSaluteSpeech, createSaluteSpeechAudioCollector, salutePcm
  * One connection, fixed TLS destination, no retries, redirects or fallback.
  */
 export async function synthesizeProductSalute(text: string): Promise<ArrayBuffer> {
+  guardExternalEffect('voice.saluteTts');
   const config = productSaluteConfig();
   if (!config) throw new Error('PRODUCT_SALUTE_NOT_CONFIGURED');
   const plan = prepareRussianSaluteSpeech(text, config.voice, 'ru');
@@ -33,7 +35,12 @@ export async function synthesizeProductSalute(text: string): Promise<ArrayBuffer
     socket.on('error', () => finish());
     socket.on('close', () => finish());
     socket.once('open', () => {
-      if (!settled) socket.send(plan.payload, (error) => { if (error) finish(); });
+      if (!settled) {
+        try {
+          guardExternalEffect('voice.saluteTts');
+          socket.send(plan.payload, (error) => { if (error) finish(); });
+        } catch { finish(); }
+      }
     });
     socket.on('message', (data, binary) => {
       if (settled) return;

@@ -37,7 +37,7 @@ async function authorizedReview(reviewId: string) {
   if (!review) return { ok: false as const, error: 'not_found' as const };
   const guestId = String(review.source?.guest_id ?? '').trim();
   if (!guestId) return { ok: false as const, error: 'guest_memory_unavailable' as const };
-  const owner=await resolveGuestMemoryAccountId({accountId,propertyId:review.propertyId,reservationId:review.reservationId});
+  const owner=await resolveGuestMemoryAccountId({accountId,guestId,propertyId:review.propertyId,reservationId:review.reservationId,...(review.channel==='telegram'&&review.source?.source!=='guest_lifecycle_v1'?{reservationSource:'telegram' as const}:{})});
   if(owner!==accountId)return {ok:false as const,error:'guest_memory_scope_unverified' as const};
   return { ok: true as const, session, review, accountId, guestId };
 }

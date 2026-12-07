@@ -333,18 +333,16 @@ async function withPersistedFreeReport(args: {
 }
 
 /** Fetch live data, run scoring, store in cache. Never throws — logs instead. */
-async function fetchAndCache(lat: number, lon: number, locale: 'ru' | 'en'): Promise<void> {
+async function fetchAndCache(lat: number, lon: number): Promise<void> {
   try {
     const { elements, usedFallbackQuery, hadProviderFailure } = await fetchOsmData(lat, lon, {
       fastDemo: true,
       requestTimeoutMs: 5_500,
     });
-    const analysis = locale === 'ru'
-      ? withPublicVziV2(buildAnalysis(elements, lat, lon, {
-          spatialFoundation: false,
-          vziV2: vziV2MapCompleteness({ elementsCount: elements.length, hadProviderFailure, usedFallbackQuery }),
-        }))
-      : buildAnalysis(elements, lat, lon, { spatialFoundation: false });
+    const analysis = withPublicVziV2(buildAnalysis(elements, lat, lon, {
+      spatialFoundation: false,
+      vziV2: vziV2MapCompleteness({ elementsCount: elements.length, hadProviderFailure, usedFallbackQuery }),
+    }));
     applyLocationDataIntegrityGate(analysis, {
       lat,
       lon,
@@ -394,6 +392,7 @@ export async function POST(req: NextRequest) {
         accessibilityStops: cached.entry.analysis.accessibilityStops ?? [],
       });
       if (
+        !patchedProbe.vziV2Public ||
         !cacheEntryPassesDataIntegrity({
           elementsCount: cached.entry.elementsCount,
           lat: probeLat,
@@ -428,7 +427,7 @@ export async function POST(req: NextRequest) {
       // If stale, kick off a background refresh (fire-and-forget).
       if (cached.freshness === 'stale') {
         // eslint-disable-next-line @typescript-eslint/no-floating-promises
-        fetchAndCache(lat, lon, locale);
+        fetchAndCache(lat, lon);
       }
 
       const ca = patchLegacyLocationAnalysis({
@@ -436,10 +435,6 @@ export async function POST(req: NextRequest) {
         accessibilityStops: cached.entry.analysis.accessibilityStops ?? [],
       });
       if (locale === 'ru' && !ca.vziV2Public) ca.vziV2Public = unavailableVziV2Public();
-      if (locale !== 'ru') {
-        delete ca.vziV2Public;
-        delete ca.vziV2;
-      }
       const usedFb = cached.entry.source.includes('fallback');
       applyLocationDataIntegrityGate(ca, {
         lat,
@@ -507,12 +502,10 @@ export async function POST(req: NextRequest) {
       fastDemo: true,
       requestTimeoutMs: 5_500,
     });
-    const analysis = locale === 'ru'
-      ? withPublicVziV2(buildAnalysis(elements, lat, lon, {
-          spatialFoundation: wantSpatial,
-          vziV2: vziV2MapCompleteness({ elementsCount: elements.length, hadProviderFailure, usedFallbackQuery }),
-        }))
-      : buildAnalysis(elements, lat, lon, { spatialFoundation: wantSpatial });
+    const analysis = withPublicVziV2(buildAnalysis(elements, lat, lon, {
+      spatialFoundation: wantSpatial,
+      vziV2: vziV2MapCompleteness({ elementsCount: elements.length, hadProviderFailure, usedFallbackQuery }),
+    }));
     applyLocationDataIntegrityGate(analysis, {
       lat,
       lon,

@@ -3,8 +3,6 @@ import { getProvider } from '@/lib/payments/factory';
 import { updatePaymentStatus, getPaymentByTransactionId } from '@/lib/payments/db';
 import { sendPaymentConfirmation } from '@/lib/communication/notifications';
 import { claimWebhookEvent, releaseWebhookEvent } from '@/lib/payments/events';
-import { supabase } from '@/lib/supabase';
-import { sendTelegramMessage } from '@/lib/telegram';
 import { SessionStatus, transitionSessionStatus } from '@/lib/communication/session-status';
 import { getYooKassaCredentials, isYooKassaEnabled, YOOKASSA_PENDING_REVIEW_MESSAGE } from '@/lib/payments/yookassa-env';
 import { RU_UNIFIED_PLAN_CODE } from '@/lib/ru-commercial-pilot/unified-plan';
@@ -67,55 +65,12 @@ export async function handleYookassaWebhook(req: Request): Promise<NextResponse>
       });
       return NextResponse.json({ received: true });
     }
-    const userId = meta?.user_id || meta?.userId;
-    const paymentMethodId = (paymentObj.payment_method as Record<string, string> | undefined)?.id;
-
-    const isSubscriptionSuccess =
-      raw?.event === 'payment.succeeded' && userId && status === 'paid';
-
-    if (isSubscriptionSuccess) {
-      const { data: existing } = await supabase
-        .from('payments')
-        .select('id')
-        .eq('yookassa_payment_id', transactionId)
-        .single();
-
-      const amountRaw = (paymentObj.amount as { value?: string } | undefined)?.value;
-      const amountCents = amountRaw ? Math.round(parseFloat(amountRaw) * 100) : 0;
-
-      if (existing) {
-        await supabase.from('payments').update({ status: 'succeeded' }).eq('yookassa_payment_id', transactionId);
-      } else {
-        await supabase.from('payments').insert({
-          user_id: userId,
-          yookassa_payment_id: transactionId,
-          amount: amountCents,
-          status: 'succeeded',
-        });
-      }
-
-      const periodEnd = new Date();
-      periodEnd.setDate(periodEnd.getDate() + 30);
-      const { error: subError } = await supabase
-        .from('subscriptions')
-        .update({
-          status: 'active',
-          current_period_end: periodEnd.toISOString(),
-          payment_method_id: paymentMethodId ?? null,
-        })
-        .eq('user_id', userId);
-
-      if (subError) {
-        console.error('[YooKassa Webhook] subscriptions update failed', subError);
-      } else {
-        console.log(`[YooKassa Webhook] payment.succeeded → subscription active user_id=${userId}`);
-      }
-
-      const { data: user } = await supabase.from('users').select('email').eq('id', userId).single();
-      await sendTelegramMessage(`✅ Subscription payment: ${user?.email ?? userId}`);
-
-      return NextResponse.json({ received: true });
+    // Legacy checkout creation is disabled. Metadata is never local order evidence.
+    // Only the existing unified order settlement RPC may grant subscription access.
+    if (meta?.user_id || meta?.userId || meta?.plan_code) {
+      throw new Error('Legacy subscription payment not supported; verified unified order required');
     }
+    if (paymentObj.test === true) throw new Error('Test payment cannot settle a live order');
 
     const payment = await getPaymentByTransactionId(transactionId);
     if (!payment) {

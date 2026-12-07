@@ -26,6 +26,7 @@ vi.mock('@/lib/location/standalone-report-store', () => ({
 }));
 
 import { POST } from '../route';
+import { scoreVziV2 } from '@/lib/location/location-score';
 
 function magnet(p: Partial<MagnetItem> & Pick<MagnetItem, 'categoryId' | 'name' | 'distance'>): MagnetItem {
   return {
@@ -213,6 +214,32 @@ describe('POST /api/location-demo-analyze sanity envelope', () => {
     });
     mockBuildAnalysis.mockReturnValue(komendantskyFixture());
     mockCreateStandaloneReport.mockResolvedValue({ reportId: '22222222-2222-4222-8222-222222222222' });
+  });
+
+  it('computes and persists the same VZI for EN-first and RU-first requests', async () => {
+    const call = (locale: 'ru'|'en') => POST(new Request('http://localhost/api/location-demo-analyze', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({lat:60.014315,lon:30.253552,locale}),
+    }) as any);
+    mockBuildAnalysis.mockClear();
+    mockCacheSet.mockClear();
+    mockBuildAnalysis.mockImplementation((_elements, _lat, _lon, options) => ({
+      ...komendantskyFixture(),
+      vziV2:scoreVziV2([], options.vziV2),
+    }));
+    try {
+      const en=await call('en');
+      const ru=await call('ru');
+      expect(en.status).toBe(200);
+      expect(ru.status).toBe(200);
+      expect(mockBuildAnalysis.mock.calls[0][3]).toEqual(mockBuildAnalysis.mock.calls[1][3]);
+      expect(mockBuildAnalysis.mock.calls[0][3]).toHaveProperty('vziV2');
+      const enBody=await en.json(), ruBody=await ru.json();
+      expect(enBody.analysis.vziV2Public).toBeDefined();
+      expect(enBody.analysis.vziV2Public).toEqual(ruBody.analysis.vziV2Public);
+      expect(mockCacheSet).toHaveBeenCalledTimes(2);
+      expect(mockCacheSet.mock.calls[0][2].vziV2Public).toEqual(mockCacheSet.mock.calls[1][2].vziV2Public);
+    } finally {mockBuildAnalysis.mockReset();mockBuildAnalysis.mockReturnValue(komendantskyFixture());}
   });
 
   it('creates a saved free reportId for RU residential results', async () => {

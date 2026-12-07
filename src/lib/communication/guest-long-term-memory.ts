@@ -173,6 +173,7 @@ export async function resolveGuestMemoryAccountId(input: {
   accountId?: string | null;
   propertyId?: string | null;
   reservationId?: string | null;
+  reservationSource?: 'telegram';
   guestId?: string | null;
   binding?: MemoryBindingEvidence;
   db?: SupabaseLike;
@@ -190,10 +191,27 @@ export async function resolveGuestMemoryAccountId(input: {
       owners.push(accountId);
     }
     if (input.reservationId) {
-      const row = await maybeOne(db.from('booking_ops_records').select('account_id,property_id').eq('id', input.reservationId));
-      const accountId = safeAccountId(row?.account_id);
-      if (input.propertyId && row?.property_id !== input.propertyId) return null;
-      owners.push(accountId);
+      // Telegram's reservation id is not Booking Ops' generated record id.
+      // Only a typed source with matching guest, property and account may use booking_id.
+      if (input.reservationSource === 'telegram') {
+        const guestId = safeGuestId(input.guestId);
+        if (!input.propertyId || !explicit || owners[0] !== explicit) return null;
+        const source = await maybeOne(db.from('tg_guest_reservations')
+          .select('id,property_id,guest_id').eq('id', input.reservationId));
+        if (!source || String(source.id) !== input.reservationId
+          || String(source.property_id) !== input.propertyId || String(source.guest_id) !== guestId) return null;
+        const row = await maybeOne(db.from('booking_ops_records')
+          .select('id,booking_id,account_id,property_id').eq('booking_id', input.reservationId)
+          .eq('account_id', explicit).eq('property_id', input.propertyId));
+        if (!row || !row.id || String(row.booking_id) !== input.reservationId
+          || row.account_id !== explicit || row.property_id !== input.propertyId) return null;
+        owners.push(safeAccountId(row.account_id));
+      } else {
+        const row = await maybeOne(db.from('booking_ops_records').select('account_id,property_id').eq('id', input.reservationId));
+        const accountId = safeAccountId(row?.account_id);
+        if (input.propertyId && row?.property_id !== input.propertyId) return null;
+        owners.push(accountId);
+      }
     }
     if(input.binding){
       const account=safeAccountId(explicit),guest=safeGuestId(input.guestId);
@@ -763,6 +781,7 @@ export async function observeResolvedGuestInbound(input: {
   accountId?: string | null;
   propertyId?: string | null;
   reservationId?: string | null;
+  reservationSource?: 'telegram';
   guestId: string | null | undefined;
   binding?: MemoryBindingEvidence;
   senderIdentity: string | null | undefined;
@@ -799,6 +818,7 @@ export async function loadRelevantGuestMemory(input: {
   accountId?: string | null;
   propertyId?: string | null;
   reservationId?: string | null;
+  reservationSource?: 'telegram';
   guestId: string | null | undefined;
   binding?: MemoryBindingEvidence;
   requestText: string;
