@@ -68,6 +68,7 @@ class AdmissionTests(unittest.TestCase):
                 home = Path(td)
                 outside = home / 'unrelated'
                 outside.mkdir(mode=0o755)
+                outside.chmod(0o755)  # Fixture independent of the caller's umask.
                 folder = home / '.strigunov4-staging-backups'
                 if case == 'directory_link':
                     folder.symlink_to(outside, target_is_directory=True)
@@ -115,6 +116,32 @@ class AdmissionTests(unittest.TestCase):
             run.side_effect = subprocess.TimeoutExpired('synthetic-secret', 900)
             with self.assertRaisesRegex(b.GateError, '^EXPORT_UNAVAILABLE$'):
                 b.checked(['synthetic'], category='EXPORT', timeout=900)
+
+    def test_pinned_host_identity(self):
+        expected = "SHA256:4jthmV4T6fPI1UfSOqqZ/21Qf0H0AcJ9GgE641Xzz4k"
+        self.assertEqual(b.EXPECTED_HOST_FP, expected)
+        for fingerprint, allowed in ((expected, True), ("SHA256:LeYiv/JvQBkIbDBo6J5LtLKOFEQTkf6xxbgWXNcKt3g", False), (expected + "extra", False), ("SHA256:untrusted", False)):
+            with self.subTest(allowed=allowed), tempfile.TemporaryDirectory() as td, patch.object(b, "checked", side_effect=["stage.example.invalid ssh-ed25519 fixture\n", f"256 {fingerprint} fixture (ED25519)\n"]):
+                if allowed:
+                    known = b.ssh_identity(Path(td), "stage.example.invalid", 22)
+                    self.assertEqual(known.stat().st_mode & 0o777, 0o600)
+                else:
+                    with self.assertRaisesRegex(b.GateError, "^SSH_HOSTKEY_MISMATCH$"):
+                        b.ssh_identity(Path(td), "stage.example.invalid", 22)
+
+    def test_host_mismatch_stops_before_database_export(self):
+        with patch.object(b, "fingerprint_recipient"), patch.object(b, "ssh_identity", side_effect=b.GateError("SSH_HOSTKEY_MISMATCH")), patch.object(b, "checked") as run:
+            e = dict(self.good(), GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="1")
+            with self.assertRaisesRegex(b.GateError, "^SSH_HOSTKEY_MISMATCH$"):
+                b.export(e)
+            run.assert_not_called()
+
+    def test_strict_host_key_enforcement_retained(self):
+        source = Path(__file__).with_name("backup_export.py").read_text()
+        self.assertIn('StrictHostKeyChecking=yes', source)
+        self.assertIn('sys.exit(97)', source)
+        self.assertNotIn('StrictHostKeyChecking=no', source)
+        self.assertNotIn('accept-new', source)
 
     def test_image_pinned_and_role_acl_kept(self):
         self.assertIn("sha256:",b.PG_IMAGE)
