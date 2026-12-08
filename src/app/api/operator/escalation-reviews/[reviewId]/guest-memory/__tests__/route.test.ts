@@ -7,6 +7,13 @@ import {
   createOrUpdateEscalationReview,
 } from '@/lib/communication/operator-review';
 
+const recordEvent = vi.hoisted(() => vi.fn(async (_event: unknown) => undefined));
+let rowsByTable: Record<string, Record<string, unknown>[]> | undefined;
+
+vi.mock('@/lib/communication/channels', () => ({
+  getChannelAdapter: () => ({ sendMessage: async () => true }),
+}));
+
 const mocks = vi.hoisted(() => ({
   accountId: 'account-a' as string | null,
   canonicalOwner: 'account-a' as string | null,
@@ -28,16 +35,38 @@ vi.mock('@/lib/accounts', () => ({
   resolveAccountIdForUser: vi.fn(async () => mocks.accountId),
 }));
 
-vi.mock('@/lib/communication/guest-long-term-memory', () => ({
-  resolveGuestMemoryAccountId: async () => mocks.canonicalOwner,
+vi.mock('@/lib/communication/guest-long-term-memory', async original => {
+  const actual = await original<typeof import('@/lib/communication/guest-long-term-memory')>();
+  return {
+    ...actual,
+    recordGuestOperationalEvent: recordEvent,
+    resolveReviewGuestMemoryScope: async (review: Parameters<typeof actual.resolveReviewGuestMemoryScope>[0]) => {
+      if (!rowsByTable) return mocks.canonicalOwner
+        ? { accountId: mocks.canonicalOwner, guestId: review.source?.guest_id } : null;
+      return actual.resolveReviewGuestMemoryScope(review, {
+        from(table) {
+          let matches = [...(rowsByTable?.[table] ?? [])];
+          const query = {
+            select: () => query,
+            eq(field: string, value: unknown) {
+              matches = matches.filter(row => row[field] === value);
+              return query;
+            },
+            maybeSingle: async () => ({ data: matches.length === 1 ? matches[0] : null, error: null }),
+          };
+          return query;
+        },
+      });
+    },
   loadGuestLongTermMemory: (arg: unknown) => mocks.loadMemory(arg),
   upsertGuestPreference: (arg: unknown) => mocks.upsertPreference(arg),
   deleteGuestMemoryItem: (arg: unknown) => mocks.deleteItem(arg),
   correctGuestOperationalEvent: (arg: unknown) => mocks.correctEvent(arg),
   forgetGuestLongTermMemory: (arg: unknown) => mocks.forgetAll(arg),
   recordVerifiedCorporateGuestProfile: (arg: unknown) => mocks.recordCorporate(arg),
-  recordGuestSeen: (arg: unknown) => mocks.recordSeen(arg),
-}));
+    recordGuestSeen: (arg: unknown) => mocks.recordSeen(arg),
+  };
+});
 
 vi.mock('@/lib/communication/identity-binding', () => ({
   recordVerifiedGuestChannelBinding: (arg: unknown) => mocks.bindChannel(arg),
@@ -45,6 +74,8 @@ vi.mock('@/lib/communication/identity-binding', () => ({
 
 describe('operator guest-memory tenant boundary', () => {
   beforeEach(() => {
+    rowsByTable = undefined;
+    recordEvent.mockClear();
     __resetEscalationReviewStoreForTests();
     mocks.accountId = 'account-a';
     mocks.canonicalOwner = 'account-a';
@@ -57,6 +88,56 @@ describe('operator guest-memory tenant boundary', () => {
     mocks.recordSeen.mockClear();
     mocks.bindChannel.mockClear();
   });
+
+  it.each([undefined, 'telegram', 'guest_lifecycle_v1'])(
+    'checks persisted provenance for GET, PATCH and handoff (%s)', async marker => {
+      const current = marker === 'guest_lifecycle_v1';
+      rowsByTable = {
+        properties: [{ id: 'p-a', account_id: 'account-a' }],
+        tg_guest_reservations: [{ id: 'source-reservation', property_id: 'p-a', guest_id: 'guest-1' }],
+        booking_ops_records: [{ id: 'booking-record', booking_id: 'source-reservation', account_id: 'account-a', property_id: 'p-a' }],
+      };
+      const { GET, PATCH } = await import('../route');
+      const { requestOperatorHandoff, resolveOperatorHandoffWithReply } = await import('@/lib/communication/handoff-lock');
+      const review = requestOperatorHandoff({
+        accountId: 'account-a', propertyId: 'p-a', reservationId: current ? 'booking-record' : 'source-reservation',
+        sessionId: 'provenance-' + marker, channel: 'telegram', targetId: '1001',
+        escalationReason: 'maintenance',
+        source: { guest_id: 'guest-1', ...(current ? { source: marker } : marker ? { reservation_source: marker } : {}) },
+      });
+      const ctx = { params: { reviewId: review.reviewId } };
+      const edit = () => PATCH(new NextRequest('http://localhost', {
+        method: 'PATCH', body: JSON.stringify({ action: 'correct_preference', key: 'language', value: 'ru' }),
+      }), ctx);
+      expect((await GET(new NextRequest('http://localhost'), ctx)).status).toBe(200);
+      expect((await edit()).status).toBe(200);
+      rowsByTable.tg_guest_reservations[0].guest_id = 'wrong-guest';
+      expect((await GET(new NextRequest('http://localhost'), ctx)).status).toBe(403);
+      expect((await edit()).status).toBe(403);
+      rowsByTable.tg_guest_reservations[0].guest_id = 'guest-1';
+      rowsByTable.properties[0].account_id = 'new-owner';
+      expect((await GET(new NextRequest('http://localhost'), ctx)).status).toBe(403);
+      expect((await edit()).status).toBe(403);
+      expect((await PATCH(new NextRequest('http://localhost', {
+        method: 'PATCH', body: JSON.stringify({ action: 'forget_all' }),
+      }), ctx)).status).toBe(403);
+      rowsByTable.properties[0].account_id = 'account-a';
+      rowsByTable.booking_ops_records[0].account_id = 'foreign-account';
+      expect((await GET(new NextRequest('http://localhost'), ctx)).status).toBe(403);
+      rowsByTable.booking_ops_records[0].account_id = 'account-a';
+      const result = await resolveOperatorHandoffWithReply({ reviewId: review.reviewId, operatorId: 'operator-1', replyText: 'Готово' });
+      expect(result.ok).toBe(true);
+      expect(recordEvent).toHaveBeenCalledWith(expect.objectContaining({ accountId: 'account-a', guestId: 'guest-1' }));
+      rowsByTable.booking_ops_records[0].property_id = 'foreign-property';
+      const denied = requestOperatorHandoff({
+        accountId: 'account-a', propertyId: 'p-a', reservationId: current ? 'booking-record' : 'source-reservation',
+        sessionId: 'foreign-provenance-' + marker, channel: 'telegram', targetId: '1002',
+        escalationReason: 'maintenance', source: { guest_id: 'guest-1', ...(current ? { source: marker } : {}) },
+      });
+      await resolveOperatorHandoffWithReply({ reviewId: denied.reviewId, operatorId: 'operator-1', replyText: 'Ответ' });
+      expect(recordEvent).toHaveBeenCalledOnce();
+    },
+  );
 
   it('reads memory only through the authenticated account scope', async () => {
     const review = createOrUpdateEscalationReview({

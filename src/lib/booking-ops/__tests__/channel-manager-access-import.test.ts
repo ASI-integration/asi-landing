@@ -545,6 +545,7 @@ describe('CM-03 duplicate candidates cannot become authoritative on retry',()=>{
    rows('booking_ops_records')[0].account_id='foreign';
    const denied=await reconcileImportedBookings(c.id);
    expect(denied.blockers).toEqual([expect.objectContaining({type:'account_scope_mismatch'})]);
-   expect(candidate.matched_booking_id).toBeNull();
+   expect(candidate.matched_booking_id).toBe('candidate-booking');
+   expect((await reconcileImportedBookings(c.id)).blockers).toEqual(denied.blockers);
  });
 });

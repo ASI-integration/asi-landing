@@ -8,7 +8,7 @@ import {
   forgetGuestLongTermMemory,
   loadGuestLongTermMemory,
   recordGuestSeen,
-  resolveGuestMemoryAccountId,
+  resolveReviewGuestMemoryScope,
   recordVerifiedCorporateGuestProfile,
   upsertGuestPreference,
   type GuestPreferenceKey,
@@ -35,11 +35,9 @@ async function authorizedReview(reviewId: string) {
     throw error;
   }
   if (!review) return { ok: false as const, error: 'not_found' as const };
-  const guestId = String(review.source?.guest_id ?? '').trim();
-  if (!guestId) return { ok: false as const, error: 'guest_memory_unavailable' as const };
-  const owner=await resolveGuestMemoryAccountId({accountId,guestId,propertyId:review.propertyId,reservationId:review.reservationId,...(review.channel==='telegram'&&review.source?.source!=='guest_lifecycle_v1'?{reservationSource:'telegram' as const}:{})});
-  if(owner!==accountId)return {ok:false as const,error:'guest_memory_scope_unverified' as const};
-  return { ok: true as const, session, review, accountId, guestId };
+  const scope = await resolveReviewGuestMemoryScope(review);
+  if (!scope || scope.accountId !== accountId) return { ok: false as const, error: 'guest_memory_scope_unverified' as const };
+  return { ok: true as const, session, review, ...scope };
 }
 
 function errorResponse(error: string) {

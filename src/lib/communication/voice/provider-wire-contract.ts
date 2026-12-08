@@ -1,5 +1,6 @@
 import {Buffer} from 'node:buffer';
 import type {PreparedPaidAttempt} from './paid-provider-admission';
+import { PRODUCT_VOICE_MAX_SECONDS } from './product-salute-config';
 import {TURBO_MODEL,TURBO_VOICES,SALUTESPEECH_PROVIDER,SALUTESPEECH_MODEL,SALUTESPEECH_VOICES,DEFAULT_RUSSIAN_VOICE} from './voice-provider-selection';
 
 /**
@@ -11,7 +12,7 @@ import {TURBO_MODEL,TURBO_VOICES,SALUTESPEECH_PROVIDER,SALUTESPEECH_MODEL,SALUTE
 export type WirePlan=Readonly<{
   endpoint:string; operation:'stt'|'llm'|'tts';
   authKind:'bearer'|'xi-api-key'|'api-key';
-  body:FormData|string|Blob; contentType:'multipart'|'application/json'|'application/octet-stream';
+  body:FormData|string|Blob; contentType:'multipart'|'application/json'|'application/octet-stream'|'audio/x-pcm;bit=16;rate=16000';
   accept:'application/json'|'audio/mpeg';
   maxResponseBytes:number;
 }>;
@@ -44,8 +45,12 @@ export function speechKitSyncBillingUnits(pcmBytes:number):number{
   return Math.ceil(pcmBytes/(15*16000*2));
 }
 export function prepareProviderWire(a:PreparedPaidAttempt):WirePlan{
+  const cloudWhisper = a.operation === 'stt' && a.provider === 'cloudru' && a.model === 'openai/whisper-large-v3';
+  const saluteStt = a.operation === 'stt' && a.provider === 'sber' && a.model === 'salutespeech-rest-v1';
+  const productPcmLimit = PRODUCT_VOICE_MAX_SECONDS * 32000;
+  const payloadLimit = cloudWhisper || saluteStt ? Math.ceil(productPcmLimit / 3) * 4 + 128 : 900000;
   if(!positiveUnits(a.inputUnits)||!Number.isSafeInteger(a.outputUnits)||a.outputUnits<0||
-     typeof a.payload!=='string'||a.payload.length>900000)return bad();
+     typeof a.payload!=='string'||a.payload.length>payloadLimit)return bad();
   const p=parse(a.payload);
   if(a.operation==='stt'&&a.provider==='openai'&&a.model==='whisper-1'){
     exact(p,['model','encoding','sample_rate','channels','audio_base64']);
@@ -59,6 +64,25 @@ export function prepareProviderWire(a:PreparedPaidAttempt):WirePlan{
     form.set('file',new Blob([new Uint8Array(wav(pcm))],{type:'audio/wav'}),'segment.wav');
     return {endpoint:'https://api.openai.com/v1/audio/transcriptions',operation:'stt',authKind:'bearer',
       body:form,contentType:'multipart',accept:'application/json',maxResponseBytes:262144};
+  }
+  if (cloudWhisper || saluteStt) {
+    exact(p, ['audio_base64']);
+    if (typeof p.audio_base64 !== 'string' || a.outputUnits !== 0) return bad();
+    const pcm = Buffer.from(p.audio_base64, 'base64');
+    if (pcm.toString('base64') !== p.audio_base64 || pcm.length < 2 || pcm.length > productPcmLimit
+      || pcm.length % 2 || a.inputUnits !== Math.ceil(pcm.length / 32)) return bad();
+    if (saluteStt) {
+      // Only a trusted executor can obtain the bearer token and fence the
+      // OAuth exchange as well as dispatch. There is no product OAuth client.
+      return { endpoint: 'https://smartspeech.sber.ru/rest/v1/speech:recognize', operation: 'stt', authKind: 'bearer',
+        body: new Blob([new Uint8Array(pcm)]), contentType: 'audio/x-pcm;bit=16;rate=16000',
+        accept: 'application/json', maxResponseBytes: 262144 };
+    }
+    const form = new FormData();
+    form.set('model', a.model);
+    form.set('file', new Blob([new Uint8Array(wav(pcm))], { type: 'audio/wav' }), 'voice.wav');
+    return { endpoint: 'https://foundation-models.api.cloud.ru/v1/audio/transcriptions', operation: 'stt',
+      authKind: 'bearer', body: form, contentType: 'multipart', accept: 'application/json', maxResponseBytes: 262144 };
   }
   // Documented SpeechKit v1 candidate; not an approved rate or live route.
   // Fixed Russian locale; the response is not language-identification evidence.
@@ -117,6 +141,13 @@ export function decodeProviderWire(a:PreparedPaidAttempt,status:number,mime:stri
     return {value:new Uint8Array(bytes)};
   }
   const r=parse(Buffer.from(bytes).toString('utf8'));
+  if (a.operation === 'stt' && (a.provider === 'cloudru' || a.provider === 'sber')) {
+    if (a.provider === 'sber' && (r.status !== 200 || !Array.isArray(r.result) || !r.result.length)) return bad();
+    const speech = a.provider === 'sber' ? record((r.result as unknown[])[0]) : r;
+    const text = speech.normalized_text ?? speech.text;
+    if (typeof text !== 'string' || !text.trim() || text.length > 16000) return bad();
+    return { value: { text: text.trim(), language: typeof r.language === 'string' ? r.language : undefined } };
+  }
   if(a.operation==='stt'&&a.provider==='yandex'){
     if(typeof r.result!=='string'||!r.result.trim()||r.result.length>4000||
        'error_code' in r||'error_message' in r||'error' in r)return bad();
@@ -249,4 +280,25 @@ export async function serializeSaluteSpeechWire(input:PreparedPaidAttempt){
   return {endpoint:plan.endpoint,transport:plan.transport,authKind:plan.authKind,
     requestHash:hashPaidAttempt(a),wireBodySha256:createHash('sha256').update(bytes).digest('hex'),
     body:bytes,contentLength:bytes.length,maxResponseBytes:plan.maxResponseBytes};
+}
+
+/** Product-only allowlist. The shared codecs enforce exact payload and units. */
+export function prepareProductVoiceWire(a: PreparedPaidAttempt) {
+  if (a.purpose !== 'public_onboarding') return bad();
+  if (a.provider === 'cloudru' && a.operation === 'tts') {
+    const plan = prepareSaluteSpeechAttempt(a);
+    if (plan.voiceId !== SALUTESPEECH_VOICES.Elena) return bad();
+    return Object.freeze({
+      route: 'saluteTts' as const, endpoint: plan.endpoint, authKind: plan.authKind,
+      payload: plan.payload, maxResponseBytes: plan.maxResponseBytes,
+    });
+  }
+  if (a.operation !== 'stt') return bad();
+  if (a.provider === 'cloudru' && a.model === 'openai/whisper-large-v3') {
+    return Object.freeze({ ...prepareProviderWire(a), route: 'cloudWhisper' as const });
+  }
+  if (a.provider === 'sber' && a.model === 'salutespeech-rest-v1') {
+    return Object.freeze({ ...prepareProviderWire(a), route: 'saluteStt' as const });
+  }
+  return bad();
 }

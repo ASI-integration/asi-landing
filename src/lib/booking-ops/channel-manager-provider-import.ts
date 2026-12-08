@@ -122,12 +122,23 @@ export function validateCm02Config(value:unknown):Cm02ConnectionConfig {
     providerAccountRef:id(o.providerAccountRef,c),mappings:Object.freeze(mappings),access:safeAccess});
 }
 
+/** Monotonic revision supplied by the source export, never by arrival time. */
+export function readCm02SourceRevision(raw: unknown): number | null {
+  const revision = (raw as { sourceRevision?: unknown } | null)?.sourceRevision;
+  if (revision === undefined) return null;
+  if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 1) {
+    reject('invalid_normalized_export');
+  }
+  return revision;
+}
+
 export function normalizeCm02Export(config:Cm02ConnectionConfig,raw:unknown):ChannelLiveInitialSnapshot {
   const c:Code='invalid_normalized_export';
   const cfg=validateCm02Config(config);
   if(cfg.access.kind!=='normalized_export')reject('official_api_not_admitted');
-  const o=plain(raw,['format','source','providerAccountRef','objects','bookings','calendar','pricing'],c);
+  const o=plain(raw,['format','source','providerAccountRef','objects','bookings','calendar','pricing','sourceRevision'],c);
   if(o.format!==CM02_FORMAT)reject(c);
+  readCm02SourceRevision(o);
   if(o.source!==cfg.source||o.providerAccountRef!==cfg.providerAccountRef)reject('account_scope_mismatch');
   const mapping=new Map(cfg.mappings.map(m=>[m.externalObjectId,m.propertySetupId]));
   // Source-qualified IDs prevent OTA "other" namespace collisions. Provider

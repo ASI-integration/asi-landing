@@ -1,5 +1,6 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/lib/supabase', () => ({
@@ -54,9 +55,10 @@ function seedBooking(status: string, extra: Record<string, unknown> = {}) {
   };
 }
 
-function adapter() {
+function adapter(historyDirectory?: string) {
   return new AvitoOfflineLiveCoreAdapter({
     asiAccountId: ACCOUNT,
+    historyDirectory,
     avitoUserId: USER,
     listingMap: { [String(ITEM)]: PROPERTY },
     seed: {
@@ -313,23 +315,26 @@ describe('Avito official offline Live Core adapter', () => {
 });
 
 describe('Avito snapshot pagination',()=>{
-  it('delivers immutable pages before a changed snapshot and detects rate-only changes',async()=>{
-    const a=adapter();
-    a.transport.seedBooking(ITEM,seedBooking('active',{avito_booking_id:22222}));
-    const first=await a.loadIncrementalBatch({cursor:null,limit:1});
-    expect(first.hasMore).toBe(true);
-    a.transport.seedBooking(ITEM,seedBooking('active',{avito_booking_id:9999}));
-    const retry=await a.loadIncrementalBatch({cursor:null,limit:1});
-    expect(retry).toEqual(first);
-    const second=await a.loadIncrementalBatch({cursor:first.nextCursor,limit:1});
-    expect(second.hasMore).toBe(false);
-    expect([...first.bookings,...second.bookings].map(x=>x.externalBookingId).sort()).toEqual(['11111','22222']);
-    const changed=await a.loadIncrementalBatch({cursor:second.nextCursor});
-    expect(changed.bookings.map(x=>x.externalBookingId).sort()).toEqual(['11111','22222','9999']);
-    a.simulatePriceWrite(ITEM,{prices:[{date_from:'2026-12-20',date_to:'2026-12-20',night_price:5500}]});
-    const rates=await a.loadIncrementalBatch({cursor:changed.nextCursor});
-    expect(rates.nextCursor.checkpoint).not.toBe(changed.nextCursor.checkpoint);
-    expect(rates.pricing.some(x=>x.priceAmount===5500)).toBe(true);
-    await expect(adapter().loadIncrementalBatch({cursor:first.nextCursor,limit:1})).rejects.toThrow('offline_snapshot_continuation_unavailable');
+  it('recovers Avito pages after restart and detects rate-only changes', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'avito-history-'));
+    try {
+      const firstAdapter = adapter(directory);
+      firstAdapter.transport.seedBooking(ITEM, seedBooking('active', { avito_booking_id: 22222 }));
+      const first = await firstAdapter.loadIncrementalBatch({ cursor: null, limit: 1 });
+      expect(first.hasMore).toBe(true);
+      const restarted = adapter(directory);
+      restarted.transport.seedBooking(ITEM, seedBooking('active', { avito_booking_id: 22222 }));
+      restarted.transport.seedBooking(ITEM, seedBooking('active', { avito_booking_id: 9999 }));
+      expect(await restarted.loadIncrementalBatch({ cursor: null, limit: 1 })).toEqual(first);
+      const second = await restarted.loadIncrementalBatch({ cursor: first.nextCursor, limit: 1 });
+      expect(second.hasMore).toBe(false);
+      expect([...first.bookings, ...second.bookings].map(row => row.externalBookingId).sort()).toEqual(['11111', '22222']);
+      const changed = await restarted.loadIncrementalBatch({ cursor: second.nextCursor });
+      expect(changed.bookings.map(row => row.externalBookingId).sort()).toEqual(['11111', '22222', '9999']);
+      restarted.simulatePriceWrite(ITEM, { prices: [{ date_from: '2026-12-20', date_to: '2026-12-20', night_price: 5500 }] });
+      const rates = await restarted.loadIncrementalBatch({ cursor: changed.nextCursor });
+      expect(rates.nextCursor.checkpoint).not.toBe(changed.nextCursor.checkpoint);
+      expect(rates.pricing.some(row => row.priceAmount === 5500)).toBe(true);
+    } finally { rmSync(directory, { recursive: true, force: true }); }
   });
 });

@@ -1071,8 +1071,17 @@ export function analyzeChannelReconciliationDrift(input: {
   for (const row of input.calendarRows) {
     const key = dayLookupKey(text(row.external_object_id), text(row.date));
     if (!key.includes('\0') || key.startsWith('\0') || key.endsWith('\0')) continue;
-    if (isCalendarPricingRow(row)) pricingInternal.set(key, row);
-    else calendarInternal.set(key, row);
+    const raw = row.raw_snapshot as Record<string, unknown> | null;
+    if (raw?.snapshot_kind === 'authoritative') {
+      const calendar = raw.calendar as Record<string, unknown> | null;
+      const pricing = raw.pricing as Record<string, unknown> | null;
+      if (calendar) calendarInternal.set(key, { ...row, min_stay: calendar.min_stay });
+      if (pricing) pricingInternal.set(key, { ...row, min_stay: pricing.min_stay });
+    } else if (isCalendarPricingRow(row)) {
+      pricingInternal.set(key, row);
+    } else {
+      calendarInternal.set(key, row);
+    }
   }
 
   for (const day of input.snapshot.calendar) {

@@ -8,6 +8,11 @@ import {resolveChannelManagerConnectionScope} from '@/lib/booking-ops/channel-ma
 import {runChannelManagerInitialSync} from '@/lib/booking-ops/channel-manager-live-core';
 import type {RentalConnectionDraft} from './model';
 const uuid=(scope:string)=>{const h=createHash('sha256').update(scope).digest('hex');return h.slice(0,8)+'-'+h.slice(8,12)+'-5'+h.slice(13,16)+'-a'+h.slice(17,20)+'-'+h.slice(20,32);};
+function reviewScope(connection: Awaited<ReturnType<typeof listChannelManagerConnections>>[number], accountId: string, propertyId: string) {
+ return createHash('sha256').update(JSON.stringify([connection.id, accountId, propertyId,
+   connection.propertySetupId, connection.provider, connection.sourceId, connection.providerAccountRef,
+   connection.metadata.cm02SourceId, connection.metadata.cm02ExternalObjectId])).digest('hex');
+}
 function requireOk(ok:unknown,code:string):asserts ok {if(!ok)throw new Error(code);}
 export function selectedImportSources(draft:RentalConnectionDraft):Cm02Source[]{
  const requested=[...draft.channels.filter(s=>s!=='direct'),...(draft.manager==='none_yet'?[]:[draft.manager])];
@@ -77,7 +82,7 @@ export async function runReviewedRentalImport(input:{propertyId:string;source:un
    requireOk(current&&current.providerAccountRef===placeholder.providerAccountRef&&current.metadata.cm02ExternalObjectId===external,'binding_mismatch');
    const fresh=await resolveChannelManagerConnectionScope(current);
    requireOk(fresh.accountId===property.accountId&&fresh.propertyId===property.id&&fresh.propertySetupId===setupId,'account_scope_mismatch');
-   const {data,error}=await supabase.from('booking_channel_manager_connections').update({metadata:{...current.metadata,cm02ReviewedRunId:result.run.id}})
+   const {data,error}=await supabase.from('booking_channel_manager_connections').update({metadata:{...current.metadata,cm02ReviewedRunId:result.run.id,cm02ReviewedScope:reviewScope(current,property.accountId,property.id)}})
      .eq('id',c.id).eq('property_setup_id',setupId).eq('updated_at',current.updatedAt).select('id').maybeSingle();
    requireOk(!error&&data?.id===c.id,'review_evidence_save_failed');
  }
@@ -98,12 +103,21 @@ export async function hasReviewedRentalImports(accountId:string,propertyId:strin
      const c=matches[0];
      if(!c.providerAccountRef||typeof c.metadata.cm02ExternalObjectId!=='string'||!c.lastSuccessAt)return false;
      const scope=await resolveChannelManagerConnectionScope(c);
-     if(scope.accountId!==accountId||scope.propertyId!==propertyId)return false;
+     if(scope.accountId!==accountId||scope.propertyId!==propertyId||scope.propertySetupId!==setupId)return false;
      const runs=await listChannelImportRuns(c.id);
-     const last=runs[0];
-     if(!last||last.id!==c.metadata.cm02ReviewedRunId||!['completed','completed_with_warnings'].includes(last.status)
-       ||last.importedObjectsCount<1||last.importedCalendarDaysCount<1||last.importedPricesCount<1||last.errors.length>0)return false;
-     if(last.warnings.some(w=>!w||typeof w!=='object'||(w as {type?:string}).type!=='booking_missing_in_cm'))return false;
+     const last = runs[0];
+     // Read initial history separately so frequent refreshes cannot evict the reviewed run.
+     const [initial] = await listChannelImportRuns(c.id, 'initial_sync');
+     const clean = (run: typeof last) => ['completed','completed_with_warnings'].includes(run.status)
+       && run.errors.length === 0 && run.warnings.every(w => w && typeof w === 'object'
+         && (w as {type?:string}).type === 'booking_missing_in_cm');
+     if (!last || !initial || initial.id !== c.metadata.cm02ReviewedRunId
+       || c.metadata.cm02ReviewedScope !== reviewScope(c, accountId, propertyId)
+       || !clean(initial) || !clean(last)
+       || initial.importedObjectsCount < 1 || initial.importedCalendarDaysCount < 1 || initial.importedPricesCount < 1) return false;
+     const initialScope = (c.metadata.cm02OfflineInitial as { scope?: unknown } | undefined)?.scope;
+     if (last.id !== initial.id && (last.importType !== 'incremental_sync'
+       || typeof initialScope !== 'string' || last.metadata.offlineRevisionScope !== initialScope)) return false;
      const conflicts=await getChannelImportConflicts(c.id);
      if(conflicts.some(x=>x.type!=='booking_missing_in_cm'))return false;
    }

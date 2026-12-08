@@ -21,10 +21,10 @@ export {
 };
 import { applyLocationDataIntegrityGate } from './location-data-integrity';
 import { buildAnalysis } from './gravity-scoring';
-import { unavailableVziV2Public, vziV2MapCompleteness, withPublicVziV2 } from './location-score-public';
+import { vziV2MapCompleteness, withPublicVziV2 } from './location-score-public';
 import { buildLocationReportPermalink } from './report-state';
 import { fetchOsmData } from './overpass';
-import { cacheGetByAddress, cacheSet } from './cache';
+import { cacheGet, cacheGetByAddress, cacheSet } from './cache';
 import {
   buildLocationReportStructureViewModel,
   paidLocationReportStructureSections,
@@ -475,7 +475,7 @@ async function resolveOrComputePaidAnalysis(
   lat: number,
   lon: number,
 ): Promise<LocationAnalysis> {
-  const cachedByAddr = await cacheGetByAddress(address);
+  const cachedByAddr = await cacheGet(lat, lon);
   if (cachedByAddr?.freshness === 'fresh' && cachedByAddr.entry.analysis?.locationScore
     && cachedByAddr.entry.lat === lat && cachedByAddr.entry.lon === lon
     && cachedByAddr.entry.analysis.locationValidation?.ok) {
@@ -506,11 +506,8 @@ export async function ensurePaidLocationReportForRequest(
     const existing = await getStandaloneReportById(entity.report_id);
     if (existing?.report.version === 'v1') {
       const report = existing.report;
-      const address =
-        cleanString(report.inputAddress) ??
-        cleanString(report.address) ??
-        entity.address;
       const { lat, lon } = await resolvePaidRequestCoordinates(entity);
+      const address = cleanString(report.inputAddress) ?? cleanString(report.address) ?? entity.address;
       const analysis = await resolveOrComputePaidAnalysis(address, lat, lon);
       const verdict =
         analysis.locationDecision?.publicSummary?.audienceVerdictRu ??
@@ -550,10 +547,9 @@ export async function generateFreeLocationReport(
 
   const locale = options.locale ?? 'ru';
   const market = options.market ?? (locale === 'ru' ? 'ru' : 'en');
-  const cachedByAddr = await cacheGetByAddress(rawAddress);
+  const cachedByAddr = await cacheGetByAddress(rawAddress, market);
   let lat: number | null = cachedByAddr?.entry.lat ?? null;
   let lon: number | null = cachedByAddr?.entry.lon ?? null;
-  let analysis = cachedByAddr?.entry.analysis ?? null;
   let rawOsmElements: Awaited<ReturnType<typeof fetchOsmData>>['elements'] | undefined;
 
   if (lat == null || lon == null) {
@@ -563,14 +559,16 @@ export async function generateFreeLocationReport(
     lon = result.lon;
   }
 
+  const cached = cachedByAddr ?? await cacheGet(lat, lon);
+  let analysis = cached?.freshness === 'fresh' && cached.entry.analysis.vziV2Public
+    ? { ...cached.entry.analysis } : null;
+
   if (!analysis) {
     const { elements, hadProviderFailure, usedFallbackQuery } = await fetchOsmData(lat, lon);
     rawOsmElements = elements;
-    analysis = locale === 'ru'
-      ? withPublicVziV2(buildAnalysis(elements, lat, lon, {
-          vziV2: vziV2MapCompleteness({ elementsCount: elements.length, hadProviderFailure, usedFallbackQuery, verifiedAddress: !cachedByAddr }),
-        }))
-      : buildAnalysis(elements, lat, lon);
+    analysis = withPublicVziV2(buildAnalysis(elements, lat, lon, {
+      vziV2: vziV2MapCompleteness({ elementsCount: elements.length, hadProviderFailure, usedFallbackQuery }),
+    }));
     applyLocationDataIntegrityGate(analysis, {
       lat,
       lon,
@@ -582,32 +580,32 @@ export async function generateFreeLocationReport(
 
     try {
       if (!analysis.analysisIntegrity?.scoreBlockedDueToIncompleteData) {
-        await cacheSet(lat, lon, analysis, sourceLabel(usedFallbackQuery), elements.length, rawAddress);
+        await cacheSet(lat, lon, analysis, sourceLabel(usedFallbackQuery), elements.length, rawAddress, cached?.entry.version, market);
       }
     } catch {
       // Cache is best-effort; the saved report is the durable output for this flow.
     }
   } else {
-    if (locale === 'ru' && !analysis.vziV2Public) analysis = { ...analysis, vziV2Public: unavailableVziV2Public() };
-    if (locale !== 'ru' && (analysis.vziV2Public || analysis.vziV2)) {
-      const { vziV2Public: _public, vziV2: _raw, ...legacy } = analysis;
-      analysis = legacy;
-    }
     applyLocationDataIntegrityGate(analysis, {
       lat,
       lon,
-      rawObjectsCount: cachedByAddr?.entry.elementsCount ?? 0,
+      rawObjectsCount: cached?.entry.elementsCount ?? 0,
       hadProviderFailure: false,
-      usedFallbackQuery: cachedByAddr?.entry.source.includes('fallback'),
+      usedFallbackQuery: cached?.entry.source.includes('fallback'),
       cacheServed: true,
     });
   }
 
+  if (locale !== 'ru') {
+    const { vziV2Public: _public, vziV2: _raw, ...legacy } = analysis;
+    analysis = legacy;
+  }
+  const servedFromCache = rawOsmElements === undefined;
   const validationNow = new Date();
   analysis.locationValidation = validatePublicOsmLocation({
     mode: 'residential', lat, lon, address: rawAddress, elements: rawOsmElements,
-    observedAt: cachedByAddr ? new Date(cachedByAddr.entry.updatedAt).toISOString() : validationNow.toISOString(),
-    now: validationNow, cached: !!cachedByAddr, source: cachedByAddr?.entry.source,
+    observedAt: servedFromCache && cached ? new Date(cached.entry.updatedAt).toISOString() : validationNow.toISOString(),
+    now: validationNow, cached: servedFromCache, source: servedFromCache ? cached?.entry.source : undefined,
     hadProviderFailure: !!analysis.analysisIntegrity?.scoreBlockedDueToIncompleteData,
   });
   if (!analysis.locationScore) throw new Error('locationScore_unavailable');

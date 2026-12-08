@@ -13,8 +13,8 @@ import {
 } from '@/lib/location';
 import type { OSMElement } from '@/lib/location';
 import { patchLegacyLocationAnalysis } from '@/lib/location/foot-traffic';
-import { unavailableVziV2Public, vziV2MapCompleteness, withPublicVziV2 } from '@/lib/location/location-score-public';
-import { cacheGet, cacheSet, cacheEvictCoord } from '@/lib/location/cache';
+import { vziV2MapCompleteness, withPublicVziV2 } from '@/lib/location/location-score-public';
+import { cacheGet, cacheSet } from '@/lib/location/cache';
 import {
   isKorzunDiagnosticCoords,
   logKorzunPipelineDiagnostics,
@@ -333,7 +333,7 @@ async function withPersistedFreeReport(args: {
 }
 
 /** Fetch live data, run scoring, store in cache. Never throws — logs instead. */
-async function fetchAndCache(lat: number, lon: number): Promise<void> {
+async function fetchAndCache(lat: number, lon: number, observedVersion?: string): Promise<void> {
   try {
     const { elements, usedFallbackQuery, hadProviderFailure } = await fetchOsmData(lat, lon, {
       fastDemo: true,
@@ -352,7 +352,7 @@ async function fetchAndCache(lat: number, lon: number): Promise<void> {
       cacheServed: false,
     });
     if (analysis.analysisIntegrity?.scoreBlockedDueToIncompleteData) return;
-    await cacheSet(lat, lon, analysis, sourceLabel(usedFallbackQuery), elements.length);
+    await cacheSet(lat, lon, analysis, sourceLabel(usedFallbackQuery), elements.length, undefined, observedVersion);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error(`[location-demo-analyze] background_refresh_failed lat=${lat} lon=${lon}: ${message}`);
@@ -384,6 +384,7 @@ export async function POST(req: NextRequest) {
     // Commercial spatial variant mutates magnet scores — never read/write the shared coord cache row.
     let cached = wantSpatial ? null : await cacheGet(lat, lon);
 
+    const observedVersion = cached?.entry.version;
     if (cached) {
       const probeLat = cached.entry.lat ?? lat;
       const probeLon = cached.entry.lon ?? lon;
@@ -400,7 +401,6 @@ export async function POST(req: NextRequest) {
           analysis: patchedProbe,
         })
       ) {
-        await cacheEvictCoord(lat, lon);
         cached = null;
       }
     }
@@ -427,14 +427,13 @@ export async function POST(req: NextRequest) {
       // If stale, kick off a background refresh (fire-and-forget).
       if (cached.freshness === 'stale') {
         // eslint-disable-next-line @typescript-eslint/no-floating-promises
-        fetchAndCache(lat, lon);
+        fetchAndCache(lat, lon, cached.entry.version);
       }
 
       const ca = patchLegacyLocationAnalysis({
         ...cached.entry.analysis,
         accessibilityStops: cached.entry.analysis.accessibilityStops ?? [],
       });
-      if (locale === 'ru' && !ca.vziV2Public) ca.vziV2Public = unavailableVziV2Public();
       const usedFb = cached.entry.source.includes('fallback');
       applyLocationDataIntegrityGate(ca, {
         lat,
@@ -526,7 +525,7 @@ export async function POST(req: NextRequest) {
     }
     const src = sourceLabel(usedFallbackQuery);
     if (!wantSpatial && !analysis.analysisIntegrity?.scoreBlockedDueToIncompleteData) {
-      await cacheSet(lat, lon, analysis, src, elements.length);
+      await cacheSet(lat, lon, analysis, src, elements.length, undefined, observedVersion);
     }
 
     if (usedFallbackQuery) {

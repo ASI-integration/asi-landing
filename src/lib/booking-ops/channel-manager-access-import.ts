@@ -756,6 +756,68 @@ export async function importChannelCalendar(connectionId: string, calendarRows: 
   return rows.length;
 }
 
+/**
+ * Availability and prices share a physical row. Replace both projections
+ * together, and delete a row only when neither projection still contains it.
+ */
+export async function replaceChannelCalendarSnapshot(
+  scope: ChannelManagerCanonicalScope,
+  coverage: { externalObjectId: string; dateFrom: string; dateTo: string },
+  streams: { calendar: Record<string, unknown>[]; pricing: Record<string, unknown>[] },
+  runId: string,
+): Promise<void> {
+  const { externalObjectId, dateFrom, dateTo } = coverage;
+  const connection = await getConnection(scope.connectionId);
+  const desired = new Map<string, { calendar?: Record<string, unknown>; pricing?: Record<string, unknown> }>();
+  for (const kind of ['calendar', 'pricing'] as const) {
+    for (const row of streams[kind]) {
+      const date = normalizeDate(row.date);
+      if (row.external_object_id !== externalObjectId || !date || date < dateFrom || date > dateTo) {
+        throw new Error('offline_snapshot_calendar_scope_mismatch');
+      }
+      desired.set(date, { ...desired.get(date), [kind]: row });
+    }
+  }
+  const scoped = () => supabase.from('booking_channel_calendar_snapshots');
+  await assertChannelManagerConnectionScopeCurrent(scope);
+  const { data: existing, error } = await scoped().select('id,date,updated_at,created_at')
+    .eq('connection_id', scope.connectionId).eq('provider', connection.provider)
+    .eq('external_object_id', externalObjectId).gte('date', dateFrom).lte('date', dateTo)
+    .limit(MAX_SNAPSHOT_ROWS + 1);
+  if (error || !existing || existing.length > MAX_SNAPSHOT_ROWS) throw new Error('offline_snapshot_calendar_unavailable');
+  const before = new Map(existing.map(row => [row.date, row]));
+  const now = new Date().toISOString();
+  for (const [date, { calendar, pricing }] of desired) {
+    const row = {
+      connection_id: scope.connectionId, import_run_id: runId, provider: connection.provider,
+      external_object_id: externalObjectId, date,
+      availability_status: calendar?.availability_status ?? 'unknown',
+      min_stay: pricing?.min_stay ?? calendar?.min_stay ?? null,
+      price_amount: pricing?.price_amount ?? null,
+      currency: pricing?.currency ?? null,
+      raw_snapshot: { snapshot_kind: 'authoritative', calendar: calendar ?? null, pricing: pricing ?? null },
+      updated_at: now,
+    };
+    const prior = before.get(date);
+    await assertChannelManagerConnectionScopeCurrent(scope);
+    const result = prior
+      ? await scoped().update(row).eq('id', prior.id).eq('connection_id', scope.connectionId)
+        .eq('provider', connection.provider).eq('external_object_id', externalObjectId).eq('date', date)
+        .eq('updated_at', prior.updated_at).select('id').maybeSingle()
+      : await scoped().upsert({ ...row, id: randomUUID(), created_at: now },
+        { onConflict: 'connection_id,external_object_id,date', ignoreDuplicates: true }).select('id').maybeSingle();
+    if (result.error || !result.data) throw new Error('offline_snapshot_calendar_changed');
+    before.delete(date);
+  }
+  for (const prior of before.values()) {
+    await assertChannelManagerConnectionScopeCurrent(scope);
+    const result = await scoped().delete().eq('id', prior.id).eq('connection_id', scope.connectionId)
+      .eq('provider', connection.provider).eq('external_object_id', externalObjectId).eq('date', prior.date)
+      .eq('updated_at', prior.updated_at).select('id').maybeSingle();
+    if (result.error || !result.data) throw new Error('offline_snapshot_calendar_changed');
+  }
+}
+
 export function validateManualChannelSnapshot(snapshot: ManualChannelSnapshot): Required<ManualChannelSnapshot> {
   assertNoSecrets(snapshot);
   const size = Buffer.byteLength(JSON.stringify(snapshot), 'utf8');
@@ -925,11 +987,8 @@ export async function reconcileImportedBookings(
         if (accountId) existingMatchQuery = existingMatchQuery.eq('account_id', accountId);
         const { data: existingMatch } = await existingMatchQuery.maybeSingle();
         if (!existingMatch) {
-          await supabase.from('booking_channel_imported_bookings').update({
-            match_status: 'unmatched',
-            matched_booking_id: null,
-            updated_at: new Date().toISOString(),
-          }).eq('id', booking.id).eq('connection_id', connection.id);
+          // Keep the invalid pointer available for operator resolution and
+          // fail closed on every retry until that evidence is corrected.
           unmatched += 1;
           blockers.push({
             type: 'account_scope_mismatch',
@@ -1156,9 +1215,10 @@ export async function createBookingFromImportedChannelBooking(
   return { created: result.intakeStatus !== 'duplicate', duplicate: result.intakeStatus === 'duplicate', bookingId: result.bookingId, intake: result };
 }
 
-export async function listChannelImportRuns(connectionId?: string): Promise<ChannelImportRun[]> {
+export async function listChannelImportRuns(connectionId?: string, importType?: ChannelImportType): Promise<ChannelImportRun[]> {
   let query = supabase.from('booking_channel_import_runs').select('*').order('created_at', { ascending: false });
   if (connectionId) query = query.eq('connection_id', assertUuid(connectionId, 'ID подключения'));
+  if (importType) query = query.eq('import_type', importType);
   const { data, error } = await query.limit(100);
   if (error) throw new Error(error.message);
   return ((data ?? []) as Record<string, unknown>[]).map(mapRun);

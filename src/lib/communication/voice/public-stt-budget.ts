@@ -2,7 +2,8 @@ import { constants, lstatSync, realpathSync, mkdirSync, openSync, closeSync, fsy
 import { isAbsolute, join, resolve, dirname } from 'node:path';
 
 // One shared private persistent directory per product deployment.
-// Each slot reserves the maximum allowed 60-second request, including failures.
+// Product-only STT and TTS share this count bound. Each slot is consumed
+// before dispatch, including on subsequent failure. Money is reserved separately.
 // O_EXCL is the cross-process lock; never refund or recycle an admitted slot.
 export const DEFAULT_PUBLIC_STT_BUDGET_DIR = "/var/lib/asi-dc/stt-quota";
 const DAILY_MAX = 8;

@@ -1,5 +1,6 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/lib/supabase', () => ({
@@ -55,9 +56,10 @@ function occupancy(uid = 'busy-11111', extra: Record<string, string> = {}) {
   };
 }
 
-function adapter() {
+function adapter(historyDirectory?: string) {
   return new SutochnoOfflineLiveCoreAdapter({
     asiAccountId: ACCOUNT,
+    historyDirectory,
     sutochnoOwnerId: OWNER,
     listingMap: { [OBJECT]: PROPERTY },
     seed: {
@@ -94,13 +96,26 @@ describe('Sutochno official offline Live Core adapter', () => {
 
   it('imports published objects through owner sync-key mapping without a live connection', async () => {
     const sutochno = adapter();
-    sutochno.bindSyncKey({
+    const binding = {
       objectId: OBJECT,
       propertyId: PROPERTY,
-      objectKind: 'apartment',
+      objectKind: 'apartment' as const,
       syncKey: 'sync-key-apartment-88011',
       publishedOnSutochno: true,
+    };
+    expect(sutochno.bindSyncKey(binding)).toEqual({ result: 'success', wroteReal: false });
+    expect(sutochno.bindSyncKey(binding)).toEqual({ result: 'success', wroteReal: false });
+    expect(sutochno.mapListingToProperty(OBJECT, PROPERTY)).toEqual({ result: 'success', wroteReal: false });
+    const conflict = { result: 'rejected', code: 'listing_mapping_conflict', wroteReal: false };
+    expect(sutochno.bindSyncKey({ ...binding, propertyId: 'other-property' })).toEqual(conflict);
+    expect(sutochno.mapListingToProperty(OBJECT, 'other-property')).toEqual(conflict);
+    expect(sutochno.matchedPropertyId(OBJECT)).toBe(PROPERTY);
+    expect(Object.isFrozen(sutochno.listingMap)).toBe(true);
+    await sutochno.loadInitialSnapshot();
+    expect(sutochno.mapListingToProperty('new-object', PROPERTY)).toEqual({
+      result: 'rejected', code: 'listing_mapping_locked', wroteReal: false,
     });
+    expect(sutochno.matchedPropertyId('new-object')).toBeNull();
     const listings = await sutochno.listExternalProperties();
     expect(listings).toEqual([expect.objectContaining({
       externalObjectId: OBJECT,
@@ -383,25 +398,39 @@ describe('Sutochno official offline Live Core adapter', () => {
 });
 
 describe('Sutochno snapshot pagination',()=>{
-  it('retains the pending snapshot and emits disappearance in the next snapshot',async()=>{
-    const a=adapter();
-    const before=occupancy('first');
-    before.events.push(...occupancy('second').events);
-    a.transport.seedOccupancy(OBJECT,before);
-    const first=await a.loadIncrementalBatch({cursor:null,limit:1});
-    expect(first.hasMore).toBe(true);
-    const after=occupancy('second');
-    after.events.push(...occupancy('new').events);
-    a.transport.seedOccupancy(OBJECT,after);
-    expect(await a.loadIncrementalBatch({cursor:null,limit:1})).toEqual(first);
-    const second=await a.loadIncrementalBatch({cursor:first.nextCursor,limit:1});
-    expect(second.hasMore).toBe(false);
-    expect([...first.bookings,...second.bookings].map(x=>x.externalBookingId).sort()).toEqual(['first','second']);
-    const changed=await a.loadIncrementalBatch({cursor:second.nextCursor});
-    expect(changed.bookings).toEqual(expect.arrayContaining([
-      expect.objectContaining({externalBookingId:'first',status:'cancelled'}),
-      expect.objectContaining({externalBookingId:'new'}),
-    ]));
-    await expect(adapter().loadIncrementalBatch({cursor:first.nextCursor,limit:1})).rejects.toThrow('offline_snapshot_continuation_unavailable');
+  it('recovers pages after restart and emits disappearance independently of reads', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'sutochno-history-'));
+    try {
+      const firstAdapter = adapter(directory);
+      const before = occupancy('first');
+      before.events.push(...occupancy('second').events);
+      firstAdapter.transport.seedOccupancy(OBJECT, before);
+      const first = await firstAdapter.loadIncrementalBatch({ cursor: null, limit: 1 });
+      expect(first.hasMore).toBe(true);
+
+      const restarted = adapter(directory);
+      restarted.transport.seedOccupancy(OBJECT, before);
+      await restarted.readBookings();
+      const after = occupancy('second');
+      after.events.push(...occupancy('new').events);
+      restarted.transport.seedOccupancy(OBJECT, after);
+      await restarted.readBookings();
+      await restarted.loadInitialSnapshot();
+
+      expect(await restarted.loadIncrementalBatch({ cursor: null, limit: 1 })).toEqual(first);
+      const second = await restarted.loadIncrementalBatch({ cursor: first.nextCursor, limit: 1 });
+      expect(second.hasMore).toBe(false);
+      expect([...first.bookings, ...second.bookings].map(row => row.externalBookingId).sort()).toEqual(['first', 'second']);
+      const changed = await restarted.loadIncrementalBatch({ cursor: second.nextCursor });
+      expect(changed.bookings).toEqual(expect.arrayContaining([
+        expect.objectContaining({ externalBookingId: 'first', status: 'cancelled' }),
+        expect.objectContaining({ externalBookingId: 'new' }),
+      ]));
+      const foreign = new SutochnoOfflineLiveCoreAdapter({
+        asiAccountId: 'foreign-account', sutochnoOwnerId: OWNER,
+        listingMap: { [OBJECT]: PROPERTY }, historyDirectory: directory,
+      });
+      await expect(foreign.loadIncrementalBatch({ cursor: first.nextCursor })).rejects.toThrow('offline_snapshot_scope_mismatch');
+    } finally { rmSync(directory, { recursive: true, force: true }); }
   });
 });

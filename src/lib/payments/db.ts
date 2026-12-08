@@ -201,6 +201,37 @@ export async function getActivePaymentForContext(chatId: string): Promise<Paymen
 }
 
 /**
+ * Verified YooKassa webhook boundary. The terminal row itself records durable
+ * completion, so a response lost after the compare-and-set is safe to retry.
+ */
+export async function settleVerifiedOperationalPayment(input: {
+  transactionId: string; amount: number; currency: string; status: 'paid' | 'cancelled';
+}): Promise<PaymentRequest> {
+  const sb = getPaymentsSupabase();
+  if (!sb) throw new Error('payment_store_unavailable');
+  const bound = () => sb.from('operational_payments');
+  const read = async () => {
+    const { data, error } = await bound().select('*').eq('provider', 'yookassa')
+      .eq('provider_transaction_id', input.transactionId).maybeSingle();
+    if (error || !data || Number(data.amount) !== input.amount || data.currency !== input.currency) {
+      throw new Error('verified_payment_binding_unavailable');
+    }
+    return data as OperationalPaymentRow;
+  };
+  const existing = await read();
+  if (existing.status === input.status) return warmPayment(paymentFromRow(existing));
+  if (existing.status !== 'pending' && existing.status !== 'requires_action') throw new Error('verified_payment_status_conflict');
+  const { data, error } = await bound().update({ status: input.status, updated_at: new Date().toISOString() })
+    .eq('id', existing.id).eq('provider', 'yookassa').eq('provider_transaction_id', input.transactionId)
+    .eq('amount', input.amount).eq('currency', input.currency).eq('status', existing.status)
+    .select('*').maybeSingle();
+  if (error) throw new Error('verified_payment_settlement_unavailable');
+  const settled = data ? data as OperationalPaymentRow : await read();
+  if (settled.status !== input.status) throw new Error('verified_payment_status_conflict');
+  return warmPayment(paymentFromRow(settled));
+}
+
+/**
  * Updates payment status by provider transaction ID.
  * Returns true if the status changed, false if it was already set (idempotency guard).
  */

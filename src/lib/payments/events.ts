@@ -92,6 +92,16 @@ async function releaseDurableClaim(claim: DurableClaim): Promise<void> {
   }
 }
 
+/** Read a completed-work marker. A processing claim is not completion evidence. */
+export async function readDurableWebhookCompletion(provider: string, eventId: string): Promise<boolean> {
+  const sb = getPaymentsSupabase();
+  if (!sb) throw new Error('payment_dedupe_store_unavailable');
+  const { data, error } = await sb.from('payment_event_dedup').select('dedupe_key')
+    .eq('dedupe_key', webhookKey(provider, eventId)).maybeSingle();
+  if (error) throw new Error('payment_dedupe_read_unavailable');
+  return Boolean(data);
+}
+
 export async function claimWebhookEvent(provider: string, eventId: string): Promise<boolean> {
   return claimDurably({
     kind: 'webhook',

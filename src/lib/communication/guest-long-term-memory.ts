@@ -230,6 +230,47 @@ export async function resolveGuestMemoryAccountId(input: {
   }
 }
 
+/** Resolve persisted review provenance identically for read, edit and handoff. */
+export async function resolveReviewGuestMemoryScope(review: {
+  accountId?: string | null;
+  channel: string;
+  propertyId?: string | null;
+  reservationId?: string | null;
+  source?: Record<string, unknown> | null;
+}, db: SupabaseLike = supabase as unknown as SupabaseLike) {
+  const { accountId, propertyId, channel } = review;
+  const guestId = review.source?.guest_id;
+  const reservationId = review.reservationId;
+  if (!accountId || accountId === 'legacy' || !propertyId || !reservationId || typeof guestId !== 'string'
+      || !guestId || guestId.length > 120 || /\s/u.test(guestId)) return null;
+  const marker = review.source?.reservation_source;
+  if (marker != null && (marker !== 'telegram' || channel !== 'telegram')) return null;
+  if (review.source?.source === 'guest_lifecycle_v1') {
+    if (marker != null) return null;
+    try {
+      const owner = await resolveGuestMemoryAccountId({ accountId, propertyId, db });
+      if (owner !== accountId) return null;
+      const row = await maybeOne(db.from('booking_ops_records').select('id,booking_id,property_id,account_id')
+        .eq('id', reservationId).eq('account_id', accountId).eq('property_id', propertyId));
+      if (!row || row.id !== reservationId || row.account_id !== accountId || row.property_id !== propertyId
+          || typeof row.booking_id !== 'string' || !row.booking_id) return null;
+      const source = () => db.from('tg_guest_reservations').select('id,booking_id,property_id,guest_id')
+        .eq('property_id', propertyId).eq('guest_id', guestId);
+      const direct = await maybeOne(source().eq('id', row.booking_id));
+      const linked = await maybeOne(source().eq('booking_id', row.booking_id));
+      if (direct && linked && direct.id !== linked.id) return null;
+      const guest = direct ?? linked;
+      if (!guest || guest.property_id !== propertyId || guest.guest_id !== guestId
+          || (guest.id !== row.booking_id && guest.booking_id !== row.booking_id)) return null;
+      return { accountId, guestId };
+    } catch { return null; }
+  }
+  if (channel !== 'telegram') return null;
+  const owner = await resolveGuestMemoryAccountId({ accountId, propertyId, reservationId, guestId,
+    reservationSource: 'telegram', db });
+  return owner === accountId ? { accountId, guestId } : null;
+}
+
 function safeSourceRef(value: unknown): string | null {
   const sourceRef = boundedText(value, 160);
   return sourceRef || null;

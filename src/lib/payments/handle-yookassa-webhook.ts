@@ -1,9 +1,9 @@
 import { NextResponse } from 'next/server';
 import { getProvider } from '@/lib/payments/factory';
-import { updatePaymentStatus, getPaymentByTransactionId } from '@/lib/payments/db';
+import { settleVerifiedOperationalPayment } from '@/lib/payments/db';
+import { claimWebhookEvent, readDurableWebhookCompletion } from '@/lib/payments/events';
 import { sendPaymentConfirmation } from '@/lib/communication/notifications';
-import { claimWebhookEvent, releaseWebhookEvent } from '@/lib/payments/events';
-import { SessionStatus, transitionSessionStatus } from '@/lib/communication/session-status';
+import { SessionStatus, persistPaymentSessionStatus } from '@/lib/communication/session-status';
 import { getYooKassaCredentials, isYooKassaEnabled, YOOKASSA_PENDING_REVIEW_MESSAGE } from '@/lib/payments/yookassa-env';
 import { RU_UNIFIED_PLAN_CODE } from '@/lib/ru-commercial-pilot/unified-plan';
 import { settleUnifiedSubscription } from '@/lib/ru-commercial-pilot/unified-subscription';
@@ -14,7 +14,6 @@ import { guardExternalEffect } from '@/lib/safety/no-external-effects';
  * Доступно как POST /api/webhooks/yookassa и POST /api/payments/webhook.
  */
 export async function handleYookassaWebhook(req: Request): Promise<NextResponse> {
-  let claimedEventId: string | undefined;
   try {
     if (!isYooKassaEnabled()) {
       return NextResponse.json({
@@ -45,13 +44,6 @@ export async function handleYookassaWebhook(req: Request): Promise<NextResponse>
       `[YooKassa Webhook] event=${raw?.event ?? '?'} eventId=${eventId} tx=${transactionId} status=${status}`
     );
 
-    if (eventId && !(await claimWebhookEvent('yookassa', eventId))) {
-      console.log(`[YooKassa Webhook] Event ${eventId} already processed, skipping.`);
-      return NextResponse.json({ received: true });
-    }
-    claimedEventId = eventId;
-
-    // Подписка (дашборд): metadata.user_id или metadata.userId из /api/payments/create
     const paymentObj = raw?.object ?? {};
     const meta = paymentObj.metadata as Record<string, string> | undefined;
     if (meta?.plan_code === RU_UNIFIED_PLAN_CODE) {
@@ -59,6 +51,8 @@ export async function handleYookassaWebhook(req: Request): Promise<NextResponse>
       if (paymentObj.test !== false || (status !== 'paid' && status !== 'cancelled')) {
         throw new Error('Unified subscription requires a non-test terminal payment');
       }
+      // The order row is the durable claim. Its locked settlement is idempotent
+      // across concurrent delivery and a lost RPC response.
       await settleUnifiedSubscription({
         orderId: String(meta.order_id ?? ''), paymentId: transactionId,
         amountMinor: verified.amountMinor, currency: verified.currency, status,
@@ -70,40 +64,39 @@ export async function handleYookassaWebhook(req: Request): Promise<NextResponse>
     if (meta?.user_id || meta?.userId || meta?.plan_code) {
       throw new Error('Legacy subscription payment not supported; verified unified order required');
     }
-    if (paymentObj.test === true) throw new Error('Test payment cannot settle a live order');
-
-    const payment = await getPaymentByTransactionId(transactionId);
-    if (!payment) {
-      console.warn(`[YooKassa Webhook] Unrecognized transaction ID ${transactionId}`);
-      return NextResponse.json({ received: true });
+    if (paymentObj.test !== false || (status !== 'paid' && status !== 'cancelled')) {
+      throw new Error('Operational settlement requires a non-test terminal payment');
     }
-
-    if (payment.provider !== 'yookassa' || payment.amount !== verified.amountMinor || payment.currency !== verified.currency) {
-      throw new Error('Verified YooKassa payment does not match local payment');
-    }
-
-    const updated = await updatePaymentStatus(transactionId, status);
-    console.log(`[YooKassa Webhook] Status update tx=${transactionId} status=${status} changed=${updated}`);
+    const completionScope = 'yookassa-operational-completion-v2';
+    const completionId = `${verified.event}:${transactionId}`;
+    if (await readDurableWebhookCompletion(completionScope, completionId)) return NextResponse.json({ received: true });
+    const payment = await settleVerifiedOperationalPayment({
+      transactionId, amount: verified.amountMinor, currency: verified.currency, status,
+    });
 
     if (status === 'paid' && payment.chatId) {
-      const numericChatId = parseInt(payment.chatId, 10);
-      await sendPaymentConfirmation({
+      const numericChatId = Number(payment.chatId);
+      await persistPaymentSessionStatus(numericChatId, SessionStatus.Paid);
+      const outcome = await sendPaymentConfirmation({
         paymentId: payment.id,
         chatId: numericChatId,
         amount: payment.amount,
         currency: payment.currency,
         serviceType: payment.serviceType,
       });
-      await transitionSessionStatus(numericChatId, SessionStatus.Paid);
+      if (outcome !== 'sent') {
+        return NextResponse.json({ received: true, status: 'confirmation_unresolved' }, { status: 503 });
+      }
     }
 
-    if (updated && status === 'cancelled' && payment.chatId) {
-      await transitionSessionStatus(parseInt(payment.chatId, 10), SessionStatus.Cancelled);
+    if (status === 'cancelled' && payment.chatId) {
+      await persistPaymentSessionStatus(Number(payment.chatId), SessionStatus.Cancelled);
     }
 
+    // Mark completion only after idempotent settlement and follow-up work.
+    await claimWebhookEvent(completionScope, completionId);
     return NextResponse.json({ received: true });
   } catch (err) {
-    if (claimedEventId) await releaseWebhookEvent('yookassa', claimedEventId);
     console.error('[YooKassa Webhook Error]', err);
     return NextResponse.json({ error: 'Webhook processing failed' }, { status: 500 });
   }

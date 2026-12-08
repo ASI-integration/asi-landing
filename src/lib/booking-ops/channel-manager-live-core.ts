@@ -4,7 +4,9 @@
  * No real provider APIs, polling, webhooks, or outbound OTA writes.
  */
 import { createHash, randomUUID } from 'node:crypto';
-import { Cm02NormalizedExportAdapter, cm02ManualRows, cm02StorageProvider, validateCm02Config, type Cm02ImportInput } from './channel-manager-provider-import';
+import { link, mkdir, open, readFile, unlink, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { readCm02SourceRevision, Cm02NormalizedExportAdapter, cm02ManualRows, cm02StorageProvider, validateCm02Config, type Cm02ImportInput } from './channel-manager-provider-import';
 import { supabase } from '@/lib/supabase';
 import { cancelReservation, getUnifiedAvailability, restoreReservation } from '@/lib/reservations/ledger';
 import {
@@ -22,6 +24,7 @@ import {
   importChannelBookings,
   importChannelCalendar,
   importChannelObjects,
+  replaceChannelCalendarSnapshot,
   listChannelImportRuns,
   listChannelCalendarSnapshots,
   listImportedChannelBookings,
@@ -165,11 +168,9 @@ export type ChannelLiveIncrementalBatch = {
   hasMore: boolean;
 };
 
-/** Offline providers expose full snapshots, not a provider-owned cursor.
- * Keep a single immutable pending snapshot until the caller presents its final
- * checkpoint. Partial cursor without that snapshot is refused, never guessed.
- */
+/** An immutable provider observation and its starting checkpoint. */
 export type OfflineSnapshotPage = {
+  scope?: string;
   startCheckpoint: string | null;
   digest: string;
   bookings: ChannelLiveExternalBooking[];
@@ -178,17 +179,21 @@ export type OfflineSnapshotPage = {
 };
 
 export function createOfflineSnapshotPage(input: {
+  scope?: string;
   startCheckpoint: string | null;
   bookings: ChannelLiveExternalBooking[];
   calendar: ChannelLiveCalendarDay[];
   pricing: ChannelLiveCalendarDay[];
 }): OfflineSnapshotPage {
-  const bookings = structuredClone(input.bookings).sort((a,b) =>
-    JSON.stringify([a.externalObjectId,a.externalBookingId]).localeCompare(JSON.stringify([b.externalObjectId,b.externalBookingId])));
-  const calendar = structuredClone(input.calendar).sort((a,b) =>
-    JSON.stringify([a.externalObjectId,a.date]).localeCompare(JSON.stringify([b.externalObjectId,b.date])));
-  const pricing = structuredClone(input.pricing).sort((a,b) =>
-    JSON.stringify([a.externalObjectId,a.date]).localeCompare(JSON.stringify([b.externalObjectId,b.date])));
+  const byKey = <T>(key: (row: T) => string) => (a: T, b: T) => {
+    const left = key(a);
+    const right = key(b);
+    return left === right ? 0 : left < right ? -1 : 1;
+  };
+  const bookings = structuredClone(input.bookings).sort(byKey(row => JSON.stringify([row.externalObjectId, row.externalBookingId])));
+  const calendarKey = byKey((row: ChannelLiveCalendarDay) => JSON.stringify([row.externalObjectId, row.date]));
+  const calendar = structuredClone(input.calendar).sort(calendarKey);
+  const pricing = structuredClone(input.pricing).sort(calendarKey);
   // Change-kind describes local observation history, not provider snapshot identity.
   const digest = createHash('sha256').update(stableJsonValue({
     bookings:bookings.map(({changeKind: _changeKind,...row})=>row),calendar,pricing,
@@ -197,7 +202,8 @@ export function createOfflineSnapshotPage(input: {
 }
 
 export function offlineSnapshotPageCheckpoint(snapshot: OfflineSnapshotPage): string {
-  return 'snapshot-v2:'+snapshot.digest;
+  const transition = createHash('sha256').update(stableJsonValue([snapshot.startCheckpoint, snapshot.digest])).digest('hex');
+  return 'snapshot-v3:' + (snapshot.scope ?? 'unscoped') + ':' + transition;
 }
 
 export function readOfflineSnapshotPage(snapshot: OfflineSnapshotPage, cursor: ChannelLiveProviderCursor | null, limit?:number): ChannelLiveIncrementalBatch {
@@ -221,6 +227,87 @@ export function readOfflineSnapshotPage(snapshot: OfflineSnapshotPage, cursor: C
     currentCursor:cursor,
     nextCursor:{stream:'incremental',checkpoint:hasMore?partialPrefix+end:final},
     hasMore};
+}
+
+/**
+ * Offline fixtures can share a private durable directory across adapter
+ * instances. Both checkpoint history and the chosen successor are immutable.
+ * The successor is published before a page can be observed by a caller.
+ */
+export function createOfflineSnapshotHistory(identity: readonly unknown[], directory?: string) {
+  const scope = createHash('sha256').update(stableJsonValue(identity)).digest('hex');
+  const prefix = 'snapshot-v3:' + scope + ':';
+  const memory = new Map<string, OfflineSnapshotPage>();
+  const file = (key: string) => join(directory!, createHash('sha256').update(scope + ':' + key).digest('hex') + '.json');
+  const read = async (key: string): Promise<OfflineSnapshotPage | undefined> => {
+    if (!directory) return memory.get(key);
+    try {
+      const row = JSON.parse(await readFile(file(key), 'utf8')) as OfflineSnapshotPage;
+      if (row.scope !== scope || createOfflineSnapshotPage(row).digest !== row.digest) {
+        throw new Error('offline_snapshot_history_invalid');
+      }
+      return row;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+      throw error;
+    }
+  };
+  const publish = async (key: string, snapshot: OfflineSnapshotPage) => {
+    if (!directory) {
+      if (!memory.has(key)) memory.set(key, snapshot);
+      return memory.get(key)!;
+    }
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    const target = file(key);
+    const temporary = target + '.' + randomUUID();
+    await writeFile(temporary, JSON.stringify(snapshot), { mode: 0o600, flag: 'wx', flush: true });
+    try {
+      await link(temporary, target);
+      const handle = await open(directory, 'r');
+      try { await handle.sync(); } finally { await handle.close(); }
+      return snapshot;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      const winner = await read(key);
+      if (!winner) throw new Error('offline_snapshot_history_unavailable');
+      return winner;
+    } finally { await unlink(temporary); }
+  };
+  return {
+    async initial(rows: Pick<OfflineSnapshotPage, 'bookings' | 'calendar' | 'pricing'>) {
+      const snapshot = createOfflineSnapshotPage({ ...rows, scope, startCheckpoint: null });
+      const checkpoint = offlineSnapshotPageCheckpoint(snapshot);
+      await publish(checkpoint, snapshot);
+      return checkpoint;
+    },
+    async page(input: { cursor: ChannelLiveProviderCursor | null; limit?: number },
+      observe: (previous: ChannelLiveExternalBooking[]) => Promise<Pick<OfflineSnapshotPage, 'bookings' | 'calendar' | 'pricing'>>) {
+      const checkpoint = input.cursor?.checkpoint ?? null;
+      if (input.limit !== undefined && (!Number.isSafeInteger(input.limit) || input.limit <= 0))
+        throw new Error('offline_snapshot_invalid_limit');
+      if (checkpoint && (input.cursor?.stream !== 'incremental' || !checkpoint.startsWith(prefix)))
+        throw new Error('offline_snapshot_scope_mismatch');
+      const final = checkpoint?.split(':offset:')[0] ?? null;
+      const prior = final ? await read(final) : undefined;
+      if (final && !prior) throw new Error('offline_snapshot_continuation_unavailable');
+      if (checkpoint !== final) return readOfflineSnapshotPage(prior!, input.cursor, input.limit);
+      const key = 'after:' + (final ?? '');
+      let snapshot = await read(key);
+      if (!snapshot) {
+        const rows = await observe(structuredClone(prior?.bookings ?? []));
+        const candidate = createOfflineSnapshotPage({ ...rows, scope, startCheckpoint: final });
+        if (candidate.digest === prior?.digest) {
+          return { bookings: [], calendar: [], pricing: [], currentCursor: input.cursor,
+            nextCursor: { stream: 'incremental', checkpoint: final }, hasMore: false } satisfies ChannelLiveIncrementalBatch;
+        }
+        // Persist the continuation target first so a crash after successor
+        // publication can still recover every page.
+        await publish(offlineSnapshotPageCheckpoint(candidate), candidate);
+        snapshot = await publish(key, candidate);
+      }
+      return readOfflineSnapshotPage(snapshot, input.cursor, input.limit);
+    },
+  };
 }
 
 export type ManualChannelIncrementalDelta = {
@@ -2534,6 +2621,30 @@ async function finalizeFailedConnection(input: {
 // 3. One-shot initial sync engine
 // ---------------------------------------------------------------------------
 
+async function acquireImportPropertyLock(scope: ChannelManagerCanonicalScope, runId: string) {
+  if (!scope.propertyId) throw connectionScopeMismatchError();
+  const { data: property, error } = await supabase.from('properties').select('account_id')
+    .eq('id', scope.propertyId).maybeSingle();
+  const accountId = nullableText(property?.account_id);
+  if (error || !accountId || (scope.accountId && accountId !== scope.accountId)) throw connectionScopeMismatchError();
+  const lockScope = 'channel-import:' + createHash('sha256')
+    .update(JSON.stringify([accountId, scope.propertyId])).digest('hex');
+  const args = { p_lock_scope: lockScope, p_owner_id: runId };
+  const renew = async () => {
+    const { data, error } = await supabase.rpc('acquire_booking_ops_alert_run_lock', { ...args, p_ttl_seconds: 900 });
+    if (error || data !== true) throw Object.assign(new Error('channel_import_property_lock_unavailable'), { code: 'execution_guard' });
+  };
+  await renew();
+  return {
+    accountId,
+    renew,
+    async release() {
+      try { await supabase.rpc('release_booking_ops_alert_run_lock', args); }
+      catch { /* The lease expires independently of this process. */ }
+    },
+  };
+}
+
 export async function runChannelManagerInitialSync(input: {
   connectionId: string;
   snapshot?: ManualChannelSnapshot;
@@ -2550,12 +2661,14 @@ export async function runChannelManagerInitialSync(input: {
 
   let stage: ChannelLiveSyncStage = 'acquire_guard';
   let runId: string | null = null;
+  let propertyLock: Awaited<ReturnType<typeof acquireImportPropertyLock>> | undefined;
   const counters = emptyCounters();
   let warnings: ChannelImportConflict[] = [];
   let cursors: ChannelLiveProviderCursor[] = [];
   let connection = await getConnection(input.connectionId);
   let connectionScope: ChannelManagerCanonicalScope | null = null;
   let receipt: Record<string, unknown> | null = null;
+  let offlineInitial: { scope: string; revision: number | null } | null = null;
   let bookingsImported = 0;
 
   try {
@@ -2566,7 +2679,9 @@ export async function runChannelManagerInitialSync(input: {
       throw Object.assign(new Error(guard.reason), { code: guard.code });
     }
     runId = guard.run.id;
+    propertyLock = await acquireImportPropertyLock(connectionScope, runId);
 
+    connection = await getConnection(connection.id);
     stage = 'load_provider_data';
     await updateRunProgress(runId, { stage, counters });
     let adapter: ChannelManagerLiveCoreAdapter;
@@ -2580,11 +2695,26 @@ export async function runChannelManagerInitialSync(input: {
         || cfg.source !== connection.metadata.cm02SourceId
         || (connection.provider === 'other' && cfg.source !== connection.sourceId)
         || cfg.providerAccountRef !== connection.providerAccountRef
-        || cfg.mappings.length !== 1 || cfg.mappings[0].propertySetupId !== connectionScope.propertySetupId) {
+        || cfg.mappings.length !== 1 || cfg.mappings[0].propertySetupId !== connectionScope.propertySetupId
+        || cfg.mappings[0].externalObjectId !== connection.metadata.cm02ExternalObjectId) {
         throw Object.assign(new Error('account_scope_mismatch'),{code:'account_scope_mismatch'});
       }
+      const revision = readCm02SourceRevision(input.providerImport.snapshot);
+      const revisionScope = offlineRevisionScope(cfg, connectionScope.propertyId);
+      const baseline = connection.metadata.cm02OfflineInitial as { scope: string; revision: number | null } | undefined;
+      const cursor = readCommittedIncrementalCursor(connection.metadata);
+      const committed = cursor && offlineCursorRevision(cursor.checkpoint);
+      if ((cursor && (!committed || committed.scope !== revisionScope || revision === null || revision <= committed.revision))
+        || (baseline && (baseline.scope !== revisionScope
+          || (baseline.revision !== null && (revision === null || revision <= baseline.revision))))) {
+        throw new Error('offline_snapshot_initial_revision_conflict');
+      }
+      offlineInitial = { scope: revisionScope, revision };
       adapter = new Cm02NormalizedExportAdapter({config:cfg,snapshot:input.providerImport.snapshot});
     } else {
+      if (connection.metadata.cm02OfflineInitial || readCommittedIncrementalCursor(connection.metadata)?.checkpoint.startsWith('offline:')) {
+        throw new Error('offline_snapshot_revision_required');
+      }
       adapter = createChannelLiveCoreAdapter(connection.provider, {
         snapshot: input.snapshot,
         reuseImportedRows: input.reuseImportedRows === true,
@@ -2601,14 +2731,17 @@ export async function runChannelManagerInitialSync(input: {
     const skipRowImport = input.reuseImportedRows === true && !input.snapshot;
 
     if (!skipRowImport) {
+      await propertyLock.renew();
       stage = 'import_objects';
       await updateRunProgress(runId, { stage, counters, metadata: { cursorPlaceholder: cursors } });
       counters.objects = await importChannelObjects(connection.id, snapshot.properties.map(propertyToRow), { importRunId: runId });
 
+      await propertyLock.renew();
       stage = 'import_bookings';
       await updateRunProgress(runId, { stage, counters, objects: counters.objects });
       bookingsImported = await importChannelBookings(connection.id, snapshot.bookings.map(bookingToRow), { importRunId: runId });
 
+      await propertyLock.renew();
       stage = 'import_calendar';
       await updateRunProgress(runId, { stage, counters, bookings: bookingsImported });
       counters.calendarDays = await importChannelCalendar(connection.id, snapshot.calendar.map(calendarToRow), { importRunId: runId });
@@ -2628,9 +2761,13 @@ export async function runChannelManagerInitialSync(input: {
 
     stage = 'reconcile_bookings';
     await updateRunProgress(runId, { stage, counters });
-    await reconcileImportedBookings(connection.id);
-    const availabilityChecks = await auditChannelImportAvailability(connection.id);
-    warnings = await getChannelImportConflicts(connection.id);
+    const reconciliation = await reconcileImportedBookings(connection.id, {
+      propertyId: connectionScope.propertyId,
+      accountId: propertyLock.accountId,
+    });
+    const reconciliationBlockers = reconciliation.blockers;
+    warnings = [...reconciliationBlockers];
+    const availabilityChecks = await auditChannelImportAvailability(connection.id, { persist: false });
     for (const check of availabilityChecks) {
       if (check.status === 'no_conflict') continue;
       warnings.push({
@@ -2640,9 +2777,11 @@ export async function runChannelManagerInitialSync(input: {
       });
     }
 
+    warnings.push(...await getChannelImportConflicts(connection.id));
+    await propertyLock.renew();
     stage = 'process_bookings';
     await updateRunProgress(runId, { stage, counters, warnings });
-    warnings = []; // Processing failures are tracked separately from pre-import observations.
+    const preAuditWarnings = warnings.length;
     const harnessMeta = input.metadata;
     const isAcceptanceHarness = harnessMeta?.acceptanceHarness === LIVE_CORE_ACCEPTANCE_HARNESS
       && typeof harnessMeta.acceptanceExecutionId === 'string'
@@ -2654,7 +2793,8 @@ export async function runChannelManagerInitialSync(input: {
       })
       : null;
     const processBookings = async () => {
-      if (!connectionScope) throw connectionScopeMismatchError();
+      if (reconciliationBlockers.length) return;
+      if (!connectionScope || !propertyLock) throw connectionScopeMismatchError();
       await assertChannelManagerConnectionScopeCurrent(connectionScope);
       return processImportedBookingsForLiveSync(
         connection.id,
@@ -2663,7 +2803,7 @@ export async function runChannelManagerInitialSync(input: {
         {
           reservationMetadata,
           injectFailureAfterBookingOpsCreate: input.injectFailureAfterBookingOpsCreate === true,
-          scope: connectionScope,
+          scope: { ...connectionScope, accountId: propertyLock.accountId },
           externalBookingIds: input.providerImport ? snapshot.bookings.map(b => b.externalBookingId) : undefined,
         },
       );
@@ -2680,7 +2820,8 @@ export async function runChannelManagerInitialSync(input: {
     }
 
     const finalAvailability = await auditChannelImportAvailability(connection.id);
-    warnings.push(...await getChannelImportConflicts(connection.id));
+    const finalConflicts = await getChannelImportConflicts(connection.id);
+    warnings = [...reconciliationBlockers, ...finalConflicts, ...warnings.slice(preAuditWarnings)];
     for (const check of finalAvailability) {
       if (check.status === 'no_conflict') continue;
       warnings.push({
@@ -2690,6 +2831,7 @@ export async function runChannelManagerInitialSync(input: {
       });
     }
 
+    await propertyLock.renew();
     stage = 'persist_counters';
     if (!connectionScope) throw connectionScopeMismatchError();
     await assertChannelManagerConnectionScopeCurrent(connectionScope);
@@ -2734,6 +2876,7 @@ export async function runChannelManagerInitialSync(input: {
         ...stripFullSnapshot(connection.metadata),
         liveCore: true,
         lastSuccessfulInitialSyncAt: finishedAt,
+        ...(offlineInitial ? { cm02OfflineInitial: offlineInitial } : {}),
         cursorPlaceholder: cursors,
         lastLiveCoreCounters: counters,
         liveSyncLease: { runId, status: 'released', releasedAt: finishedAt },
@@ -2804,6 +2947,8 @@ export async function runChannelManagerInitialSync(input: {
       cursors,
       retryable: true,
     };
+  } finally {
+    await propertyLock?.release();
   }
 }
 
@@ -2959,9 +3104,92 @@ async function requireSuccessfulInitialSync(connectionId: string): Promise<strin
 // 4. Live Incremental Sync v1 — one bounded delta batch, no polling/webhooks
 // ---------------------------------------------------------------------------
 
+function offlineRevisionScope(config: ReturnType<typeof validateCm02Config>, propertyId: string | null) {
+  return createHash('sha256').update(stableJsonValue([config, propertyId])).digest('hex');
+}
+
+function offlineCursorRevision(checkpoint: string) {
+  const match = /^offline:v2:([a-f0-9]{64}):([1-9][0-9]{0,15}):([a-f0-9]{64}):[a-f0-9]{64}$/.exec(checkpoint);
+  return match && Number.isSafeInteger(Number(match[2]))
+    ? { scope: match[1], revision: Number(match[2]), digest: match[3] } : null;
+}
+
+type AuthoritativeOfflineSnapshot = { snapshot: unknown; dateFrom: string; dateTo: string };
+
+async function loadAuthoritativeOfflineBatch(
+  input: AuthoritativeOfflineSnapshot, connection: ChannelManagerConnection,
+  scope: ChannelManagerCanonicalScope, previousCursor: ChannelLiveCommittedCursor | null,
+) {
+  const { dateFrom, dateTo } = input;
+  const source = connection.metadata.cm02SourceId;
+  const external = connection.metadata.cm02ExternalObjectId;
+  if ((source !== 'avito' && source !== 'sutochno') || connection.provider !== 'other'
+    || connection.sourceId !== source || typeof external !== 'string' || !connection.providerAccountRef
+    || !scope.accountId || !scope.propertyId || !normalizeDate(dateFrom) || !normalizeDate(dateTo)
+    || normalizeDate(dateFrom) !== dateFrom || normalizeDate(dateTo) !== dateTo || dateFrom > dateTo) {
+    throw new Error('offline_snapshot_scope_unavailable');
+  }
+  const config = validateCm02Config({ source, accountId: scope.accountId, connectionId: connection.id,
+    providerAccountRef: connection.providerAccountRef, access: { kind: 'normalized_export' },
+    mappings: [{ externalObjectId: external, propertySetupId: scope.propertySetupId }] });
+  const snapshot = await new Cm02NormalizedExportAdapter({ config, snapshot: input.snapshot }).loadInitialSnapshot();
+  const externalObjectId = source + ':' + external;
+  if (snapshot.properties.length !== 1 || snapshot.properties[0].externalObjectId !== externalObjectId
+    || [...snapshot.calendar, ...snapshot.pricing].some(row => row.date < dateFrom || row.date > dateTo)) {
+    throw new Error('offline_snapshot_scope_mismatch');
+  }
+  const { data: object, error: objectError } = await supabase.from('booking_channel_imported_objects')
+    .select('matched_property_id,matched_property_setup_id').eq('connection_id', connection.id)
+    .eq('external_object_id', externalObjectId).maybeSingle();
+  if (objectError || object?.matched_property_id !== scope.propertyId
+    || object.matched_property_setup_id !== scope.propertySetupId) throw new Error('offline_snapshot_mapping_unavailable');
+
+  const snapshotDigest = createHash('sha256').update(stableJsonValue([config, dateFrom, dateTo, snapshot])).digest('hex');
+  const revision = readCm02SourceRevision(input.snapshot);
+  const revisionScope = offlineRevisionScope(config, scope.propertyId);
+  const committed = previousCursor && offlineCursorRevision(previousCursor.checkpoint);
+  const baseline = connection.metadata.cm02OfflineInitial as { scope: string; revision: number | null } | undefined;
+  if (revision === null || (previousCursor && (!committed || committed.scope !== revisionScope))
+    || !baseline || baseline.scope !== revisionScope || !Number.isSafeInteger(baseline.revision)
+    || revision <= baseline.revision!) {
+    throw new Error('offline_snapshot_freshness_unavailable');
+  }
+  if (committed && revision <= committed.revision) {
+    if (revision === committed.revision && snapshotDigest === committed.digest) return { replayed: true, revisionScope } as const;
+    throw new Error(revision === committed.revision ? 'offline_snapshot_revision_conflict' : 'offline_snapshot_stale');
+  }
+  const checkpointPrefix = `offline:v2:${revisionScope}:${revision}:${snapshotDigest}:`;
+
+  if (source === 'sutochno') {
+    const coverageEnd = new Date(Date.parse(dateTo) + 86_400_000).toISOString().slice(0, 10);
+    // Redeliver cancellation even if a failed run already stored its row.
+    const { data, error } = await supabase.from('booking_channel_imported_bookings')
+      .select('external_booking_id,checkin_date,checkout_date')
+      .eq('connection_id', connection.id).eq('provider', connection.provider)
+      .eq('external_object_id', externalObjectId).gte('checkin_date', dateFrom).lte('checkout_date', coverageEnd)
+      .limit(MAX_INCREMENTAL_BATCH_ROWS + 1);
+    if (error || !data || data.length > MAX_INCREMENTAL_BATCH_ROWS) throw new Error('offline_snapshot_history_unavailable');
+    const seen = new Set(snapshot.bookings.map(row => row.externalBookingId));
+    for (const row of data) {
+      if (seen.has(row.external_booking_id)) continue;
+      snapshot.bookings.push({ externalBookingId: row.external_booking_id, externalObjectId,
+        checkInDate: row.checkin_date, checkOutDate: row.checkout_date, status: 'cancelled', changeKind: 'cancelled' });
+    }
+  }
+  const currentCursor = previousCursor ? { stream: 'incremental' as const, checkpoint: previousCursor.checkpoint } : null;
+  const checkpoint = checkpointPrefix + createHash('sha256').update(currentCursor?.checkpoint ?? '').digest('hex');
+  const batch = validateManualChannelIncrementalDelta({
+    currentCursor, nextCursor: { stream: 'incremental', checkpoint },
+    bookings: snapshot.bookings.map(row => ({ ...bookingToRow(row), changeKind: row.changeKind })),
+    calendar: snapshot.calendar.map(calendarToRow), pricing: snapshot.pricing.map(calendarToRow),
+  });
+  return { replayed: false, batch, revisionScope, coverage: { externalObjectId, dateFrom, dateTo } } as const;
+}
+
 export async function runChannelManagerIncrementalSync(input: {
   connectionId: string;
-  delta: ManualChannelIncrementalDelta;
+  delta?: ManualChannelIncrementalDelta;
+  authoritativeOfflineSnapshot?: AuthoritativeOfflineSnapshot;
   metadata?: Record<string, unknown>;
   limit?: number;
 }): Promise<ChannelLiveSyncResult> {
@@ -2972,10 +3200,13 @@ export async function runChannelManagerIncrementalSync(input: {
     throw new Error('Пароли, токены и другие секреты нельзя передавать или сохранять в импорте.');
   }
 
-  const validatedBatch = validateManualChannelIncrementalDelta(input.delta);
+  if (Boolean(input.delta) === Boolean(input.authoritativeOfflineSnapshot)) throw new Error('incremental_input_required');
+  if (input.authoritativeOfflineSnapshot && input.limit !== undefined) throw new Error('offline_snapshot_limit_unsupported');
+  const validatedBatch = input.delta ? validateManualChannelIncrementalDelta(input.delta) : null;
 
   let stage: ChannelLiveSyncStage = 'queued';
   let runId: string | null = null;
+  let propertyLock: Awaited<ReturnType<typeof acquireImportPropertyLock>> | undefined;
   const counters = emptyCounters();
   let warnings: ChannelImportConflict[] = [];
   let cursors: ChannelLiveProviderCursor[] = cursorPlaceholder();
@@ -3006,7 +3237,7 @@ export async function runChannelManagerIncrementalSync(input: {
       throw Object.assign(new Error(schema.blocker ?? LIVE_CORE_INCREMENTAL_MIGRATION_BLOCKER), { code: 'migration_missing' });
     }
 
-    if (validatedBatch.bookings.length > 0 && (!scope.propertyId || !scope.accountId)) {
+    if ((validatedBatch?.bookings.length || input.authoritativeOfflineSnapshot) && (!scope.propertyId || !scope.accountId)) {
       throw Object.assign(
         new Error('Для booking mutations нужны canonical propertyId и accountId подключения.'),
         { code: 'connection_scope_invalid' },
@@ -3017,9 +3248,19 @@ export async function runChannelManagerIncrementalSync(input: {
 
     stage = 'load_cursor';
     previousCursor = readCommittedIncrementalCursor(connection.metadata);
-    const protocol = assertFailClosedIncrementalCursorProtocol(previousCursor, validatedBatch);
+    if (validatedBatch && (connection.metadata.cm02OfflineInitial || previousCursor?.checkpoint.startsWith('offline:')
+      || validatedBatch.nextCursor.checkpoint?.startsWith('offline:'))) {
+      throw new Error('offline_snapshot_revision_required');
+    }
+    if (input.authoritativeOfflineSnapshot) {
+      stage = 'load_incremental_batch';
+      // Reject stale or ambiguous uploads before a run or lease is written.
+      // Re-read under the guard before using the resulting delta.
+      await loadAuthoritativeOfflineBatch(input.authoritativeOfflineSnapshot, connection, scope, previousCursor);
+    }
+    const protocol = validatedBatch && assertFailClosedIncrementalCursorProtocol(previousCursor, validatedBatch);
 
-    if (protocol.kind === 'replay') {
+    if (protocol?.kind === 'replay') {
       const runs = await listChannelImportRuns(connection.id);
       const lastSuccess = runs.find((run) => (
         run.importType === 'incremental_sync'
@@ -3086,16 +3327,27 @@ export async function runChannelManagerIncrementalSync(input: {
       throw Object.assign(new Error(guard.reason), { code: guard.code });
     }
     runId = guard.run.id;
+    propertyLock = await acquireImportPropertyLock(scope, runId);
     connection = await getConnection(connection.id);
     previousCursor = readCommittedIncrementalCursor(connection.metadata);
+    if (validatedBatch && (connection.metadata.cm02OfflineInitial || previousCursor?.checkpoint.startsWith('offline:')
+      || validatedBatch.nextCursor.checkpoint?.startsWith('offline:'))) {
+      throw new Error('offline_snapshot_revision_required');
+    }
     // Re-assert after guard in case another commit landed between pre-guard check and lease hold.
-    const postGuardProtocol =
-      assertFailClosedIncrementalCursorProtocol(previousCursor, validatedBatch);
+    if (input.authoritativeOfflineSnapshot) stage = 'load_incremental_batch';
+    const offline = input.authoritativeOfflineSnapshot
+      ? await loadAuthoritativeOfflineBatch(input.authoritativeOfflineSnapshot, connection, scope, previousCursor)
+      : null;
+    const candidate = offline?.replayed === false ? offline.batch : validatedBatch;
+    const replay = offline?.replayed === true
+      || (candidate && assertFailClosedIncrementalCursorProtocol(previousCursor, candidate).kind === 'replay');
 
-    if (postGuardProtocol.kind === 'replay') {
+    if (replay) {
       const finishedAt = new Date().toISOString();
       const safeRunMetadata = {
         liveCore: true,
+        ...(offline ? { offlineRevisionScope: offline.revisionScope } : {}),
         liveCoreCounters: emptyCounters(),
         ...buildSafeIncrementalCursorMetadata({
           cursorPresent: Boolean(previousCursor?.checkpoint),
@@ -3155,9 +3407,10 @@ export async function runChannelManagerIncrementalSync(input: {
       };
     }
 
-    const nextCheckpoint = validatedBatch.nextCursor.checkpoint!;
-    const currentCheckpoint = validatedBatch.currentCursor?.checkpoint ?? null;
-    const batchHash = computeIncrementalBatchHash(validatedBatch);
+    if (!candidate) throw new Error('incremental_input_required');
+    const nextCheckpoint = candidate.nextCursor.checkpoint!;
+    const currentCheckpoint = candidate.currentCursor?.checkpoint ?? null;
+    const batchHash = computeIncrementalBatchHash(candidate);
 
     await updateRunProgress(runId, {
       stage: 'load_cursor',
@@ -3169,7 +3422,7 @@ export async function runChannelManagerIncrementalSync(input: {
           : null,
         currentCursorHash: currentCheckpoint ? hashCursorCheckpoint(currentCheckpoint) : null,
         nextCursorHash: hashCursorCheckpoint(nextCheckpoint),
-        hasMore: validatedBatch.hasMore,
+        hasMore: candidate.hasMore,
         sourceRunId: previousCursor?.sourceRunId ?? null,
         updatedAt: previousCursor?.updatedAt ?? null,
         replayed: false,
@@ -3181,19 +3434,13 @@ export async function runChannelManagerIncrementalSync(input: {
 
     stage = 'load_incremental_batch';
     await updateRunProgress(runId, { stage, counters });
-    const adapter = createChannelLiveCoreAdapter(connection.provider, { incrementalDelta: input.delta });
-    if (!adapter.capabilities.incrementalCursor || typeof adapter.loadIncrementalBatch !== 'function') {
-      throw Object.assign(new Error('Выбранный adapter не поддерживает incremental sync.'), { code: 'incremental_capability_missing' });
-    }
-    const cursorForLoad: ChannelLiveProviderCursor | null = previousCursor
-      ? { stream: 'incremental', checkpoint: previousCursor.checkpoint }
-      : null;
-    const batch = await adapter.loadIncrementalBatch({
-      cursor: cursorForLoad,
+    const batch = offline ? candidate : await new ManualChannelLiveIncrementalAdapter(input.delta!).loadIncrementalBatch({
+      cursor: previousCursor ? { stream: 'incremental', checkpoint: previousCursor.checkpoint } : null,
       limit: input.limit,
     });
     cursors = cursorPlaceholder();
 
+    await propertyLock.renew();
     stage = 'import_bookings';
     await updateRunProgress(runId, {
       stage,
@@ -3215,14 +3462,21 @@ export async function runChannelManagerIncrementalSync(input: {
       ? await importChannelBookings(connection.id, batch.bookings.map(bookingToRow), { importRunId: runId })
       : 0;
 
+    await propertyLock.renew();
     stage = 'import_calendar';
     await updateRunProgress(runId, { stage, counters, bookings: bookingsImported });
-    counters.calendarDays = batch.calendar.length > 0
-      ? await importChannelCalendar(connection.id, batch.calendar.map(calendarToRow), { importRunId: runId })
-      : 0;
-    counters.prices = batch.pricing.length > 0
-      ? await importChannelCalendar(connection.id, batch.pricing.map(calendarToRow), { importRunId: runId, pricing: true })
-      : 0;
+    if (offline?.replayed === false) {
+      await replaceChannelCalendarSnapshot(scope, offline.coverage, {
+        calendar: batch.calendar.map(calendarToRow), pricing: batch.pricing.map(calendarToRow),
+      }, runId);
+      counters.calendarDays = batch.calendar.length;
+      counters.prices = batch.pricing.length;
+    } else {
+      counters.calendarDays = batch.calendar.length > 0
+        ? await importChannelCalendar(connection.id, batch.calendar.map(calendarToRow), { importRunId: runId }) : 0;
+      counters.prices = batch.pricing.length > 0
+        ? await importChannelCalendar(connection.id, batch.pricing.map(calendarToRow), { importRunId: runId, pricing: true }) : 0;
+    }
 
     stage = 'reconcile_bookings';
     await updateRunProgress(runId, {
@@ -3253,6 +3507,7 @@ export async function runChannelManagerIncrementalSync(input: {
       };
     }
 
+    await propertyLock.renew();
     stage = 'process_booking_changes';
     await updateRunProgress(runId, { stage, counters });
     const changeKindByExternalId: Record<string, ChannelLiveBookingChangeKind> = {};
@@ -3265,6 +3520,7 @@ export async function runChannelManagerIncrementalSync(input: {
       scope,
     });
 
+    await propertyLock.renew();
     stage = 'audit_availability';
     await updateRunProgress(runId, { stage, counters, warnings });
     const availabilityChecks = await auditChannelImportAvailability(connection.id);
@@ -3299,6 +3555,7 @@ export async function runChannelManagerIncrementalSync(input: {
     const finishedAt = new Date().toISOString();
     const safeRunMetadata = {
       liveCore: true,
+      ...(offline ? { offlineRevisionScope: offline.revisionScope } : {}),
       liveCoreCounters: counters,
       ...buildSafeIncrementalCursorMetadata({
         cursorPresent: true,
@@ -3448,6 +3705,8 @@ export async function runChannelManagerIncrementalSync(input: {
       committedCursor: previousCursor,
       replayed: false,
     };
+  } finally {
+    await propertyLock?.release();
   }
 }
 

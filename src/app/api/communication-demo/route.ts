@@ -1,9 +1,8 @@
 import { detectProductTranscriptLanguage, resolveSupportedProductLanguage, UNSUPPORTED_GUEST_LANGUAGE_REPLY } from '@/lib/communication/voice/product-language';
 import { randomUUID } from 'node:crypto';
-import { reservePublicSttAttempt } from '@/lib/communication/voice/public-stt-budget';
 import { NextResponse } from 'next/server';
-import { productCloudWhisperConfig } from '@/lib/communication/voice/product-salute-config';
-import { transcribeWithConfiguredStt } from '@/lib/communication/voice/stt';
+import { productCloudWhisperSelected, productSaluteSttSelected } from '@/lib/communication/voice/product-salute-config';
+import { transcribeProductCloudWhisper } from '@/lib/communication/voice/product-cloud-whisper-stt';
 import { decideCommunicationAutopilotResponse, composeCommunicationAutopilotContextReply } from '@/lib/communication/autopilot';
 
 export const runtime = 'nodejs';
@@ -33,11 +32,11 @@ async function readVoice(req:Request):Promise<ArrayBuffer|null> {
   try{for(;;){const r=await reader.read();if(r.done)break;total+=r.value.length;if(total>2*1024*1024)return null;parts.push(r.value);}return total?new Uint8Array(Buffer.concat(parts)).buffer:null;}
   catch{return null;}finally{await reader.cancel().catch(()=>undefined);}
 }
-/** Anonymous sample data only. Paid STT is separately opt-in and bounded by a shared persistent daily quota;
+/** Anonymous sample data only. Paid STT requires the server-side finance and dispatch runtime;
  * no tenant records, LLM, TTS, outbound adapters or operational writes. */
 export async function POST(req: Request) {
   const isVoice=req.headers.get('content-type')==='application/octet-stream';
-  if(isVoice&&(process.env.COMM_PUBLIC_VOICE_DEMO_ENABLED!=='1'||!productCloudWhisperConfig()||process.env.VOICE_TRANSCRIPTION_DISABLED==='1'))return result({ok:false,error:'voice_demo_disabled'},503);
+  if(isVoice&&(process.env.COMM_PUBLIC_VOICE_DEMO_ENABLED!=='1'||!productCloudWhisperSelected()||productSaluteSttSelected()||process.env.VOICE_TRANSCRIPTION_DISABLED==='1'))return result({ok:false,error:'voice_demo_disabled'},503);
   if(isVoice&&req.headers.get('origin')!==new URL(req.url).origin)return result({ok:false,error:'forbidden'},403);
   let input=isVoice?null:await readInput(req);
   if(!isVoice&&!input)return result({ok:false,error:'invalid_input'},400);
@@ -59,10 +58,8 @@ export async function POST(req: Request) {
     if(isVoice){
       publicVoiceBusy=true;reservedVoice=true;
       const audio=await readVoice(req);if(!audio)return result({ok:false,error:'invalid_audio'},400);
-      const admission=reservePublicSttAttempt();
-      if(admission!=='allowed')return result({ok:false,error:admission==='limit'?'voice_demo_limit':'voice_demo_budget_unavailable'},admission==='limit'?429:503);
-      const stt=await transcribeWithConfiguredStt({audioBuffer:audio,filename:'demo.audio'});
-      if(!stt.ok||!stt.text)return result({ok:false,error:'stt_unavailable'},503);
+      const stt = await transcribeProductCloudWhisper(audio).catch(() => null);
+      if (!stt?.text) return result({ok:false,error:'stt_unavailable'},503);
       const detected=resolveSupportedProductLanguage({text:stt.text,language:stt.language,unsupportedLanguage:stt.unsupportedLanguage});
       if(!detected){
         const response=result({ok:true,reply:UNSUPPORTED_GUEST_LANGUAGE_REPLY,action:'needs_context',remaining:8-session.count,transcript:stt.text});

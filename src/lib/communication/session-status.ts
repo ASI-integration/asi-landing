@@ -165,6 +165,34 @@ export async function transitionSessionStatus(
     });
 }
 
+/** Payment webhooks need a persisted transition before acknowledging completion. */
+export async function persistPaymentSessionStatus(
+  chatId: number,
+  target: typeof SessionStatus.Paid | typeof SessionStatus.Cancelled,
+): Promise<void> {
+  if (!Number.isSafeInteger(chatId)) throw new Error('payment_session_identity_invalid');
+  const read = () => supabase.from('tg_conversation_sessions').select('status').eq('chat_id', chatId).single();
+  const current = await read();
+  if (current.error || !current.data) throw new Error('payment_session_unavailable');
+  const confirmed = (status: unknown) => status === target
+    || (target === SessionStatus.Paid && status === SessionStatus.BookingConfirmed);
+  let status = current.data.status as SessionStatus;
+  if (!confirmed(status)) {
+    if (status !== SessionStatus.PaymentPending && status !== SessionStatus.Expired) {
+      throw new Error('payment_session_transition_unavailable');
+    }
+    const now = new Date().toISOString();
+    const update = await supabase.from('tg_conversation_sessions')
+      .update({ status: target, status_updated_at: now, updated_at: now })
+      .eq('chat_id', chatId).eq('status', status);
+    if (update.error) throw new Error('payment_session_write_unavailable');
+    const persisted = await read();
+    if (persisted.error || !confirmed(persisted.data?.status)) throw new Error('payment_session_transition_unverified');
+    status = persisted.data!.status as SessionStatus;
+  }
+  sessionStore.set(chatId, { status, updatedAt: new Date() });
+}
+
 // ─── Payment Expiry Helpers ──────────────────────────────────────────────────
 
 /**

@@ -1,4 +1,4 @@
-import { mkdtempSync,rmSync } from 'node:fs';
+import { mkdtempSync,readdirSync,rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 let budgetDir:string;
@@ -21,7 +21,28 @@ describe('public voice demo opt-in',()=>{
  const voiceRequest=(origin='https://example.test')=>new Request('https://example.test/api/communication-demo',{method:'POST',headers:{origin,'Content-Type':'application/octet-stream'},body:new Uint8Array([1,2,3])});
  it('does not open public STT by default',async()=>{vi.stubEnv('COMM_PUBLIC_VOICE_DEMO_ENABLED','0');expect((await POST(voiceRequest())).status).toBe(503);expect(fetch).not.toHaveBeenCalled();});
  it('rejects cross-origin voice and invalid audio without network',async()=>{vi.stubEnv('COMM_PUBLIC_VOICE_DEMO_ENABLED','1');vi.stubEnv('COMM_CLOUD_WHISPER_STT_ENABLED','1');vi.stubEnv('COMM_CLOUD_WHISPER_API_KEY','offline-fixture');vi.stubEnv('COMM_CLOUD_WHISPER_API_KEY_FILE','');vi.stubEnv('COMM_SALUTESPEECH_STT_ENABLED','0');expect((await POST(voiceRequest('https://other.test'))).status).toBe(403);expect((await POST(voiceRequest())).status).toBe(503);expect(fetch).not.toHaveBeenCalled();});
- it.each([['До скольки выезд?','12:00'],['What time is checkout?','Checkout is by 12:00']])('accepts a text-only STT response without language metadata: %s',async(text,expected)=>{vi.stubEnv('COMM_PUBLIC_VOICE_DEMO_ENABLED','1');vi.stubEnv('COMM_CLOUD_WHISPER_STT_ENABLED','1');vi.stubEnv('COMM_CLOUD_WHISPER_API_KEY','offline-fixture');vi.stubEnv('COMM_CLOUD_WHISPER_API_KEY_FILE','');vi.stubEnv('COMM_SALUTESPEECH_STT_ENABLED','0');vi.stubEnv('VOICE_TRANSCRIPTION_DISABLED','0');const sttModule=await import('@/lib/communication/voice/stt');const spy=vi.spyOn(sttModule,'transcribeWithConfiguredStt').mockResolvedValueOnce({ok:true,provider:'salutespeech',usedFallback:false,text});try{const r=await POST(voiceRequest());expect(r.status).toBe(200);const d=await r.json();expect(d.reply).toContain(expected);expect(spy).toHaveBeenCalledOnce();expect(fetch).not.toHaveBeenCalled();}finally{spy.mockRestore();}});
- it('clarifies unsupported audio without trusting the UI language or guessing',async()=>{vi.stubEnv('COMM_PUBLIC_VOICE_DEMO_ENABLED','1');vi.stubEnv('COMM_CLOUD_WHISPER_STT_ENABLED','1');vi.stubEnv('COMM_CLOUD_WHISPER_API_KEY','offline-fixture');vi.stubEnv('COMM_CLOUD_WHISPER_API_KEY_FILE','');vi.stubEnv('COMM_SALUTESPEECH_STT_ENABLED','0');const {productSttPcmToWav}=await import('@/lib/communication/voice/product-stt-audio');vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({text:'What time is checkout?',language:'fr'})));const r=await POST(new Request('https://example.test/api/communication-demo',{method:'POST',headers:{origin:'https://example.test','Content-Type':'application/octet-stream'},body:new Uint8Array(productSttPcmToWav(Buffer.alloc(96000)))}));expect(r.status).toBe(200);const d=await r.json();expect(d.action).toBe('needs_context');expect(d.reply).toContain('available in Russian and English');expect(d.reply).not.toMatch(/[А-Яа-яЁё]/);expect(fetch).toHaveBeenCalledTimes(1);});
- it('converts an audio request to a sample-property text reply with one mocked STT call',async()=>{vi.stubEnv('COMM_PUBLIC_VOICE_DEMO_ENABLED','1');vi.stubEnv('COMM_CLOUD_WHISPER_STT_ENABLED','1');vi.stubEnv('COMM_CLOUD_WHISPER_API_KEY','offline-fixture');vi.stubEnv('COMM_CLOUD_WHISPER_API_KEY_FILE','');vi.stubEnv('COMM_SALUTESPEECH_STT_ENABLED','0');const {productSttPcmToWav}=await import('@/lib/communication/voice/product-stt-audio');vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({text:'До скольки выезд?'})));const r=await POST(new Request('https://example.test/api/communication-demo',{method:'POST',headers:{origin:'https://example.test','Content-Type':'application/octet-stream'},body:new Uint8Array(productSttPcmToWav(Buffer.alloc(96000)))}));expect(r.status).toBe(200);expect(await r.json()).toMatchObject({ok:true,transcript:'До скольки выезд?',reply:expect.stringContaining('12:00'),remaining:7});expect(fetch).toHaveBeenCalledTimes(1);});
+ it('fails closed with product flags and no trusted finance runtime', async () => {
+   vi.stubEnv('COMM_PUBLIC_VOICE_DEMO_ENABLED', '1');
+   vi.stubEnv('COMM_CLOUD_WHISPER_STT_ENABLED', '1');
+   vi.stubEnv('COMM_CLOUD_WHISPER_API_KEY', 'offline-fixture');
+   vi.stubEnv('COMM_CLOUD_WHISPER_API_KEY_FILE', '');
+   vi.stubEnv('COMM_SALUTESPEECH_STT_ENABLED', '0');
+   vi.stubEnv('VOICE_TRANSCRIPTION_DISABLED', '0');
+   const text = await POST(request({ text: 'checkout', lang: 'en' }));
+   const cookie = text.headers.get('set-cookie')!.split(';')[0];
+   const { productSttPcmToWav } = await import('@/lib/communication/voice/product-stt-audio');
+   const response = await POST(new Request('https://example.test/api/communication-demo', {
+     method: 'POST',
+     headers: {
+       origin: 'https://example.test', cookie, 'Content-Type': 'application/octet-stream',
+       'X-Voice-Session-Id': '00000000-0000-4000-8000-000000000001',
+       'X-Voice-Attempt-Id': '00000000-0000-4000-8000-000000000002',
+     },
+     body: new Uint8Array(productSttPcmToWav(Buffer.alloc(3200))),
+   }));
+   expect(response.status).toBe(503);
+   expect(await response.json()).toMatchObject({ ok: false, error: 'stt_unavailable' });
+   expect(readdirSync(budgetDir)).toEqual([]);
+   expect(fetch).not.toHaveBeenCalled();
+ });
 });

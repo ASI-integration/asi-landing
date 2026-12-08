@@ -29,10 +29,7 @@ import {
 } from './channel-manager-sutochno-schema-validator';
 import {
   classifyBookingChange,
-  createOfflineSnapshotPage,
-  offlineSnapshotPageCheckpoint,
-  readOfflineSnapshotPage,
-  type OfflineSnapshotPage,
+  createOfflineSnapshotHistory,
   normalizeExternalBookingStatus,
   rejectLiveCoreOutboundWrite,
   type ChannelLiveAdapterIdentity,
@@ -61,6 +58,9 @@ export const SUTOCHNO_OFFLINE_CAPABILITIES: ChannelLiveCapabilities = {
 };
 
 export type SutochnoListingMap = Record<string, string>;
+type SutochnoMappingResult =
+  | { result: 'success'; wroteReal: false }
+  | { result: 'rejected'; code: 'listing_mapping_conflict' | 'listing_mapping_locked'; wroteReal: false };
 
 export type SutochnoFinanceFact = {
   bookingId: string;
@@ -112,13 +112,26 @@ export class SutochnoOfflineLiveCoreAdapter implements ChannelManagerLiveCoreAda
   readonly transport: SimulatedSutochnoTransport;
   readonly asiAccountId: string;
   readonly sutochnoOwnerId: string;
-  readonly listingMap: SutochnoListingMap;
+  private mappings: Readonly<SutochnoListingMap>;
+
+  get listingMap(): Readonly<SutochnoListingMap> {
+    return this.mappings;
+  }
   private readonly previousByObjectId = new Map<string, Map<string, NormalizedExternalBookingStatus>>();
   private lastCheckpoint: string | null = null;
-  private pendingSnapshot: OfflineSnapshotPage | null = null;
+  private readonly historyDirectory?: string;
+  private snapshotHistory?: ReturnType<typeof createOfflineSnapshotHistory>;
+
+  private get history() {
+    return this.snapshotHistory ??= createOfflineSnapshotHistory(
+      ['sutochno', this.asiAccountId, this.sutochnoOwnerId, this.mappings],
+      this.historyDirectory,
+    );
+  }
   private incrementalBusy = false;
 
   constructor(input: {
+    historyDirectory?: string;
     asiAccountId: string;
     sutochnoOwnerId: string;
     listingMap?: SutochnoListingMap;
@@ -127,12 +140,13 @@ export class SutochnoOfflineLiveCoreAdapter implements ChannelManagerLiveCoreAda
   }) {
     this.asiAccountId = input.asiAccountId;
     this.sutochnoOwnerId = input.sutochnoOwnerId;
-    this.listingMap = { ...(input.listingMap ?? {}) };
+    this.mappings = Object.freeze({ ...(input.listingMap ?? {}) });
     this.transport = input.transport ?? new SimulatedSutochnoTransport({
       asiAccountId: input.asiAccountId,
       sutochnoOwnerId: input.sutochnoOwnerId,
       seed: input.seed,
     });
+    this.historyDirectory = input.historyDirectory;
   }
 
   getIdentity(): ChannelLiveAdapterIdentity {
@@ -213,18 +227,19 @@ export class SutochnoOfflineLiveCoreAdapter implements ChannelManagerLiveCoreAda
   }
 
   async loadInitialSnapshot(): Promise<ChannelLiveInitialSnapshot> {
+    const history = this.history;
     const properties = await this.listExternalProperties();
-    const bookings = await this.fetchInitialBookingSnapshot();
+    const bookings = properties.flatMap(({ externalObjectId }) =>
+      this.reconcileObjectBookings(externalObjectId, this.readOfficialOccupancy(externalObjectId), new Map()));
     const calendar = await this.fetchCalendarSnapshot();
     const pricing = await this.fetchPricingSnapshot();
-    this.pendingSnapshot = null;
-    this.lastCheckpoint = offlineSnapshotPageCheckpoint(createOfflineSnapshotPage({startCheckpoint:null,bookings,calendar,pricing}));
+    const checkpoint = await history.initial({ bookings, calendar, pricing });
     return {
       properties,
       bookings,
       calendar,
       pricing,
-      cursors: this.getProviderCursorPlaceholder(),
+      cursors: [{ stream: 'incremental', checkpoint }],
     };
   }
 
@@ -235,26 +250,21 @@ export class SutochnoOfflineLiveCoreAdapter implements ChannelManagerLiveCoreAda
     if (this.incrementalBusy) throw new Error('offline_snapshot_busy');
     this.incrementalBusy = true;
     try {
-    const current=input.cursor?.checkpoint??null;
-    if(input.limit!==undefined&&(!Number.isSafeInteger(input.limit)||input.limit<=0))throw new Error('offline_snapshot_invalid_limit');
-    if(this.pendingSnapshot&&current===offlineSnapshotPageCheckpoint(this.pendingSnapshot)){
-      // Only the caller's final checkpoint acknowledges delivery of every page.
-      this.pendingSnapshot=null;
-    }
-    if(!this.pendingSnapshot){
-      if(current?.includes(':offset:'))throw new Error('offline_snapshot_continuation_unavailable');
-      // Observe other streams before mutating local booking history.
-      const calendar=await this.fetchCalendarSnapshot();
-      const pricing=await this.fetchPricingSnapshot();
-      const bookings=await this.fetchInitialBookingSnapshot();
-      const snapshot=createOfflineSnapshotPage({startCheckpoint:current,bookings,calendar,pricing});
-      const next=offlineSnapshotPageCheckpoint(snapshot);
-      if(current===next)return {bookings:[],calendar:[],pricing:[],currentCursor:input.cursor,nextCursor:{stream:'incremental',checkpoint:next},hasMore:false};
-      this.pendingSnapshot=snapshot;
-    }
-    const page=readOfflineSnapshotPage(this.pendingSnapshot,input.cursor,input.limit);
-    if(!page.hasMore)this.lastCheckpoint=page.nextCursor.checkpoint;
-    return page;
+      const page = await this.history.page(input, async previous => {
+        const calendar = await this.fetchCalendarSnapshot();
+        const pricing = await this.fetchPricingSnapshot();
+        const items = await this.listExternalProperties();
+        const bookings = items.flatMap(({ externalObjectId }) => {
+          const previousRows = new Map(previous.filter(row => row.externalObjectId === externalObjectId)
+            .map(row => [row.externalBookingId, row]));
+          const history = new Map([...previousRows].map(([id, row]) => [id, row.status]));
+          return this.reconcileObjectBookings(externalObjectId, this.readOfficialOccupancy(externalObjectId), history)
+            .map(row => row.checkInDate ? row : { ...previousRows.get(row.externalBookingId), ...row });
+        });
+        return { bookings, calendar, pricing };
+      });
+      if (!page.hasMore) this.lastCheckpoint = page.nextCursor.checkpoint;
+      return page;
     } finally { this.incrementalBusy = false; }
   }
 
@@ -280,16 +290,28 @@ export class SutochnoOfflineLiveCoreAdapter implements ChannelManagerLiveCoreAda
     return rejectLiveCoreOutboundWrite('availability');
   }
 
-  mapListingToProperty(objectId: string, propertyId: string): void {
-    this.listingMap[objectId] = propertyId;
+  private mappingRejection(objectId: string, propertyId: string): SutochnoMappingResult | undefined {
+    const existing = this.matchedPropertyId(objectId);
+    if (existing === propertyId) return;
+    if (existing !== null) return { result: 'rejected', code: 'listing_mapping_conflict', wroteReal: false };
+    if (this.snapshotHistory) return { result: 'rejected', code: 'listing_mapping_locked', wroteReal: false };
+  }
+
+  mapListingToProperty(objectId: string, propertyId: string): SutochnoMappingResult {
+    const rejection = this.mappingRejection(objectId, propertyId);
+    if (rejection) return rejection;
+    if (this.matchedPropertyId(objectId) !== propertyId) {
+      this.mappings = Object.freeze({ ...this.mappings, [objectId]: propertyId });
+    }
+    return { result: 'success', wroteReal: false };
   }
 
   matchedPropertyId(objectId: string): string | null {
-    return this.listingMap[objectId] ?? null;
+    return Object.hasOwn(this.mappings, objectId) ? this.mappings[objectId] : null;
   }
 
   unmatchedListings(items: ChannelLiveExternalProperty[]): ChannelLiveExternalProperty[] {
-    return items.filter((item) => !this.listingMap[item.externalObjectId]);
+    return items.filter((item) => this.matchedPropertyId(item.externalObjectId) === null);
   }
 
   collectFinanceFacts(): SutochnoFinanceFact[] {
@@ -315,10 +337,11 @@ export class SutochnoOfflineLiveCoreAdapter implements ChannelManagerLiveCoreAda
     }));
   }
 
-  bindSyncKey(binding: SutochnoSyncKeyBinding): { result: 'success'; wroteReal: false } {
+  bindSyncKey(binding: SutochnoSyncKeyBinding): SutochnoMappingResult {
+    const rejection = this.mappingRejection(binding.objectId, binding.propertyId);
+    if (rejection) return rejection;
     this.call('OWNER_BINDING', '/owner/sync-key', undefined, binding);
-    this.listingMap[binding.objectId] = binding.propertyId;
-    return { result: 'success', wroteReal: false };
+    return this.mapListingToProperty(binding.objectId, binding.propertyId);
   }
 
   simulateImportFeedWrite(
@@ -376,12 +399,12 @@ export class SutochnoOfflineLiveCoreAdapter implements ChannelManagerLiveCoreAda
       city: null,
       safeAddressSummary: null,
       status: item.publishedOnSutochno ? 'published' : 'unpublished',
-      propertySetupId: this.listingMap[item.objectId] ?? null,
+      propertySetupId: this.matchedPropertyId(item.objectId),
     };
   }
 
-  private reconcileObjectBookings(objectId: string, document: SutochnoIcalOccupancyDocument): ChannelLiveExternalBooking[] {
-    const previousById = this.previousByObjectId.get(objectId) ?? new Map<string, NormalizedExternalBookingStatus>();
+  private reconcileObjectBookings(objectId: string, document: SutochnoIcalOccupancyDocument, history?: Map<string, NormalizedExternalBookingStatus>): ChannelLiveExternalBooking[] {
+    const previousById = history ?? this.previousByObjectId.get(objectId) ?? new Map<string, NormalizedExternalBookingStatus>();
     const seen = new Set<string>();
     const bookings: ChannelLiveExternalBooking[] = document.events.map((event) => {
       const status = this.normalizeBookingStatus(event.status ?? 'CONFIRMED');
@@ -402,7 +425,7 @@ export class SutochnoOfflineLiveCoreAdapter implements ChannelManagerLiveCoreAda
       };
     });
     for (const [uid, previous] of previousById) {
-      if (seen.has(uid) || previous === 'cancelled') continue;
+      if (seen.has(uid) || (!history && previous === 'cancelled')) continue;
       const changeKind = this.classifyBookingChange(previous, 'cancelled');
       previousById.set(uid, 'cancelled');
       bookings.push({
@@ -414,7 +437,7 @@ export class SutochnoOfflineLiveCoreAdapter implements ChannelManagerLiveCoreAda
         changeKind,
       });
     }
-    this.previousByObjectId.set(objectId, previousById);
+    if (!history) this.previousByObjectId.set(objectId, previousById);
     return bookings;
   }
 

@@ -4,8 +4,18 @@ import type { LocationAnalysis, MagnetItem, NeighborhoodEnvironmentLayer, ScoreB
 const mockFetchOsmData = vi.fn();
 const mockBuildAnalysis = vi.fn();
 const mockCacheGet = vi.fn();
+const mockCacheGetByAddress = vi.fn();
 const mockCacheSet = vi.fn();
 const mockCreateStandaloneReport = vi.fn();
+
+const { cacheTable, geocode } = vi.hoisted(() => ({
+  cacheTable: { from: vi.fn() },
+  geocode: vi.fn(() => { throw new Error('Unexpected geocoding in the offline Location route fixture'); }),
+}));
+vi.mock('@/lib/location/address-providers/geocode-pipeline', () => ({
+  geocodePlainAddressForMarket: geocode,
+}));
+vi.mock('@/lib/supabase', () => ({ supabase: { from: cacheTable.from } }));
 
 vi.mock('@/lib/location', async () => {
   const actual = await vi.importActual<typeof import('@/lib/location')>('@/lib/location');
@@ -18,6 +28,8 @@ vi.mock('@/lib/location', async () => {
 
 vi.mock('@/lib/location/cache', () => ({
   cacheGet: (...args: unknown[]) => mockCacheGet(...args),
+  cacheGetByAddress: (...args: unknown[]) => mockCacheGetByAddress(...args),
+  normalizeAddress: (address: string) => address.toLowerCase(),
   cacheSet: (...args: unknown[]) => mockCacheSet(...args),
 }));
 
@@ -26,6 +38,8 @@ vi.mock('@/lib/location/standalone-report-store', () => ({
 }));
 
 import { POST } from '../route';
+import { POST as report } from '@/app/api/location-report/route';
+const realCache = await vi.importActual<typeof import('@/lib/location/cache')>('@/lib/location/cache');
 import { scoreVziV2 } from '@/lib/location/location-score';
 
 function magnet(p: Partial<MagnetItem> & Pick<MagnetItem, 'categoryId' | 'name' | 'distance'>): MagnetItem {
@@ -240,6 +254,74 @@ describe('POST /api/location-demo-analyze sanity envelope', () => {
       expect(mockCacheSet).toHaveBeenCalledTimes(2);
       expect(mockCacheSet.mock.calls[0][2].vziV2Public).toEqual(mockCacheSet.mock.calls[1][2].vziV2Public);
     } finally {mockBuildAnalysis.mockReset();mockBuildAnalysis.mockReturnValue(komendantskyFixture());}
+  });
+
+  it('uses the main report writer on a RU demo hit and refreshes the observed stale version', async () => {
+    const lat = 60.014315;
+    const lon = 30.253552;
+    const version = '2026-07-12T10:00:00.123456+00:00';
+    const entry = { analysis: komendantskyFixture(), lat, lon, updatedAt: Date.parse(version), version,
+      source: 'osm-overpass', elementsCount: 1 };
+    mockCacheGetByAddress.mockResolvedValueOnce({ entry, freshness: 'stale' });
+    mockCacheSet.mockClear();
+    mockFetchOsmData.mockClear();
+    mockBuildAnalysis.mockImplementation((_elements, _lat, _lon, options) => ({
+      ...komendantskyFixture(), vziV2: scoreVziV2([], options.vziV2),
+    }));
+    try {
+      const response = await report(new Request('http://localhost/api/location-report', {
+        method: 'POST', body: JSON.stringify({ address: 'Offline address', locale: 'en', is_paid: true }),
+      }) as any);
+      expect(response.status).toBe(200);
+      expect(geocode).not.toHaveBeenCalled();
+      const written = mockCacheSet.mock.calls[0][2];
+      expect(written.vziV2Public).toBeDefined();
+      const request = () => POST(new Request('http://localhost/api/location-demo-analyze', {
+        method: 'POST', body: JSON.stringify({ lat, lon, locale: 'ru' }),
+      }) as any);
+
+      mockCacheGet.mockResolvedValueOnce({ entry: { ...entry, analysis: written }, freshness: 'fresh' });
+      expect((await (await request()).json()).analysis.vziV2Public).toEqual(written.vziV2Public);
+      expect(mockFetchOsmData).toHaveBeenCalledOnce();
+
+      mockCacheGet.mockResolvedValueOnce({ entry: { ...entry, analysis: written }, freshness: 'stale' });
+      expect((await (await request()).json()).meta.freshness).toBe('stale');
+      expect(mockCacheSet).toHaveBeenLastCalledWith(lat, lon, expect.anything(), 'osm-overpass', 1, undefined, version);
+    } finally { mockBuildAnalysis.mockReset(); mockBuildAnalysis.mockReturnValue(komendantskyFixture()); }
+  });
+
+  it('leaves a concurrent fresh cache replacement intact during a stale refresh', async () => {
+    const { cacheGet, cacheSet } = realCache;
+    const oldVersion = new Date(Date.now() - 11 * 60_000).toISOString();
+    const newVersion = new Date().toISOString();
+    const analysis = { ...komendantskyFixture(), vziV2Public: { status: 'insufficient_data' } } as LocationAnalysis;
+    let row = { coord_key: '60.0143,30.2536', lat: 60.014315, lon: 30.253552, address_key: null,
+      analysis, elements_count: 1, source: 'old', updated_at: oldVersion };
+    const deleteRow = vi.fn();
+    cacheTable.from.mockImplementation(() => ({
+      delete: deleteRow,
+      select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { ...row }, error: null }) }) }),
+      update: (patch: Partial<typeof row>) => {
+        let matches = true;
+        const query = { eq(field: keyof typeof row, value: unknown) {
+          matches &&= row[field] === value;
+          return query;
+        }, then(resolve: (result: { error: null }) => void) {
+          if (matches) row = { ...row, ...patch };
+          resolve({ error: null });
+        } };
+        return query;
+      },
+    }));
+    try {
+      const observed = await cacheGet(row.lat, row.lon);
+      expect(observed?.freshness).toBe('stale');
+      row = { ...row, source: 'concurrent', updated_at: newVersion };
+      await cacheSet(row.lat, row.lon, analysis, 'stale-worker', 1, undefined, observed?.entry.version);
+      expect(row.source).toBe('concurrent');
+      expect(row.updated_at).toBe(newVersion);
+      expect(deleteRow).not.toHaveBeenCalled();
+    } finally { cacheTable.from.mockReset(); }
   });
 
   it('creates a saved free reportId for RU residential results', async () => {

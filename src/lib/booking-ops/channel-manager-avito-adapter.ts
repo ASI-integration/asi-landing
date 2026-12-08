@@ -32,10 +32,7 @@ import {
 import {
   CHANNEL_MANAGER_WRITES_DISABLED_CODE,
   classifyBookingChange,
-  createOfflineSnapshotPage,
-  offlineSnapshotPageCheckpoint,
-  readOfflineSnapshotPage,
-  type OfflineSnapshotPage,
+  createOfflineSnapshotHistory,
   normalizeExternalBookingStatus,
   rejectLiveCoreOutboundWrite,
   type ChannelLiveAdapterIdentity,
@@ -141,10 +138,11 @@ export class AvitoOfflineLiveCoreAdapter implements ChannelManagerLiveCoreAdapte
   readonly window: AvitoAdapterSyncWindow;
   private previousById = new Map<string, NormalizedExternalBookingStatus>();
   private lastCheckpoint: string | null = null;
-  private pendingSnapshot: OfflineSnapshotPage | null = null;
+  private readonly history: ReturnType<typeof createOfflineSnapshotHistory>;
   private incrementalBusy = false;
 
   constructor(input: {
+    historyDirectory?: string;
     asiAccountId: string;
     avitoUserId: number;
     listingMap?: AvitoListingMap;
@@ -154,14 +152,15 @@ export class AvitoOfflineLiveCoreAdapter implements ChannelManagerLiveCoreAdapte
   }) {
     this.asiAccountId = input.asiAccountId;
     this.avitoUserId = input.avitoUserId;
-    this.listingMap = { ...(input.listingMap ?? {}) };
-    this.window = { ...DEFAULT_WINDOW, ...input.window };
+    this.listingMap = Object.freeze({ ...(input.listingMap ?? {}) });
+    this.window = Object.freeze({ ...DEFAULT_WINDOW, ...input.window });
     this.transport = input.transport ?? new SimulatedAvitoTransport({
       asiAccountId: input.asiAccountId,
       avitoUserId: input.avitoUserId,
       seed: input.seed,
       nowDate: this.window.dateStart,
     });
+    this.history = createOfflineSnapshotHistory(['avito', this.asiAccountId, this.avitoUserId, this.window, this.listingMap], input.historyDirectory);
   }
 
   getIdentity(): ChannelLiveAdapterIdentity {
@@ -274,17 +273,16 @@ export class AvitoOfflineLiveCoreAdapter implements ChannelManagerLiveCoreAdapte
 
   async loadInitialSnapshot(): Promise<ChannelLiveInitialSnapshot> {
     const properties = await this.listExternalProperties();
-    const bookings = await this.fetchInitialBookingSnapshot();
+    const bookings = properties.flatMap(item => this.readItemBookings(item.externalObjectId, false));
     const calendar = await this.fetchCalendarSnapshot();
     const pricing = await this.fetchPricingSnapshot();
-    this.pendingSnapshot = null;
-    this.lastCheckpoint = offlineSnapshotPageCheckpoint(createOfflineSnapshotPage({startCheckpoint:null,bookings,calendar,pricing}));
+    const checkpoint = await this.history.initial({ bookings, calendar, pricing });
     return {
       properties,
       bookings,
       calendar,
       pricing,
-      cursors: this.getProviderCursorPlaceholder(),
+      cursors: [{ stream: 'incremental', checkpoint }],
     };
   }
 
@@ -295,26 +293,19 @@ export class AvitoOfflineLiveCoreAdapter implements ChannelManagerLiveCoreAdapte
     if (this.incrementalBusy) throw new Error('offline_snapshot_busy');
     this.incrementalBusy = true;
     try {
-    const current=input.cursor?.checkpoint??null;
-    if(input.limit!==undefined&&(!Number.isSafeInteger(input.limit)||input.limit<=0))throw new Error('offline_snapshot_invalid_limit');
-    if(this.pendingSnapshot&&current===offlineSnapshotPageCheckpoint(this.pendingSnapshot)){
-      // Only the caller's final checkpoint acknowledges delivery of every page.
-      this.pendingSnapshot=null;
-    }
-    if(!this.pendingSnapshot){
-      if(current?.includes(':offset:'))throw new Error('offline_snapshot_continuation_unavailable');
-      // Observe other streams before mutating local booking history.
-      const calendar=await this.fetchCalendarSnapshot();
-      const pricing=await this.fetchPricingSnapshot();
-      const bookings=await this.fetchInitialBookingSnapshot();
-      const snapshot=createOfflineSnapshotPage({startCheckpoint:current,bookings,calendar,pricing});
-      const next=offlineSnapshotPageCheckpoint(snapshot);
-      if(current===next)return {bookings:[],calendar:[],pricing:[],currentCursor:input.cursor,nextCursor:{stream:'incremental',checkpoint:next},hasMore:false};
-      this.pendingSnapshot=snapshot;
-    }
-    const page=readOfflineSnapshotPage(this.pendingSnapshot,input.cursor,input.limit);
-    if(!page.hasMore)this.lastCheckpoint=page.nextCursor.checkpoint;
-    return page;
+      const page = await this.history.page(input, async previous => {
+        const calendar = await this.fetchCalendarSnapshot();
+        const pricing = await this.fetchPricingSnapshot();
+        const items = await this.listExternalProperties();
+        const previousByKey = new Map(previous.map(row => [JSON.stringify([row.externalObjectId, row.externalBookingId]), row.status]));
+        const bookings = items.flatMap(item => this.readItemBookings(item.externalObjectId, false)).map(row => ({
+          ...row,
+          changeKind: this.classifyBookingChange(previousByKey.get(JSON.stringify([row.externalObjectId, row.externalBookingId])), row.status),
+        }));
+        return { bookings, calendar, pricing };
+      });
+      if (!page.hasMore) this.lastCheckpoint = page.nextCursor.checkpoint;
+      return page;
     } finally { this.incrementalBusy = false; }
   }
 

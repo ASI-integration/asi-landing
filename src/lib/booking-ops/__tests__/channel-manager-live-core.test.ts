@@ -287,6 +287,7 @@ function baseSnapshot(overrides: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   for (const key of Object.keys(tables)) tables[key] = [];
+  rows('properties').push({ id: 'prop-a', account_id: ACCOUNT_ID }, { id: 'prop-b', account_id: ACCOUNT_ID });
   rows('booking_owner_setup_profiles').push({ id: OWNER_ID });
   rows('booking_property_setup_profiles').push({
     id: PROPERTY_ID,
@@ -342,6 +343,7 @@ beforeEach(() => {
     if (fnName === 'channel_manager_live_scope_guard_state_v1') {
       return { data: { scopedConnectionWritesReady: true }, error: null };
     }
+    if (['acquire_booking_ops_alert_run_lock', 'release_booking_ops_alert_run_lock'].includes(fnName)) return { data: true, error: null };
     if (fnName === 'channel_manager_set_live_sync_lease_scoped_v1') {
       return setLiveSyncLeaseInMemory(args ?? {});
     }
@@ -642,7 +644,7 @@ describe('Channel Manager Live Core repairs', () => {
       check_out_at: '2026-07-12T00:00:00.000Z',
       normalized_status: 'confirmed',
     });
-    // Drop connection account so cancel path exercises missing booking.account_id (not scoped miss).
+    // Even legacy connection metadata must respect the account that owns the property.
     const connRow = rows('booking_channel_manager_connections').find((row) => row.id === connection.id)!;
     const { accountId: _removed, ...restMeta } = (connRow.metadata ?? {}) as Row;
     connRow.metadata = restMeta;
@@ -651,7 +653,7 @@ describe('Channel Manager Live Core repairs', () => {
       snapshot: baseSnapshot({ booking: { status: 'cancelled' } }),
     });
     expect(result.status).toBe('failed');
-    expect(result.warnings.some((item) => item.type === 'cancel_missing_account' && item.severity === 'blocker')).toBe(true);
+    expect(result.warnings.some((item) => item.type === 'account_scope_mismatch' && item.severity === 'blocker')).toBe(true);
     expect(cancelReservation).not.toHaveBeenCalled();
     expect(rows('booking_ops_records').find((row) => row.id === BOOKING_OPS_ID)?.normalized_status).toBe('confirmed');
   });
@@ -863,6 +865,7 @@ describe('CM-02 provider export reaches canonical Live Core import',()=>{
     const connection=await initializeChannelManagerConnection(PROPERTY_ID,provider,{accountId:ACCOUNT_ID,cm02SourceId:source});
     const row=rows('booking_channel_manager_connections').find(r=>r.id===connection.id)!;
     row.provider_account_ref='fixture-provider';
+    row.metadata.cm02ExternalObjectId='ext-1';
     const cfg={source,accountId:ACCOUNT_ID,connectionId:connection.id,
       providerAccountRef:'fixture-provider',mappings:[{externalObjectId:'ext-1',propertySetupId:PROPERTY_ID}],access:{kind:'normalized_export' as const}};
     const snapshot={format:'asi-normalized-export-v1',source,providerAccountRef:'fixture-provider',

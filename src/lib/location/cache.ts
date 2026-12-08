@@ -8,21 +8,24 @@
 //
 // Freshness windows:
 //   FRESH_TTL_MS  — results within this window are served as-is (fresh)
-//   MAX_STALE_MS  — rows older than this are evicted on read
+//   MAX_STALE_MS  — rows older than this are ignored on read
 
+import { normalizeRuAddressQuery } from './address-providers/ru-normalize';
+import type { AddressMarket } from './address-providers/types';
 import type { LocationAnalysis, AnalysisFreshness } from './types';
 import { supabase } from '@/lib/supabase';
 import { patchLegacyLocationAnalysis } from './foot-traffic';
 
 /** 10 minutes: results within this window are considered fresh */
 const FRESH_TTL_MS = 10 * 60 * 1000;
-/** 24 hours: entries older than this are evicted on read */
+/** 24 hours: entries older than this are ignored on read */
 const MAX_STALE_MS = 24 * 60 * 60 * 1000;
 
 interface CacheEntry {
   analysis: LocationAnalysis;
   /** Unix ms timestamp of the last successful live fetch */
   updatedAt: number;
+  version?: string;
   source: string;
   elementsCount: number;
   /** Resolved coordinates — available when the entry was found by address lookup */
@@ -55,7 +58,12 @@ export function makeCoordKey(lat: number, lon: number): string {
 }
 
 export function normalizeAddress(address: string): string {
-  return address.trim().toLowerCase().replace(/\s+/g, ' ');
+  return address.normalize('NFC').trim().toLowerCase().replace(/\s+/gu, ' ').replace(/\s*,\s*/gu, ', ');
+}
+
+function addressKey(address: string, market: AddressMarket): string {
+  const scopedAddress = market === 'ru' ? normalizeRuAddressQuery(address).normalized : address;
+  return JSON.stringify([market, normalizeAddress(scopedAddress)]);
 }
 
 function rowToResult(row: CacheRow): CacheResult | null {
@@ -71,6 +79,7 @@ function rowToResult(row: CacheRow): CacheResult | null {
     entry: {
       analysis,
       updatedAt,
+      version: row.updated_at,
       source: row.source,
       elementsCount: row.elements_count,
       lat: row.lat,
@@ -91,52 +100,28 @@ export async function cacheGet(lat: number, lon: number): Promise<CacheResult | 
       .eq('coord_key', makeCoordKey(lat, lon))
       .maybeSingle<CacheRow>();
 
-    if (error || !data) return null;
+    if (error || !data || data.lat !== lat || data.lon !== lon) return null;
 
-    const result = rowToResult(data);
-    if (!result) {
-      // Evict stale row
-      await supabase
-        .from('location_analysis_cache')
-        .delete()
-        .eq('coord_key', data.coord_key);
-    }
-    return result;
+    return rowToResult(data);
   } catch {
     return null;
   }
 }
 
 /** Look up by normalized address string. Returns null on miss. */
-export async function cacheGetByAddress(address: string): Promise<CacheResult | null> {
+export async function cacheGetByAddress(address: string, market: AddressMarket): Promise<CacheResult | null> {
   try {
     const { data, error } = await supabase
       .from('location_analysis_cache')
       .select('coord_key, lat, lon, address_key, analysis, elements_count, source, updated_at')
-      .eq('address_key', normalizeAddress(address))
+      .eq('address_key', addressKey(address, market))
       .maybeSingle<CacheRow>();
 
     if (error || !data) return null;
 
-    const result = rowToResult(data);
-    if (!result) {
-      await supabase
-        .from('location_analysis_cache')
-        .delete()
-        .eq('coord_key', data.coord_key);
-    }
-    return result;
+    return rowToResult(data);
   } catch {
     return null;
-  }
-}
-
-/** Remove a coordinate-keyed row (e.g. poisoned incomplete legacy cache). */
-export async function cacheEvictCoord(lat: number, lon: number): Promise<void> {
-  try {
-    await supabase.from('location_analysis_cache').delete().eq('coord_key', makeCoordKey(lat, lon));
-  } catch {
-    // best-effort
   }
 }
 
@@ -148,23 +133,32 @@ export async function cacheSet(
   source: string,
   elementsCount: number,
   address?: string,
+  observedVersion?: string,
+  market?: AddressMarket,
 ): Promise<void> {
   try {
-    await supabase
-      .from('location_analysis_cache')
-      .upsert(
-        {
-          coord_key: makeCoordKey(lat, lon),
-          lat,
-          lon,
-          analysis,
-          elements_count: elementsCount,
-          source,
-          updated_at: new Date().toISOString(),
-          ...(address != null ? { address_key: normalizeAddress(address) } : {}),
-        },
-        { onConflict: 'coord_key' },
-      );
+    if (!analysis.vziV2Public) return;
+    const row = {
+      coord_key: makeCoordKey(lat, lon),
+      lat,
+      lon,
+      analysis,
+      elements_count: elementsCount,
+      source,
+      updated_at: new Date().toISOString(),
+      ...(address != null && market ? { address_key: addressKey(address, market) } : {}),
+    };
+    const table = supabase.from('location_analysis_cache');
+    if (observedVersion !== undefined) {
+      // Ignore a refresh if another writer already published a newer version.
+      await table.update(row).eq('coord_key', row.coord_key)
+        .eq('updated_at', observedVersion);
+    } else {
+      await table.upsert(row, { onConflict: 'coord_key', ignoreDuplicates: true });
+      // An expired row is invisible to readers but still occupies the key.
+      await table.update(row).eq('coord_key', row.coord_key).eq('lat', lat).eq('lon', lon)
+        .lt('updated_at', new Date(Date.now() - MAX_STALE_MS).toISOString());
+    }
   } catch {
     // Non-fatal: cache miss is acceptable, scoring still works
   }

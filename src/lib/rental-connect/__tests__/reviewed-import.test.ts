@@ -66,4 +66,30 @@ describe('LAUNCH-01 selected source and reviewed import boundary',()=>{
    f.listRuns.mockResolvedValue([{id:'run-1',status:'completed',importedObjectsCount:1,importedCalendarDaysCount:1,importedPricesCount:0,warnings:[],errors:[]}]);
    expect(await hasReviewedRentalImports(f.owner,f.property,only)).toBe(false);
  });
+ it('keeps exact initial evidence across a compatible refresh and rejects changed provenance',async()=>{
+   await runReviewedRentalImport(input);
+   f.connection.lastSuccessAt='2026-12-06T10:00:00Z';
+   f.connection.metadata.cm02OfflineInitial={scope:'scope-a',revision:1};
+   const only={...EMPTY_CONNECTION,step:3,manager:'none_yet',channels:['avito']};
+   const initial={id:'run-1',importType:'initial_sync',status:'completed',importedObjectsCount:1,
+     importedCalendarDaysCount:1,importedPricesCount:1,warnings:[],errors:[]};
+   const refresh={id:'run-2',importType:'incremental_sync',status:'completed',
+     warnings:[],errors:[],metadata:{offlineRevisionScope:'scope-a'}};
+   f.listRuns.mockImplementation(async (_id,type)=>type==='initial_sync'?[initial]:[refresh,initial]);
+   expect(await hasReviewedRentalImports(f.owner,f.property,only)).toBe(true);
+   refresh.metadata.offlineRevisionScope='scope-b';
+   expect(await hasReviewedRentalImports(f.owner,f.property,only)).toBe(false);
+   refresh.metadata.offlineRevisionScope='scope-a';
+   refresh.status='failed';
+   expect(await hasReviewedRentalImports(f.owner,f.property,only)).toBe(false);
+   refresh.status='completed';
+   f.conflicts.mockResolvedValueOnce([{type:'availability_conflict'}]);
+   expect(await hasReviewedRentalImports(f.owner,f.property,only)).toBe(false);
+   f.connection.metadata.cm02ExternalObjectId='listing-2';
+   expect(await hasReviewedRentalImports(f.owner,f.property,only)).toBe(false);
+   f.connection.metadata.cm02ExternalObjectId='listing-1';
+   initial.id='unreviewed-initial';
+   expect(await hasReviewedRentalImports(f.owner,f.property,only)).toBe(false);
+ });
+
 });

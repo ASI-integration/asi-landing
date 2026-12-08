@@ -372,8 +372,10 @@ export async function checkAvailabilityConflict(
       id: null, status: 'missing_data', ...scopeBase, conflicts: [], warnings: [], blockers: missing,
       safeSummary: 'Недостаточно данных для проверки доступности.',
     };
-    if (options.persist !== false) result.id = await persistCheck(result, options.checkType ?? 'manual_review', options.accountId);
-    await updateBookingRisk(result, options.accountId);
+    if (options.persist !== false) {
+      result.id = await persistCheck(result, options.checkType ?? 'manual_review', options.accountId);
+      await updateBookingRisk(result, options.accountId);
+    }
     return result;
   }
   if (resolved.dateFrom! >= resolved.dateTo!) {
@@ -381,8 +383,10 @@ export async function checkAvailabilityConflict(
       id: null, status: 'failed', ...scopeBase, conflicts: [], warnings: [],
       blockers: ['Дата заезда должна быть раньше даты выезда.'], safeSummary: 'Некорректный диапазон дат.',
     };
-    if (options.persist !== false) result.id = await persistCheck(result, options.checkType ?? 'manual_review', options.accountId);
-    await updateBookingRisk(result, options.accountId);
+    if (options.persist !== false) {
+      result.id = await persistCheck(result, options.checkType ?? 'manual_review', options.accountId);
+      await updateBookingRisk(result, options.accountId);
+    }
     return result;
   }
   if (options.dryRun) {
@@ -474,8 +478,10 @@ export async function checkAvailabilityConflict(
     safeSummary: status === 'no_conflict' ? 'Пересечений не найдено.'
       : status === 'failed' ? 'Проверка доступности не завершена.' : `Найдено пересечений: ${conflicts.length}.`,
   };
-  if (options.persist !== false) result.id = await persistCheck(result, options.checkType ?? 'manual_review', options.accountId);
-  await updateBookingRisk(result, options.accountId);
+  if (options.persist !== false) {
+    result.id = await persistCheck(result, options.checkType ?? 'manual_review', options.accountId);
+    await updateBookingRisk(result, options.accountId);
+  }
   return result;
 }
 
@@ -794,7 +800,7 @@ async function resolveChannelImportAvailabilityScope(connectionId: string): Prom
   return { accountId, propertyId, propertySetupId };
 }
 
-export async function auditChannelImportAvailability(connectionId: string) {
+export async function auditChannelImportAvailability(connectionId: string, options: { persist?: boolean } = {}) {
   const canonicalConnectionId = text(connectionId);
   if (!UUID_RE.test(canonicalConnectionId)) throw new Error('Некорректный ID подключения.');
   const canonical = await resolveChannelImportAvailabilityScope(canonicalConnectionId);
@@ -836,7 +842,7 @@ export async function auditChannelImportAvailability(connectionId: string) {
       propertyId,
       dateFrom: row.checkin_date,
       dateTo: row.checkout_date,
-    }, { checkType: 'channel_import', accountId: canonical.accountId }));
+    }, { checkType: 'channel_import', accountId: canonical.accountId, persist: options.persist }));
   }
   return results;
 }

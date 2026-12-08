@@ -75,7 +75,12 @@ export async function POST(req: Request): Promise<NextResponse> {
       }, { status: result.status === 'failed' ? 400 : 200 });
     }
     if (action === 'run_incremental_sync') {
-      if (!body.delta || typeof body.delta !== 'object') {
+      const offline = body.authoritativeOfflineSnapshot as Record<string, unknown> | undefined;
+      if (offline && (body.delta || typeof offline.dateFrom !== 'string' || typeof offline.dateTo !== 'string'
+          || !offline.snapshot || Object.keys(offline).some(key => !['snapshot', 'dateFrom', 'dateTo'].includes(key)))) {
+        return NextResponse.json({ ok: false, message: 'invalid_authoritative_snapshot' }, { status: 400 });
+      }
+      if (!offline && (!body.delta || typeof body.delta !== 'object')) {
         return NextResponse.json({
           ok: false,
           message: 'Для incremental sync нужен явный нормализованный delta JSON.',
@@ -84,7 +89,9 @@ export async function POST(req: Request): Promise<NextResponse> {
       // ownerSetupId / ownerId / accountId are intentionally ignored — scope is server-derived.
       const result = await runChannelManagerIncrementalSync({
         connectionId: String(body.connectionId ?? ''),
-        delta: body.delta as ManualChannelIncrementalDelta,
+        ...(offline ? { authoritativeOfflineSnapshot: {
+          snapshot: offline.snapshot, dateFrom: String(offline.dateFrom), dateTo: String(offline.dateTo),
+        } } : { delta: body.delta as ManualChannelIncrementalDelta }),
         metadata: body.metadata as Record<string, unknown> | undefined,
       });
       return NextResponse.json({

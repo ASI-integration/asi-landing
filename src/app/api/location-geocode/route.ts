@@ -46,7 +46,7 @@ export async function POST(req: NextRequest) {
 
   // ── Address cache lookup ───────────────────────────────────────────────────
   // If this address has been analysed before we already have lat/lon stored.
-  const cached = await cacheGetByAddress(rawAddress);
+  const cached = await cacheGetByAddress(rawAddress, market);
   if (cached?.entry.lat != null && cached.entry.lon != null) {
     return NextResponse.json({
       address: normalizeAddress(rawAddress),

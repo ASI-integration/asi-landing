@@ -9,7 +9,7 @@ vi.mock('../overpass', () => ({ fetchOsmData: mocks.fetch }));
 vi.mock('../standalone-report-store', () => ({ createStandaloneReport: mocks.create, getStandaloneReportById: vi.fn() }));
 vi.mock('../report-request-store', () => ({ getLocationReportRequestById: vi.fn(), linkLocationReportRequestReport: mocks.link }));
 vi.mock('../address-providers/geocode-pipeline', () => ({ geocodePlainAddressForMarket: mocks.geocode }));
-vi.mock('../cache', () => ({ cacheGetByAddress: vi.fn(async () => null), cacheSet: vi.fn() }));
+vi.mock('../cache', () => ({ cacheGet: vi.fn(async () => null), cacheGetByAddress: vi.fn(async () => null), cacheSet: vi.fn() }));
 const now = new Date('2026-10-01T12:00:00Z');
 const point = { lat: 59.92, lon: 30.35 };
 function fixture(mode: 'residential' | 'commercial' = 'residential') {

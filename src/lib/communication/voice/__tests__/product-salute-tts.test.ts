@@ -1,69 +1,102 @@
-import { EventEmitter } from 'node:events';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-const mock = vi.hoisted(() => ({ sockets: [] as any[] }));
-vi.mock('ws', () => ({ default: class extends EventEmitter {
-  constructor(public url: string, public options: any) { super(); mock.sockets.push(this); }
-  send = vi.fn((_text: string, cb: (error?: Error) => void) => cb());
-  close = vi.fn();
-  terminate = vi.fn();
-} }));
-import { generateSpeech, isTtsConfigured } from '../../voice-tts';
-const text = 'Здравствуйте, ASI.';
-function emit(s: any, event: object) { s.emit('message', Buffer.from(JSON.stringify(event)), false); }
+import { synthesizeProductSalute } from '../product-salute-tts';
+import { transcribeProductCloudWhisper } from '../product-cloud-whisper-stt';
+import { transcribeProductSalute } from '../product-salute-stt';
+import { productSttPcmToWav } from '../product-stt-audio';
+import type { ProductVoiceFinance } from '../paid-provider-admission';
+import type { FencedDispatchRequest } from '../global-fenced-dispatch';
+
+const text = 'Здравствуйте, выезд в полдень.';
+const audio = new Uint8Array(productSttPcmToWav(Buffer.alloc(3200))).buffer;
+const providers = [
+  { provider: 'cloudru', model: 'GigaChat/SaluteSpeech', operation: 'tts', run: (finance?: ProductVoiceFinance) => synthesizeProductSalute(text, finance) },
+  { provider: 'cloudru', model: 'openai/whisper-large-v3', operation: 'stt', run: (finance?: ProductVoiceFinance) => transcribeProductCloudWhisper(audio, finance) },
+  { provider: 'sber', model: 'salutespeech-rest-v1', operation: 'stt', run: (finance?: ProductVoiceFinance) => transcribeProductSalute(audio, finance) },
+] as const;
+
 beforeEach(() => {
-  mock.sockets.length = 0;vi.stubEnv('ASI_SYNTHETIC_NO_SEND','');
+  vi.stubGlobal('fetch', vi.fn(() => { throw new Error('unexpected network'); }));
   vi.stubEnv('COMM_SALUTESPEECH_TTS_ENABLED', '1');
   vi.stubEnv('COMM_SALUTESPEECH_API_KEY', 'fixture-secret');
   vi.stubEnv('COMM_SALUTESPEECH_VOICE', 'Elena');
-  vi.stubEnv('OPENAI_API_KEY', 'unused-legacy-secret');
-  vi.stubGlobal('fetch', vi.fn(() => { throw Error('unexpected network'); }));
 });
-afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
-describe('product SaluteSpeech transport, no Engine dependency', () => {
-  it('synthetic interlock denies WebSocket and stops text at open after revocation', async () => {
-    vi.stubEnv('ASI_SYNTHETIC_NO_SEND','YES');vi.stubEnv('CI','false');expect(await generateSpeech(text)).toMatchObject({audio:null});expect(mock.sockets).toHaveLength(0);
-    vi.stubEnv('ASI_SYNTHETIC_NO_SEND','');const pending=generateSpeech(text);const socket=mock.sockets[0];vi.stubEnv('ASI_SYNTHETIC_NO_SEND','YES');socket.emit('open');expect(await pending).toMatchObject({audio:null});expect(socket.send).not.toHaveBeenCalled();
+afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+
+function fixture(route: typeof providers[number], maxReservations = 1) {
+  const reservations = new Map<string, Record<string, unknown>>();
+  const claims = new Set<string>();
+  const execute = vi.fn(async (request: FencedDispatchRequest) => ({
+    status: 'completed', requestId: request.attempt.requestId,
+    requestHash: request.reservation.requestHash, globalReservationId: 'offline-global-grant',
+    reservedKopecks: request.minimumGlobalKopecks, wireVersion: request.wireVersion,
+    ...(route.operation === 'tts'
+      ? { websocketStatus: 'completed', contentType: 'audio/pcm', bytes: new Uint8Array([0, 0]) }
+      : { httpStatus: 200, contentType: 'application/json', bytes: new TextEncoder().encode(JSON.stringify(
+          route.provider === 'sber' ? { status: 200, result: [{ normalized_text: text }] } : { text, language: 'russian' },
+        )) }),
+  }));
+  function runtime(requestNumber = 1): ProductVoiceFinance {
+    const connect = (role: string) => async () => ({
+      release() {},
+      async query(sql: string, values: unknown[] = []) {
+        if (sql === 'SELECT current_user::text AS role') return { command: 'SELECT', rows: [{ role }] };
+        if (sql.includes('authorize_once')) {
+          const id = String(values[0]);
+          if (reservations.has(id) || reservations.size >= maxReservations)
+            return { command: 'SELECT', rows: [{ grant_json: '{"allowed":false}' }] };
+          const grant = { allowed: true, request_id: id, request_hash: values[3], maximum_micros: 10_000,
+            currency: 'RUB', provider: route.provider, model: route.model, operation: route.operation };
+          reservations.set(id, grant);
+          return { command: 'SELECT', rows: [{ grant_json: JSON.stringify(grant) }] };
+        }
+        if (sql.includes('claim_committed_dispatch')) {
+          const id = String(values[0]);
+          const grant = !claims.has(id) && reservations.get(id);
+          if (grant) claims.add(id);
+          return { command: 'SELECT', rows: [{ grant_json: JSON.stringify(grant || { allowed: false }) }] };
+        }
+        return { command: sql.split(' ')[0], rows: [] };
+      },
+    });
+    return { requestId: '00000000-0000-4000-8000-' + String(requestNumber).padStart(12, '0'),
+      sessionId: '00000000-0000-4000-8000-000000000099', purpose: 'public_onboarding',
+      rateId: 'offline-rate', readEngineHold: async () => false,
+      acquireAuthorizer: connect('service_role'), acquireExecutor: connect('asi_comm_dispatch_executor'), executeGlobal: execute };
+  }
+  return { runtime, execute, reservations, claims };
+}
+
+describe('product voice finance boundary', () => {
+  it.each(providers)('gates $model before network and shares the durable cap across callers', async route => {
+    const state = fixture(route);
+    vi.stubEnv('ASI_SYNTHETIC_NO_SEND', 'YES');
+    await expect(route.run(state.runtime())).rejects.toThrow('external_effects_disabled');
+    vi.stubEnv('ASI_SYNTHETIC_NO_SEND', '');
+    await expect(route.run()).rejects.toThrow('PRODUCT_VOICE_FINANCE_UNAVAILABLE');
+    const attempts = await Promise.allSettled([route.run(state.runtime()), route.run(state.runtime(2))]);
+    expect(attempts.map(result => result.status).sort()).toEqual(['fulfilled', 'rejected']);
+    expect(state.reservations.size).toBe(1);
+    expect(state.execute).toHaveBeenCalledOnce();
+    expect(fetch).not.toHaveBeenCalled();
   });
-  it('uses the pinned TLS endpoint, approved voice and one request, returns valid WAV', async () => {
-    expect(isTtsConfigured()).toBe(true);
-    const pending = generateSpeech(text); const s = mock.sockets[0];
-    expect(s.url).toBe('wss://foundation-models.api.cloud.ru/v1/realtime');
-    expect(s.options).toMatchObject({ headers: { Authorization:'Bearer fixture-secret' }, followRedirects:false, rejectUnauthorized:true });
-    s.emit('open');
-    expect(JSON.parse(s.send.mock.calls[0][0])).toMatchObject({model:'GigaChat/SaluteSpeech',response:{audio:{output:{voice:'Bab-Debate'}},input:[{content:[{text:'Здравствуйте, эй эс ай.'}]}]}});
-    emit(s,{type:'response.output_audio.delta',delta:Buffer.from([1,2,3,4]).toString('base64')});
-    emit(s,{type:'response.done',response:{status:'completed'}});
-    const r=await pending; expect(r).toMatchObject({provider:'salutespeech',format:'wav',fallbackUsed:false});
-    const wav=Buffer.from(r.audio!); expect(wav.toString('ascii',0,4)).toBe('RIFF'); expect(wav.readUInt32LE(24)).toBe(24000); expect(wav.subarray(44)).toEqual(Buffer.from([1,2,3,4]));
-    expect(s.send).toHaveBeenCalledTimes(1); expect(s.close).toHaveBeenCalledTimes(1); expect(fetch).not.toHaveBeenCalled();
+
+  it.each(providers)('keeps $model reservation and dispatch claim after an uncertain response and restart', async route => {
+    vi.stubEnv('ASI_SYNTHETIC_NO_SEND', '');
+    const state = fixture(route, 2);
+    state.execute.mockRejectedValueOnce(new Error('lost provider response'));
+    await expect(route.run(state.runtime())).rejects.toThrow('provider_result_unknown_no_replay');
+    await expect(route.run(state.runtime())).rejects.toThrow('financial_gate_denied');
+    expect(state.reservations.size).toBe(1);
+    expect(state.claims.size).toBe(1);
+    expect(state.execute).toHaveBeenCalledOnce();
   });
-  it('fails closed with missing key or unknown voice even if legacy credentials exist', async () => {
-    vi.stubEnv('COMM_SALUTESPEECH_API_KEY',''); expect(isTtsConfigured()).toBe(false);
-    expect(await generateSpeech(text)).toMatchObject({audio:null,provider:'salutespeech',fallbackUsed:false});
-    vi.stubEnv('COMM_SALUTESPEECH_API_KEY','fixture-secret'); vi.stubEnv('COMM_SALUTESPEECH_VOICE','unapproved');
-    expect(await generateSpeech(text)).toMatchObject({audio:null}); expect(mock.sockets).toHaveLength(0); expect(fetch).not.toHaveBeenCalled();
-  });
-  it('never retries or leaks credentials after a provider error', async () => {
-    const pending=generateSpeech(text); const s=mock.sockets[0]; s.emit('open');
-    emit(s,{type:'error',message:'fixture-secret'}); const r=await pending;
-    expect(r).toMatchObject({audio:null,errorType:'salutespeech_unavailable',fallbackUsed:false});
-    expect(JSON.stringify(r)).not.toContain('fixture-secret'); expect(s.terminate).toHaveBeenCalledTimes(1); expect(mock.sockets).toHaveLength(1); expect(fetch).not.toHaveBeenCalled();
-  });
-  it('returns text-only readiness with Whisper selected and TTS disabled, even with legacy keys', async () => {
-    vi.stubEnv('COMM_CLOUD_WHISPER_STT_ENABLED','1');vi.stubEnv('COMM_SALUTESPEECH_TTS_ENABLED','0');
-    expect(isTtsConfigured()).toBe(false);expect(await generateSpeech(text)).toMatchObject({audio:null,errorType:'salutespeech_not_configured'});expect(mock.sockets).toHaveLength(0);expect(fetch).not.toHaveBeenCalled();
-  });
-  it('handles WebSocket HTTP 403 immediately with no alternative provider', async () => {
-    const pending=generateSpeech(text); const socket=mock.sockets[0]; const resume=vi.fn();
-    socket.emit('unexpected-response',{}, {statusCode:403,resume});
-    expect(await pending).toMatchObject({audio:null,errorType:'salutespeech_unavailable',fallbackUsed:false});expect(resume).toHaveBeenCalledOnce();expect(socket.terminate).toHaveBeenCalledOnce();expect(fetch).not.toHaveBeenCalled();
-  });
-  it('does not deliver incomplete audio on disconnect', async () => {
-    const pending=generateSpeech(text); const s=mock.sockets[0]; s.emit('open'); emit(s,{type:'response.output_audio.delta',delta:'AQI='}); s.emit('close');
-    expect(await pending).toMatchObject({audio:null}); expect(mock.sockets).toHaveLength(1);
-  });
-  it('bounds time to one absolute deadline', async () => {
-    vi.useFakeTimers(); const pending=generateSpeech(text); const s=mock.sockets[0]; s.emit('open');
-    await vi.advanceTimersByTimeAsync(30000); expect(await pending).toMatchObject({audio:null}); expect(s.terminate).toHaveBeenCalledTimes(1);
+
+  it('blocks on HOLD arriving after reservation', async () => {
+    vi.stubEnv('ASI_SYNTHETIC_NO_SEND', '');
+    const state = fixture(providers[0]);
+    const readEngineHold = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    await expect(providers[0].run({ ...state.runtime(), readEngineHold })).rejects.toThrow('engine_hold_after_reservation');
+    expect(state.reservations.size).toBe(1);
+    expect(state.execute).not.toHaveBeenCalled();
   });
 });

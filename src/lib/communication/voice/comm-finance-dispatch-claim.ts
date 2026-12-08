@@ -26,10 +26,8 @@ function snapshot(input:FencedDispatchRequest):FencedDispatchRequest {
  * No global policy, provider transport, credentials or retry in this adapter.
  * A committed claim is consumed even if the global gate subsequently denies.
  */
-export function createPostgresClaimedExecutor(acquire:AcquireFinanceConnection,executeGlobal:AuthoritativeExecutor):AuthoritativeExecutor {
-  return async(input)=>{
-    const req=snapshot(input);
-    const g=req.reservation;
+export function createPostgresDispatchClaim(acquire:AcquireFinanceConnection) {
+  return async(g:CommittedFinanceGrant):Promise<void>=>{
     let c:FinanceSqlConnection|undefined;
     let began=false,commitStarted=false,clean=false,allowed=false;
     try{
@@ -59,8 +57,15 @@ export function createPostgresClaimedExecutor(acquire:AcquireFinanceConnection,e
       if(c)try{c.release(!clean);}catch{return unknown();}
     }
     if(!allowed)return unknown();
-    // Global protected runtime must still independently reserve and enforce
-    // HOLD at actual write; a PG claim does not authorize network by itself.
+  };
+}
+
+export function createPostgresClaimedExecutor(acquire:AcquireFinanceConnection,executeGlobal:AuthoritativeExecutor):AuthoritativeExecutor {
+  const claim=createPostgresDispatchClaim(acquire);
+  return async(input)=>{
+    const req=snapshot(input);
+    await claim(req.reservation);
+    // The global runtime still enforces the Engine fence at the write.
     try{return await executeGlobal(req);}catch{return unknown();}
   };
 }

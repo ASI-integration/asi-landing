@@ -160,6 +160,17 @@ describe('import-runs incremental sync route', () => {
     expect(toSafeIncrementalRunSummary).toHaveBeenCalled();
   });
 
+  it('routes explicit offline coverage to the scoped runner and rejects mixed input', async () => {
+    const authoritativeOfflineSnapshot = { dateFrom: '2026-07-10', dateTo: '2026-07-12', snapshot: { format: 'fixture' } };
+    const body = { action: 'run_incremental_sync', connectionId: 'conn-1', accountId: 'ignored', authoritativeOfflineSnapshot };
+    expect((await POST(postIncremental(body))).status).toBe(200);
+    expect(runChannelManagerIncrementalSync).toHaveBeenCalledWith({
+      connectionId: 'conn-1', authoritativeOfflineSnapshot, metadata: undefined,
+    });
+    expect((await POST(postIncremental({ ...body, delta: {} }))).status).toBe(400);
+    expect(runChannelManagerIncrementalSync).toHaveBeenCalledOnce();
+  });
+
   it('GET can include liveCore status without raw checkpoint fields', async () => {
     const response = await GET(new Request(
       'http://localhost/api/dashboard/channel-manager/import-runs?connectionId=conn-1',
