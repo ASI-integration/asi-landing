@@ -1,3 +1,4 @@
+import {fixtureEntityMutation,fixturePropertyLease,fixtureManualLease,manualLeaseRpcNames,fixtureAvitoInitialNights} from './channel-manager-entity-fence-fixture';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -222,10 +223,13 @@ function acquireLiveSyncGuardScopedInMemory(args: Record<string, unknown> = {}) 
   return { data: { success: true, run: { ...run } }, error: null };
 }
 
+// Legacy in-memory RPC contract; real transaction behaviour is separately
+// tested on the full migrated PostgreSQL schema.
+vi.mock('../channel-import-transaction-runtime',()=>({runSutochnoImportTransaction:async(work:()=>Promise<unknown>)=>work()}));
 vi.mock('@/lib/supabase', () => ({
   supabase: {
     from: (...args: unknown[]) => supabaseFrom(...args),
-    rpc: (...args: unknown[]) => supabaseRpc(...args),
+    rpc: (...args: unknown[]) => args[0]==='booking_cm_mutate_import_entities_v1'?fixtureEntityMutation(rows,(args[1]??{}) as Row):manualLeaseRpcNames.includes(String(args[0]))?fixtureManualLease(rows,String(args[0]),(args[1]??{}) as Row):supabaseRpc(...args),
   },
 }));
 vi.mock('../communication-auto-send-policy', () => ({
@@ -337,13 +341,14 @@ beforeEach(() => {
     delete: vi.fn(() => new Query(table, { deleteMode: true })),
   }));
   supabaseRpc.mockImplementation(async (fnName: string, args?: Record<string, unknown>) => {
+    if(fnName==='booking_cm_fill_avito_initial_nights_v1')return fixtureAvitoInitialNights(rows,args??{});
     if (fnName === 'channel_manager_live_core_schema_state') {
       return { data: { ...SCHEMA_READY_PAYLOAD }, error: null };
     }
     if (fnName === 'channel_manager_live_scope_guard_state_v1') {
       return { data: { scopedConnectionWritesReady: true }, error: null };
     }
-    if (['acquire_booking_ops_alert_run_lock', 'release_booking_ops_alert_run_lock'].includes(fnName)) return { data: true, error: null };
+    if (['acquire_booking_ops_alert_run_lock', 'release_booking_ops_alert_run_lock', 'booking_cm_renew_live_lease_v1'].includes(fnName)) return fixturePropertyLease(rows,fnName,args??{});
     if (fnName === 'channel_manager_set_live_sync_lease_scoped_v1') {
       return setLiveSyncLeaseInMemory(args ?? {});
     }
@@ -892,6 +897,6 @@ describe('CM-02 provider export reaches canonical Live Core import',()=>{
     expect(result.status).not.toBe('failed');
     expect(rows('booking_channel_imported_objects')).toEqual([expect.objectContaining({external_object_id:source+':ext-1',matched_property_setup_id:PROPERTY_ID})]);
     expect(rows('booking_channel_imported_bookings')).toEqual([expect.objectContaining({external_booking_id:source+':book-1',external_object_id:source+':ext-1'})]);
-    expect(rows('booking_channel_calendar_snapshots')).toEqual([expect.objectContaining({external_object_id:source+':ext-1',availability_status:'booked',price_amount:5000,currency:'RUB'})]);
+    expect(rows('booking_channel_calendar_snapshots')).toEqual([expect.objectContaining({external_object_id:source+':ext-1',availability_status:'booked',price_amount:5000,currency:'RUB'}),...(source==='avito'?[expect.objectContaining({external_object_id:'avito:ext-1',date:'2026-07-11',availability_status:'booked'})]:[])]);
   });
 });

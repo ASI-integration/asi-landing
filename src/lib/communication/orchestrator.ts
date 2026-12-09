@@ -4588,15 +4588,15 @@ export async function processMessage(envelope: InboundMessageEnvelope, verifiedS
       const paymentExpiresAt = payment.expiresAt ?? new Date(Date.now() + 30 * 60 * 1000);
       await withAwaitCheckpoint(
         'session.transition.payment_pending',
-        () => transitionSessionStatus(chatId, SessionStatus.PaymentPending, { paymentExpiresAt }),
+        () => transitionSessionStatus(chatId, SessionStatus.PaymentPending, { paymentExpiresAt, paymentId: payment.id }),
         { chat_id: chatId },
         15_000,
       );
       setPaymentExpiry(chatId, paymentExpiresAt);
       const paymentUrl = payment.paymentUrl;
-      const linkStr = classification.lang === 'ru'
+      const linkStr = paymentUrl ? (classification.lang === 'ru'
         ? `Пожалуйста, завершите оплату по этой ссылке: ${paymentUrl}`
-        : `Please complete your payment using this link: ${paymentUrl}`;
+        : `Please complete your payment using this link: ${paymentUrl}`) : (classification.lang === 'ru' ? 'Платёжный заказ ожидает подтверждения. Повторный заказ не создаётся.' : 'The payment order is awaiting confirmation. No duplicate order will be created.');
       replyText = adapter.formatResponse(linkStr, commContext as unknown as Record<string, unknown>);
       llmSucceeded = true;
       usedPath = 'deterministic';

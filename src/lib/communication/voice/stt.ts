@@ -1,3 +1,4 @@
+import type { ProductVoiceRuntime } from './paid-provider-admission';
 import { transcribeProductCloudWhisper } from './product-cloud-whisper-stt';
 import { productSaluteSttSelected, productSaluteSttConfig, productCloudWhisperSelected, productCloudWhisperConfig } from './product-salute-config';
 import { transcribeProductSalute } from './product-salute-stt';
@@ -479,6 +480,8 @@ export async function transcribeWithConfiguredStt(params: {
   filename: string;
   mimeType?: string;
   ctx?: SttContext;
+  /** Trusted server composition only; never deserialize this from a request. */
+  productVoiceRuntime?: ProductVoiceRuntime;
 }): Promise<SttAttemptResult> {
   if (process.env.VOICE_TRANSCRIPTION_DISABLED === '1') {
     if (debugEnabled()) console.info('[voice:stt] transcription.disabled');
@@ -487,7 +490,7 @@ export async function transcribeWithConfiguredStt(params: {
 
   if (productCloudWhisperSelected()) {
     if(!productCloudWhisperConfig())return {ok:false,provider:'cloud_whisper',usedFallback:false,fail:{kind:'missing_config',code:'missing_env'}};
-    try { return {ok:true,provider:'cloud_whisper',usedFallback:false,...await transcribeProductCloudWhisper(params.audioBuffer)}; }
+    try { return {ok:true,provider:'cloud_whisper',usedFallback:false,...await transcribeProductCloudWhisper(params.audioBuffer, params.productVoiceRuntime)}; }
     catch (error) {
       const status=error instanceof Error && 'status' in error && typeof error.status==='number'?error.status:undefined;
       return {ok:false,provider:'cloud_whisper',usedFallback:false,fail:{kind:status?'http':'unexpected',code:status===401||status===403?'stt_auth_failed':'stt_provider_error',...(status?{status}:{})}};
@@ -496,7 +499,7 @@ export async function transcribeWithConfiguredStt(params: {
 
   if (productSaluteSttSelected()) {
     if (!productSaluteSttConfig()) return {ok:false,provider:'salutespeech',usedFallback:false,fail:{kind:'missing_config',code:'missing_env'}};
-    try { return {ok:true,provider:'salutespeech',usedFallback:false,text:await transcribeProductSalute(params.audioBuffer)}; }
+    try { return {ok:true,provider:'salutespeech',usedFallback:false,text:await transcribeProductSalute(params.audioBuffer, params.productVoiceRuntime)}; }
     catch { return {ok:false,provider:'salutespeech',usedFallback:false,fail:{kind:'unexpected',code:'stt_provider_error'}}; }
   }
 

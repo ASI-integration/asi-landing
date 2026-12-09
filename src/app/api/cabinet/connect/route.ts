@@ -24,7 +24,7 @@ function slotFrom(req?:Request):string|undefined {
   if(slot!==null&&!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(slot))throw new ConnectionValidationError('Некорректный объект.');
   return slot?.toLowerCase();
 }
-export async function GET(req?:Request) {
+export async function GET(req:Request) {
   try {
     const auth = await requireOwner();
     if ('error' in auth) return auth.error;

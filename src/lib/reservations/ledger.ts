@@ -1,3 +1,4 @@
+import { fencedBookingRecordWrite, currentChannelImportWriteFence } from '@/lib/booking-ops/channel-manager-write-fence';
 import { createHash, randomUUID } from 'node:crypto';
 import { supabase } from '@/lib/supabase';
 import { processInboundBookingRequest } from '@/lib/booking-ops/real-booking-intake-autopilot';
@@ -127,15 +128,10 @@ export async function cancelReservation(input: { accountId: string; reservationI
   if (current.data.normalized_status === 'cancelled') return { changed: false };
 
   const now = new Date().toISOString();
-  const saved = await supabase
+  const patch={normalized_status:'cancelled',cancelled_at:now,cancellation_reason:input.reason??null,availability_status:'unchecked',updated_at:now};
+  const saved = (await fencedBookingRecordWrite(identity.bookingId,patch)) ?? await supabase
     .from('booking_ops_records')
-    .update({
-      normalized_status: 'cancelled',
-      cancelled_at: now,
-      cancellation_reason: input.reason ?? null,
-      availability_status: 'unchecked',
-      updated_at: now,
-    })
+    .update(patch)
     .eq('id', identity.bookingId)
     .eq('account_id', identity.accountId)
     .eq('property_id', identity.propertyId)
@@ -144,7 +140,9 @@ export async function cancelReservation(input: { accountId: string; reservationI
   if (saved.error) throw new Error(saved.error.message);
   if (!saved.data) throw new Error('booking_scope_mismatch');
 
-  const holds = await supabase
+  const fence=currentChannelImportWriteFence();
+  // The fenced record RPC has already released holds in the same transaction.
+  const holds = fence ? {error:null} : await supabase
     .from('booking_availability_holds')
     .update({ status: 'released', updated_at: now })
     .eq('booking_id', identity.bookingId)
@@ -216,17 +214,10 @@ export async function restoreReservation(input: {
   }
 
   const now = new Date().toISOString();
-  const saved = await supabase
+  const patch={normalized_status:'confirmed',cancelled_at:null,cancellation_reason:null,availability_status:'confirmed',check_in_at:range.from,check_out_at:range.to,updated_at:now};
+  const saved = (await fencedBookingRecordWrite(identity.bookingId,patch)) ?? await supabase
     .from('booking_ops_records')
-    .update({
-      normalized_status: 'confirmed',
-      cancelled_at: null,
-      cancellation_reason: null,
-      availability_status: 'confirmed',
-      check_in_at: range.from,
-      check_out_at: range.to,
-      updated_at: now,
-    })
+    .update(patch)
     .eq('id', identity.bookingId)
     .eq('account_id', identity.accountId)
     .eq('property_id', identity.propertyId)

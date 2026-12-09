@@ -38,7 +38,7 @@ import {
   SYNTHETIC_APART_SHARING_PROPERTY_V1,
   SYNTHETIC_PARTNER_CREDENTIAL,
 } from '../synthetic';
-import { handlePartnerCommunicationEvent } from '../../../app/api/partner/v1/communication/events/route';
+import { handlePartnerCommunicationEvent } from '../../../app/api/partner/v1/communication/events/handler';
 
 type Row = Record<string, any>;
 

@@ -122,3 +122,10 @@ https://staging.asi-global.ru/api/version
 ```
 
 Do not run Booking Ops smoke scenarios until those checks succeed and `/api/version` reports `environment: "staging"` with the intended commit SHA.
+
+
+### Operational payment dispatch: deployment gate
+
+- Configure server-only `ASI_OPERATIONAL_PAYMENT_PG_URL` for the same database used by the Supabase payment store. Use a direct PostgreSQL connection or session-pinned pooler and a login that resolves to `service_role`, not an administrator. Verify the TLS configuration and database identity in the deployment environment without logging the URL.
+- In explicit development (`NODE_ENV=development`) or staging (`ASI_DEPLOY_ENV=staging`), `DATABASE_URL` may serve as fallback, provided it identifies the same isolated database and role. A production deployment must use the dedicated URL.
+- Verify the 52nd migration and the concurrent payment dispatch test before enabling payment dispatch. A missing or invalid connection fails closed; do not substitute REST calls or a process-local mutex. The advisory transaction lock must remain held on the same connection until persistence/commit.

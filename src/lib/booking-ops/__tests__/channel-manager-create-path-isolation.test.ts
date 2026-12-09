@@ -1,10 +1,11 @@
+import {fixtureEntityMutation,fixturePropertyLease,fixtureManualLease,manualLeaseRpcNames} from './channel-manager-entity-fence-fixture';
 /**
  * Real shared-intake Channel Manager create-path isolation.
  * Exercises processInboundBookingRequest + createBookingFromImportedChannelBooking
  * without mocking intake semantics.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 
 type Row = Record<string, any>;
 
@@ -105,6 +106,7 @@ class Query {
   then(resolve: (value: ReturnType<Query['execute']>) => void) { resolve(this.execute()); }
 }
 
+vi.mock('../channel-import-transaction-runtime',()=>({runSutochnoImportTransaction:async(work:()=>Promise<unknown>)=>work()}));
 vi.mock('@/lib/supabase', () => ({
   supabase: {
     from: vi.fn((table: string) => ({
@@ -137,6 +139,8 @@ vi.mock('@/lib/supabase', () => ({
       }),
     })),
     rpc: vi.fn(async (name: string, args: Row) => {
+      if(name==='booking_cm_mutate_import_entities_v1')return fixtureEntityMutation(rows,args);
+      if(manualLeaseRpcNames.includes(name))return fixtureManualLease(rows,name,args);
       const record = rows('booking_ops_records').find((row) => row.id === args.p_booking);
       if (name === 'g0_begin_automation' && record?.automation_paused === false && !record.automation_token) {
         record.automation_token = args.p_token;
@@ -292,6 +296,7 @@ beforeEach(() => {
   initializeBookingOpsCoreLoop.mockReset();
 
   rows('booking_owner_setup_profiles').push({ id: OWNER_ID });
+  rows('properties').push({id:PROPERTY_A,account_id:ACCOUNT_A},{id:PROPERTY_B,account_id:ACCOUNT_B});
   rows('booking_property_setup_profiles').push(
     { id: PROPERTY_SETUP_A, owner_setup_id: OWNER_ID, property_id: PROPERTY_A },
     { id: PROPERTY_SETUP_B, owner_setup_id: OWNER_ID, property_id: PROPERTY_B },
@@ -670,3 +675,13 @@ describe('Channel Manager create-path isolation (real shared intake)', () => {
   });
 });
 
+
+
+it('refuses occupied manual lease before shared intake writes any Booking Ops or lifecycle records',async()=>{
+ seedConnection(CONNECTION_A,ACCOUNT_A,PROPERTY_SETUP_A);seedImported(IMPORTED_A,CONNECTION_A);
+ const key='channel-import:'+createHash('sha256').update(JSON.stringify([ACCOUNT_A,PROPERTY_A])).digest('hex');
+ rows('booking_ops_alert_run_locks').push({lock_scope:key,owner_id:randomUUID(),expires_at:Date.now()+60000});
+ const before=structuredClone(rows('booking_ops_records'));
+ await expect(createBookingFromImportedChannelBooking(IMPORTED_A,{accountId:ACCOUNT_A,propertyId:PROPERTY_A})).rejects.toMatchObject({code:'execution_guard'});
+ expect(createBookingOpsRecord).not.toHaveBeenCalled();expect(updateBookingOpsRecord).not.toHaveBeenCalled();expect(recordAndProcessBookingEvent).not.toHaveBeenCalled();expect(rows('booking_ops_records')).toEqual(before);expect(rows('booking_inbound_intake_events')).toHaveLength(0);
+});

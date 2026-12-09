@@ -10,12 +10,6 @@ DO $$ BEGIN
  OR has_function_privilege('service_role','asi_comm_finance.reconcile_verified(uuid,text,bigint,text)','EXECUTE')
  THEN RAISE EXCEPTION 'privilege leak'; END IF;
 END $$;
-SET ROLE service_role;
-DO $$ BEGIN
- IF (asi_comm_finance.authorize_once(gen_random_uuid(),gen_random_uuid(),'x',repeat('a',64),'regular',1,0)->>'allowed')::boolean
- THEN RAISE EXCEPTION 'default gate enabled'; END IF;
-END $$;
-RESET ROLE;
 INSERT INTO asi_comm_finance.session_binding(id,purpose,account_id,property_id,booking_id,active,emergency_approved) VALUES
  ('00000000-0000-4000-8000-000000000001','guest','10000000-0000-4000-8000-000000000001','p','b',true,true),
  ('00000000-0000-4000-8000-000000000002','guest','10000000-0000-4000-8000-000000000001','p','b',true,false);
@@ -35,6 +29,13 @@ INSERT INTO asi_comm_finance.cap VALUES
  ('property',jsonb_build_array('10000000-0000-4000-8000-000000000001','p')::text,1000),
  ('booking',jsonb_build_array('10000000-0000-4000-8000-000000000001','p','b')::text,100),
  ('emergency_booking',jsonb_build_array('10000000-0000-4000-8000-000000000001','p','b')::text,50);
+-- A fully provisioned request must be denied by the default HOLD, not by missing fixtures.
+SET ROLE service_role;
+DO $$ DECLARE a jsonb; BEGIN
+ a:=asi_comm_finance.authorize_once(gen_random_uuid(),'00000000-0000-4000-8000-000000000001','tts-fixture',repeat('a',64),'emergency_reserve',4,0);
+ IF a->>'allowed' IS DISTINCT FROM 'false' OR a->>'reason' IS DISTINCT FROM 'hold_or_disabled' THEN RAISE EXCEPTION 'default HOLD not enforced %',a; END IF;
+END $$;
+RESET ROLE;
 UPDATE asi_comm_finance.gate SET enabled=true,hold=false;
 SET ROLE service_role;
 DO $$

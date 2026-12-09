@@ -151,6 +151,7 @@ export function bindVerifiedChannelIdentity(
 
   const telegramHit = evidence.telegramId ? store.byTelegramId.get(evidence.telegramId) : undefined;
   const vkHit = evidence.vkId ? store.byVkId.get(evidence.vkId) : undefined;
+  const corporateChannel = channel === 'corporate' || channel === 'direct_corporate';
   const phone = evidence.verifiedPhone ? normalisePhone(evidence.verifiedPhone) : '';
   const phoneHit = phone ? store.byVerifiedPhone.get(phone) : undefined;
 
@@ -219,7 +220,7 @@ export function bindVerifiedChannelIdentity(
   const verified = Boolean(
     evidence.operatorConfirm
     || evidence.telegramId
-    || (phone && evidence.bookingDocumentMatch === true),
+    || (!corporateChannel && phone && evidence.bookingDocumentMatch === true),
   );
   if (!verified) {
     store.bindings.set(bindingKey(channel, externalRef), {
@@ -249,7 +250,7 @@ export function bindVerifiedChannelIdentity(
     existing.knownVkIds.push(evidence.vkId);
     store.byVkId.set(evidence.vkId, guestId);
   }
-  if (phone && evidence.bookingDocumentMatch === true && !existing.knownPhones.includes(phone)) {
+  if (!corporateChannel && phone && evidence.bookingDocumentMatch === true && !existing.knownPhones.includes(phone)) {
     existing.knownPhones.push(phone);
     store.byVerifiedPhone.set(phone, guestId);
   }

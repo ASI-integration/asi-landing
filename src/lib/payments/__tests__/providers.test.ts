@@ -1,4 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import * as paymentDb from '../db';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createPaymentRequest, getProvider } from '../factory';
 import { getPaymentById, getPaymentByTransactionId, updatePaymentStatus, _resetPaymentDb } from '../db';
 import { _resetEventLogs, hasConfirmationBeenSent, markConfirmationSent } from '../events';
@@ -11,6 +12,9 @@ import { YookassaProvider } from '../yookassa';
 vi.mock('../../communication/notifications', () => ({
   sendPaymentConfirmation: vi.fn(),
 }));
+
+// All provider calls use the fixture SDK/fetch, with no database access.
+vi.mock('../supabase', () => ({ getPaymentsSupabase: () => null }));
 
 vi.mock('stripe', () => ({
   default: class StripeMock {
@@ -51,6 +55,7 @@ global.fetch = vi.fn().mockResolvedValue({
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 beforeEach(() => {
+  vi.stubEnv('ASI_SYNTHETIC_NO_SEND', ''); // fixture SDK + fetch only; OS network isolation remains
   vi.clearAllMocks();
   delete process.env.YOOKASSA_ENABLED;
   delete process.env.YOOKASSA_SHOP_ID;
@@ -60,6 +65,7 @@ beforeEach(() => {
   _resetPaymentDb();
   _resetEventLogs();
 });
+afterEach(() => vi.unstubAllEnvs());
 
 // ─── Provider routing ─────────────────────────────────────────────────────────
 
@@ -91,7 +97,7 @@ describe('Payment factory — provider routing', () => {
     expect(saved?.providerTransactionId).toBeNull();
   });
 
-  it('creates a YooKassa checkout with a paid report status return URL', async () => {
+  it('creates a YooKassa checkout with the configured communication-pilot return URL', async () => {
     process.env.YOOKASSA_ENABLED = 'true';
     process.env.YOOKASSA_SHOP_ID = 'shop-1';
     process.env.YOOKASSA_SECRET_KEY = 'secret-1';
@@ -112,7 +118,7 @@ describe('Payment factory — provider routing', () => {
     expect(payment.paymentUrl).toContain('yoomoney.ru/checkout');
     expect(payload.confirmation).toMatchObject({
       type: 'redirect',
-      return_url: 'https://asi.example/ru/location-report/status?requestId=request-1',
+      return_url: 'https://asi.example/payments/success?service=communication_pilot_object_month&paymentId=request-1',
     });
     expect(payload.metadata).toMatchObject({
       request_id: 'request-1',
@@ -135,11 +141,11 @@ describe('Payment factory — provider routing', () => {
 describe('Payment factory — duplicate active session prevention', () => {
   it('returns the existing pending payment instead of creating a new one', async () => {
     const first = await createPaymentRequest({ amount: 100, currency: 'USD', chatId: '42' });
-    const second = await createPaymentRequest({ amount: 200, currency: 'USD', chatId: '42' });
+    const second = await createPaymentRequest({ amount: 100, currency: 'USD', chatId: '42' });
 
-    // Must return the same payment record — no new session created
+    // Must return the same payment record for identical terms — no new session created
     expect(second.id).toBe(first.id);
-    expect(second.amount).toBe(100); // original amount preserved, not 200
+    expect(second.amount).toBe(100);
     expect(second.paymentUrl).toBe(first.paymentUrl);
   });
 
@@ -291,4 +297,127 @@ describe('Guest confirmation after paid', () => {
     markConfirmationSent('pay_dedup_test');
     expect(hasConfirmationBeenSent('pay_dedup_test')).toBe(true);
   });
+});
+
+it('does not reuse a pending checkout from another reservation or property',async()=>{
+ const first=await createPaymentRequest({amount:100,currency:'USD',chatId:'42',reservationId:'a',propertyId:'p1'});
+ await expect(createPaymentRequest({amount:100,currency:'USD',chatId:'42',reservationId:'b',propertyId:'p1'})).rejects.toThrow('active_payment_scope_conflict');
+ await expect(createPaymentRequest({amount:100,currency:'USD',chatId:'42',reservationId:'a',propertyId:'p2'})).rejects.toThrow('active_payment_scope_conflict');
+ expect((await getPaymentById(first.id))?.reservationId).toBe('a');
+});
+
+it('rejects changed checkout terms instead of reusing a stale payment link',async()=>{
+ const base={amount:100,currency:'USD',chatId:'42',reservationId:'a',propertyId:'p1'};
+ const first=await createPaymentRequest(base);
+ expect((await createPaymentRequest(base)).id).toBe(first.id);
+ await expect(createPaymentRequest({...base,amount:200})).rejects.toThrow('active_payment_terms_conflict');
+ await expect(createPaymentRequest({...base,currency:'RUB'})).rejects.toThrow('active_payment_terms_conflict');
+ await expect(createPaymentRequest({...base,provider:'yookassa'})).rejects.toThrow('active_payment_terms_conflict');
+ expect((await getPaymentById(first.id))?.amount).toBe(100);
+});
+
+it('claims one order before two concurrent provider calls can race',async()=>{
+ const provider=getProvider('stripe');const spy=vi.spyOn(provider,'createPaymentLink');
+ try{
+ const args={amount:100,currency:'USD',chatId:'parallel-chat',reservationId:'r',propertyId:'p'};
+ const [a,b]=await Promise.all([createPaymentRequest(args),createPaymentRequest(args)]);
+ expect(a.id).toBe(b.id);expect(spy).toHaveBeenCalledTimes(1);
+ expect((await createPaymentRequest(args)).paymentUrl).toBeDefined();
+ }finally{spy.mockRestore();}
+});
+
+it('keeps anonymous legacy checkouts compatible without sharing another guest order',async()=>{
+ const provider=getProvider('stripe');const spy=vi.spyOn(provider,'createPaymentLink');
+ try{
+ const args={amount:100,currency:'USD',checkoutRequestId:'5adcb44d-1a73-43b0-98e9-4c70ac25e19c'};
+ const first=await createPaymentRequest(args);const second=await createPaymentRequest(args);
+ expect(first.id).toBe(second.id);expect(spy).toHaveBeenCalledTimes(1);
+ expect((await createPaymentRequest({...args,checkoutRequestId:'6adcb44d-1a73-43b0-98e9-4c70ac25e19c'})).id).not.toBe(first.id);
+ expect((await createPaymentRequest({amount:100,currency:'USD'})).paymentUrl).toBeDefined();
+ await expect(createPaymentRequest({...args,amount:200})).rejects.toThrow('active_payment_terms_conflict');
+ }finally{spy.mockRestore();}
+});
+
+it('reuses the original claim and provider key after an authenticated not-found result',async()=>{
+ const provider=getProvider('stripe');const create=vi.spyOn(provider,'createPaymentLink').mockRejectedValueOnce(Error('lost provider response'));
+ const lookup=vi.spyOn(provider,'reconcileClaim').mockResolvedValue(null);
+ try{
+ const args={amount:100,currency:'USD',chatId:'crash-order',description:'Original terms'};
+ await expect(createPaymentRequest(args)).rejects.toThrow('lost provider response');
+ const first=create.mock.calls[0][0];const recovered=await createPaymentRequest(args);
+ expect(recovered.id).toBe(first.id);expect(recovered.paymentUrl).toContain('stripe');
+ expect(lookup).toHaveBeenCalledWith(expect.objectContaining({id:first.id}));
+ expect(create).toHaveBeenCalledTimes(2);expect(create.mock.calls[1][0]).toMatchObject({id:first.id,description:'Original terms',amount:100,currency:'USD'});
+ }finally{create.mockRestore();lookup.mockRestore();}
+});
+it('does not retransmit after the guaranteed window or an unavailable lookup',async()=>{
+ const provider=getProvider('stripe');const create=vi.spyOn(provider,'createPaymentLink').mockRejectedValueOnce(Error('lost provider response'));
+ const lookup=vi.spyOn(provider,'reconcileClaim').mockRejectedValueOnce(Error('lookup unavailable')).mockResolvedValue(null);
+ try{
+ const args={amount:100,currency:'USD',chatId:'old-crash-order'};
+ await expect(createPaymentRequest(args)).rejects.toThrow('lost provider response');
+ await expect(createPaymentRequest(args)).rejects.toThrow('lookup unavailable');
+ const real=Date.now();const clock=vi.spyOn(Date,'now').mockReturnValue(real+24*3600000);
+ try{const pending=await createPaymentRequest(args);expect(pending.status).toBe('PENDING_PROVIDER');expect(pending.id).toBe(create.mock.calls[0][0].id);expect(create).toHaveBeenCalledTimes(1);}finally{clock.mockRestore();}
+ }finally{create.mockRestore();lookup.mockRestore();}
+});
+
+it.each(['paid','cancelled','expired'] as const)('persists recovered terminal status %s without another provider create',async(status)=>{
+ const provider=getProvider('stripe');
+ const create=vi.spyOn(provider,'createPaymentLink').mockRejectedValueOnce(Error('lost response'));
+ const lookup=vi.spyOn(provider,'reconcileClaim').mockResolvedValue({transactionId:'cs_terminal_fixture',status});
+ try{
+  const args={amount:100,currency:'USD',chatId:'terminal-recovery'};
+  await expect(createPaymentRequest(args)).rejects.toThrow('lost response');
+  const original=create.mock.calls[0][0].id;
+  const recovered=await createPaymentRequest(args);
+  expect(recovered).toMatchObject({id:original,status,providerTransactionId:'cs_terminal_fixture'});
+  expect(recovered.paymentUrl).toBeUndefined();
+  expect((await getPaymentById(original))?.status).toBe(status);
+  expect(create).toHaveBeenCalledTimes(1);
+ }finally{create.mockRestore();lookup.mockRestore();}
+});
+
+it.each([['succeeded','paid'],['canceled','cancelled']] as const)('maps YooKassa authenticated lookup %s to terminal local state',async(remote,local)=>{
+ vi.stubEnv('YOOKASSA_ENABLED','true');vi.stubEnv('YOOKASSA_SHOP_ID','shop-1');vi.stubEnv('YOOKASSA_SECRET_KEY',['fixture','only'].join('-'));
+ const http=vi.mocked(global.fetch);
+ const args={amount:5000,currency:'RUB',chatId:'terminal-yookassa'};
+ http.mockRejectedValueOnce(Error('lost provider response'));
+ await expect(createPaymentRequest(args)).rejects.toThrow('lost provider response');
+ const first=http.mock.calls[0][1]!;
+ const id=JSON.parse(String(first.body)).metadata.payment_id;
+ http.mockResolvedValueOnce({ok:true,json:async()=>({items:[{id:'2e5b8e96-000f-5000-a000-1c39c811f237',status:remote,paid:remote==='succeeded',test:false,metadata:{payment_id:id},amount:{value:'50.00',currency:'RUB'}}]})} as Response);
+ const recovered=await createPaymentRequest(args);
+ expect(recovered).toMatchObject({id,status:local,providerTransactionId:'2e5b8e96-000f-5000-a000-1c39c811f237'});
+ expect(recovered.paymentUrl).toBeUndefined();expect((await getPaymentById(id))?.status).toBe(local);
+ expect(http.mock.calls.filter(([,init])=>init?.method==='POST')).toHaveLength(1);
+ expect(http.mock.calls[1][1]?.method).toBe('GET');
+});
+
+
+it('production refuses checkout without an operational PostgreSQL URL before provider I/O',async()=>{
+ vi.stubEnv('NODE_ENV','production');vi.stubEnv('ASI_DEPLOY_ENV','production');vi.stubEnv('ASI_OPERATIONAL_PAYMENT_PG_URL','');vi.stubEnv('DATABASE_URL','');
+ await expect(createPaymentRequest({amount:100,currency:'USD'})).rejects.toThrow('payment_dispatch_database_unavailable');
+ expect(global.fetch).not.toHaveBeenCalled();
+});
+
+
+it.each([false,true])('production denies YooKassa without usable credentials before claiming (%s)',async(enabled)=>{
+ vi.stubEnv('NODE_ENV','production');vi.stubEnv('ASI_DEPLOY_ENV','production');vi.stubEnv('ASI_OPERATIONAL_PAYMENT_PG_URL','postgresql://service_role@fixture.invalid:5432/fixture');vi.stubEnv('YOOKASSA_ENABLED',String(enabled));vi.stubEnv('YOOKASSA_SHOP_ID','');vi.stubEnv('YOOKASSA_SECRET_KEY','');
+ const claim=vi.spyOn(paymentDb,'claimPaymentOrder');
+ try{await expect(createPaymentRequest({amount:100,currency:'RUB',chatId:'disabled-production'})).rejects.toThrow('yookassa_provider_unavailable');expect(claim).not.toHaveBeenCalled();expect(global.fetch).not.toHaveBeenCalled();}finally{claim.mockRestore();}
+});
+
+it.each(['','sk_test_fake','whsec_not_a_payment_key','sk_test_'+ 'a'.repeat(24),'sk_live_'+ 'b'.repeat(24)])('production denies Stripe without admitted credentials before claiming (%s)',async(key)=>{
+ vi.stubEnv('NODE_ENV','production');vi.stubEnv('ASI_DEPLOY_ENV','production');vi.stubEnv('ASI_OPERATIONAL_PAYMENT_PG_URL','postgresql://service_role@fixture.invalid:5432/fixture');vi.stubEnv('STRIPE_SECRET_KEY',key);
+ const claim=vi.spyOn(paymentDb,'claimPaymentOrder');
+ try{await expect(createPaymentRequest({amount:100,currency:'USD',chatId:'disabled-stripe'})).rejects.toThrow('stripe_provider_unavailable');expect(claim).not.toHaveBeenCalled();expect(global.fetch).not.toHaveBeenCalled();}finally{claim.mockRestore();}
+});
+
+
+it('refuses YooKassa retry after the original shop changes, before any provider I/O',async()=>{
+ vi.stubEnv('YOOKASSA_ENABLED','true');vi.stubEnv('YOOKASSA_SHOP_ID','original-shop');vi.stubEnv('YOOKASSA_SECRET_KEY',['fixture','only'].join('-'));
+ const http=vi.mocked(global.fetch);const args={amount:5000,currency:'RUB',chatId:'merchant-binding-fixture'};
+ http.mockRejectedValueOnce(Error('lost provider response'));await expect(createPaymentRequest(args)).rejects.toThrow('lost provider response');
+ vi.stubEnv('YOOKASSA_SHOP_ID','different-shop');await expect(createPaymentRequest(args)).rejects.toThrow('payment_merchant_binding_mismatch');expect(http).toHaveBeenCalledTimes(1);
 });

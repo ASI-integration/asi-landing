@@ -15,6 +15,9 @@ import {
   type ChannelManagerCanonicalScope,
 } from './channel-manager-scope';
 import { updateBookingOpsRecord } from './repository';
+import { currentChannelImportWriteFence, withChannelImportWriteFence } from './channel-manager-write-fence';
+import { currentImportTransaction } from './channel-import-transaction-context';
+import { runSutochnoImportTransaction } from './channel-import-transaction-runtime';
 import {
   CHANNEL_PROVIDER_ADAPTERS,
   createBookingFromImportedChannelBooking,
@@ -113,6 +116,12 @@ export type ChannelLiveBookingChangeKind = 'created' | 'updated' | 'cancelled' |
 
 export type ChannelLiveExternalBooking = {
   externalBookingId: string;
+  /** Only a provider-authoritative monotonic revision; never inferred from local arrival time. */
+  externalRevision?: number;
+  /** Independent provider-authoritative contact revision. */
+  contactRevision?: number;
+  /** Internal coverage-only absence; never accepted from a public delta. */
+  snapshotAbsent?: true;
   externalObjectId?: string | null;
   guestSafeName?: string | null;
   guestContactRef?: string | null;
@@ -725,6 +734,11 @@ function bookingToRow(booking: ChannelLiveExternalBooking): Record<string, unkno
     checkout_date: booking.checkOutDate ?? null,
     guest_count: booking.guestCount ?? null,
     status: booking.status === 'restored' ? 'confirmed' : booking.status,
+    source_status: booking.status,
+    ...(booking.externalRevision!==undefined?{external_revision:booking.externalRevision}:{}),
+    ...(booking.contactRevision!==undefined?{contact_revision:booking.contactRevision}:{}),
+    ...(booking.snapshotAbsent?{snapshot_absent:true}:{}),
+    change_kind: booking.changeKind,
   };
 }
 
@@ -764,9 +778,12 @@ export function computeIncrementalBatchHash(batch: ChannelLiveIncrementalBatch):
   const bookings = [...batch.bookings]
     .map((item) => ({
       changeKind: item.changeKind,
+      ...(item.snapshotAbsent?{snapshotAbsent:true}:{}),
       checkInDate: item.checkInDate ?? null,
       checkOutDate: item.checkOutDate ?? null,
       externalBookingId: item.externalBookingId,
+      ...(item.externalRevision!==undefined?{externalRevision:item.externalRevision}:{}),
+      ...(item.contactRevision!==undefined?{contactRevision:item.contactRevision}:{}),
       externalObjectId: item.externalObjectId ?? null,
       guestContactRef: item.guestContactRef ?? null,
       guestCount: item.guestCount ?? null,
@@ -958,6 +975,7 @@ export function validateChannelLiveProviderCursor(
 
 export function validateManualChannelIncrementalDelta(
   delta: ManualChannelIncrementalDelta,
+  options?: {trustedContactRevisions?:boolean},
 ): ChannelLiveIncrementalBatch {
   if (!delta || typeof delta !== 'object') {
     throw new Error('Нужен нормализованный incremental delta JSON.');
@@ -988,14 +1006,21 @@ export function validateManualChannelIncrementalDelta(
 
   const bookings = dedupeIncrementalRowsByKey(
     bookingsRaw.map((item) => {
-      const status = normalizeExternalBookingStatus(item.status);
+      const status = normalizeExternalBookingStatus(options?.trustedContactRevisions&&item.source_status==='restored'?'restored':item.status);
       const explicitKind = text(item.changeKind ?? item.change_kind).toLowerCase();
       const changeKind = (
         ['created', 'updated', 'cancelled', 'restored', 'unchanged'] as const
       ).includes(explicitKind as ChannelLiveBookingChangeKind)
         ? explicitKind as ChannelLiveBookingChangeKind
         : classifyBookingChange(nullableText(item.previous_status ?? item.previousStatus), status);
+      const externalRevision=options?.trustedContactRevisions?item.external_revision:undefined;
+      if(externalRevision!==undefined&&(typeof externalRevision!=='number'||!Number.isSafeInteger(externalRevision)||externalRevision<1))throw Error('invalid_external_revision');
+      const contactRevision=options?.trustedContactRevisions?item.contact_revision:undefined;
+      if(contactRevision!==undefined&&(typeof contactRevision!=='number'||!Number.isSafeInteger(contactRevision)||contactRevision<1))throw Error('invalid_contact_revision');
       return {
+        ...(options?.trustedContactRevisions&&item.snapshot_absent===true?{snapshotAbsent:true as const}:{}),
+        ...(externalRevision!==undefined?{externalRevision:externalRevision as number}:{}),
+        ...(contactRevision!==undefined?{contactRevision:contactRevision as number}:{}),
         externalBookingId: text(item.external_booking_id ?? item.externalBookingId ?? item.id),
         externalObjectId: nullableText(item.external_object_id ?? item.externalObjectId),
         guestSafeName: nullableText(item.guest_safe_name ?? item.guestName),
@@ -2270,6 +2295,7 @@ async function applyExternalBookingUpdate(
   imported: Record<string, unknown>,
   warnings: ChannelImportConflict[],
   scope?: { propertyId: string; accountId: string } | null,
+  halves?: { booking: boolean; contact: boolean },
 ): Promise<UpdateOutcome> {
   const matchedBookingId = text(imported.matched_booking_id);
   if (!matchedBookingId) return 'skipped';
@@ -2298,13 +2324,14 @@ async function applyExternalBookingUpdate(
     }
     return 'skipped';
   }
-  if (text(current.normalized_status).toLowerCase() === 'cancelled') return 'skipped';
+  if (text(current.normalized_status).toLowerCase() === 'cancelled' && !halves?.contact) return 'skipped';
+  if(halves?.booking&&['checked_in','checked_out'].includes(text(current.normalized_status).toLowerCase()))throw Error('physical_lifecycle_operator_review_required');
 
   const currentCheckIn = current.check_in_at ? String(current.check_in_at).slice(0, 10) : null;
   const currentCheckOut = current.check_out_at ? String(current.check_out_at).slice(0, 10) : null;
-  const datesChanged = Boolean((checkIn && checkIn !== currentCheckIn) || (checkOut && checkOut !== currentCheckOut));
-  const guestChanged = Boolean(guestName && guestName !== text(current.guest_name));
-  const guestCountChanged = guestCount != null && guestCount !== numberOrNull(current.guest_count);
+  const datesChanged = halves?.booking!==false && Boolean((checkIn && checkIn !== currentCheckIn) || (checkOut && checkOut !== currentCheckOut));
+  const guestChanged = halves?.contact!==false && Boolean(guestName && guestName !== text(current.guest_name));
+  const guestCountChanged = halves?.booking!==false && guestCount != null && guestCount !== numberOrNull(current.guest_count);
   if (!datesChanged && !guestChanged && !guestCountChanged) return 'skipped';
 
   const accountId = scope?.accountId || nullableText(current.account_id);
@@ -2381,6 +2408,48 @@ async function applyExternalBookingUpdate(
   return 'updated';
 }
 
+/** Consume the database-accepted state, never the incoming batch's rejected half. */
+async function processAcceptedOtaBooking(imported:Record<string,unknown>,scope:{propertyId:string;accountId:string}|null,counters:ChannelLiveSyncCounters,warnings:ChannelImportConflict[]){
+ const f=currentChannelImportWriteFence();if(!scope||!f)throw Error('import_tx_domain_lease_required');
+ const importedId=text(imported.id),matched=text(imported.matched_booking_id),status=normalizeExternalBookingStatus(imported.status);
+ const sourceStatus=text((imported.raw_snapshot as Record<string,unknown>|undefined)?.source_status);
+ const project=async()=>{const {data,error}=await supabase.rpc('booking_cm_project_import_revisions_v1',{p_scope:f.scope,p_run_id:f.runId,p_imported_id:importedId});if(error||!data)throw Error('channel_import_revision_projection_failed');};
+ if(!matched){
+  if(status==='cancelled'){counters.skipped++;return;}
+  const result=await createBookingFromImportedChannelBooking(importedId,{propertyId:scope.propertyId,accountId:scope.accountId});
+  const intake=result.intake;
+  if(intake && typeof intake==='object' && 'intakeStatus' in intake && intake.intakeStatus==='failed')throw Error('channel_import_intake_failed');
+  if(result.duplicate)counters.skipped++;else if(result.created){counters.imported++;counters.created++;}else throw Error('channel_import_intake_failed');
+  await project();return;
+ }
+ const {data:record,error}=await supabase.from('booking_ops_records').select('id,normalized_status,reservation_metadata').eq('id',matched).eq('account_id',scope.accountId).eq('property_id',scope.propertyId).maybeSingle();
+ if(error||!record)throw connectionScopeMismatchError();
+ const {data:verified,error:verifyError}=await supabase.rpc('booking_cm_assert_import_match_v1',{p_scope:f.scope,p_imported_id:importedId});if(verifyError||verified!==true)throw Error('channel_import_match_identity_mismatch');
+ const prior=record.reservation_metadata?.channelRevisions?.[f.scope.connectionId] as {external_booking_id:string;booking_revision:number|null;contact_revision:number|null;snapshot_revision?:number|null;snapshot_absence_revision?:number|null}|undefined;
+ if(prior&&prior.external_booking_id!==text(imported.external_booking_id))throw Error('channel_import_revision_lineage_conflict');
+ const revision=(v:unknown)=>{if(v===null||v===undefined)return null;const n=Number(v);if(!Number.isSafeInteger(n)||n<1)throw Error('channel_import_revision_invalid');return n;};
+ const bookingRev=revision(imported.external_revision),contactRev=revision(imported.contact_revision),priorBooking=revision(prior?.booking_revision),priorContact=revision(prior?.contact_revision);
+ if(priorBooking!==null&&(bookingRev===null||bookingRev<priorBooking)||priorContact!==null&&(contactRev===null||contactRev<priorContact))throw Error('channel_import_revision_lineage_conflict');
+ const snapshotRev=revision(imported.snapshot_revision),priorSnapshot=revision(prior?.snapshot_revision),absenceRev=revision(imported.snapshot_absence_revision),priorAbsence=revision(prior?.snapshot_absence_revision);
+ const bookingFresh=!prior||bookingRev===null&&priorBooking===null&&(snapshotRev===null&&priorSnapshot===null||snapshotRev!==null&&(priorSnapshot===null||snapshotRev>priorSnapshot))||bookingRev!==null&&(priorBooking===null||bookingRev>priorBooking)||absenceRev!==null&&(priorAbsence===null||absenceRev>priorAbsence);
+ const contactFresh=!prior||contactRev!==null&&(priorContact===null||contactRev>priorContact);
+ if(!bookingFresh&&!contactFresh){counters.skipped++;return;}
+ let changed=false;
+ if(bookingFresh&&status==='cancelled'){
+  if(['checked_in','checked_out'].includes(text(record.normalized_status)))throw Error('physical_lifecycle_operator_review_required');
+  const outcome=await applyExternalCancellation(matched,scope);if(outcome==='cancelled'){counters.cancelled++;changed=true;}
+ }else if(bookingFresh&&sourceStatus==='restored'){
+  const outcome=await applyExternalRestoration(imported,warnings,scope);if(outcome==='failed')throw Error('channel_import_restore_failed');if(outcome==='restored'){counters.restored++;changed=true;}
+ }
+ // Cancellation/restoration and contact correction are independent. In
+ // particular, a stale cancellation cannot cancel a locally active booking.
+ if(contactFresh||bookingFresh&&status!=='cancelled'){
+  const outcome=await applyExternalBookingUpdate(imported,warnings,scope,{booking:bookingFresh&&status!=='cancelled',contact:contactFresh});
+  if(outcome==='failed')throw Error('channel_import_update_failed');if(outcome==='updated'){counters.updated++;changed=true;}
+ }
+ await project();if(!changed)counters.skipped++;
+}
+
 async function processImportedBookingsForLiveSync(
   connectionId: string,
   counters: ChannelLiveSyncCounters,
@@ -2393,6 +2462,7 @@ async function processImportedBookingsForLiveSync(
     changeKindByExternalId?: Record<string, ChannelLiveBookingChangeKind> | null;
     /** Canonical property/account contour for Incremental Sync mutations. */
     scope?: IncrementalConnectionScope | null;
+    renewLease?:()=>Promise<void>;
   },
 ): Promise<void> {
   const mutationScope = options?.scope?.propertyId && options?.scope?.accountId
@@ -2413,13 +2483,14 @@ async function processImportedBookingsForLiveSync(
   if (error) throw new Error(error.message);
 
   for (const imported of (bookings ?? []) as Record<string, unknown>[]) {
+    await options?.renewLease?.();
     const matchStatus = text(imported.match_status);
     const externalStatus = normalizeExternalBookingStatus(imported.status);
     const externalId = text(imported.external_booking_id);
     const changeKind = options?.changeKindByExternalId?.[externalId]
       ?? classifyBookingChange(null, externalStatus);
 
-    if (changeKind === 'unchanged') {
+    if (changeKind === 'unchanged' && !currentImportTransaction()) {
       counters.skipped += 1;
       continue;
     }
@@ -2451,7 +2522,7 @@ async function processImportedBookingsForLiveSync(
 
     if (object && ['unmatched', 'possible_match'].includes(text(object.match_status))
       && externalStatus !== 'cancelled'
-      && changeKind !== 'cancelled') {
+      ) {
       counters.skipped += 1;
       warnings.push({
         type: 'object_not_confirmed',
@@ -2463,7 +2534,8 @@ async function processImportedBookingsForLiveSync(
     }
 
     try {
-      if (changeKind === 'cancelled' || externalStatus === 'cancelled') {
+      if(currentImportTransaction()){await processAcceptedOtaBooking(imported,mutationScope,counters,warnings);continue;}
+      if (externalStatus === 'cancelled') {
         if (imported.matched_booking_id) {
           const outcome = await applyExternalCancellation(text(imported.matched_booking_id), mutationScope);
           if (outcome === 'cancelled') counters.cancelled += 1;
@@ -2474,7 +2546,7 @@ async function processImportedBookingsForLiveSync(
         continue;
       }
 
-      if (changeKind === 'restored' || externalStatus === 'restored') {
+      if (externalStatus === 'restored' || text((imported.raw_snapshot as Record<string,unknown>|undefined)?.source_status)==='restored') {
         if (imported.matched_booking_id) {
           const outcome = await applyExternalRestoration(imported, warnings, mutationScope);
           if (outcome === 'restored') {
@@ -2621,7 +2693,7 @@ async function finalizeFailedConnection(input: {
 // 3. One-shot initial sync engine
 // ---------------------------------------------------------------------------
 
-async function acquireImportPropertyLock(scope: ChannelManagerCanonicalScope, runId: string) {
+export async function acquireImportPropertyLock(scope: ChannelManagerCanonicalScope, runId: string) {
   if (!scope.propertyId) throw connectionScopeMismatchError();
   const { data: property, error } = await supabase.from('properties').select('account_id')
     .eq('id', scope.propertyId).maybeSingle();
@@ -2630,11 +2702,12 @@ async function acquireImportPropertyLock(scope: ChannelManagerCanonicalScope, ru
   const lockScope = 'channel-import:' + createHash('sha256')
     .update(JSON.stringify([accountId, scope.propertyId])).digest('hex');
   const args = { p_lock_scope: lockScope, p_owner_id: runId };
+  const initial=await supabase.rpc('acquire_booking_ops_alert_run_lock',{...args,p_ttl_seconds:900});
+  if(initial.error||initial.data!==true)throw Object.assign(Error('channel_import_property_lock_unavailable'),{code:'execution_guard'});
   const renew = async () => {
-    const { data, error } = await supabase.rpc('acquire_booking_ops_alert_run_lock', { ...args, p_ttl_seconds: 900 });
+    const { data, error } = await supabase.rpc('booking_cm_renew_live_lease_v1', args);
     if (error || data !== true) throw Object.assign(new Error('channel_import_property_lock_unavailable'), { code: 'execution_guard' });
   };
-  await renew();
   return {
     accountId,
     renew,
@@ -2645,7 +2718,26 @@ async function acquireImportPropertyLock(scope: ChannelManagerCanonicalScope, ru
   };
 }
 
-export async function runChannelManagerInitialSync(input: {
+/** The existing domain pipeline runs unchanged inside the scoped PG client. */
+async function runOnChannelImportDatabase<T>(connectionId:string,work:()=>Promise<T>):Promise<T>{
+ if(currentImportTransaction())return work();
+ const expected=await getConnection(connectionId);
+ if(!['sutochno','avito'].includes(expected.sourceId)&&!['sutochno','avito'].includes(String(expected.metadata.cm02SourceId)))return work();
+ return runSutochnoImportTransaction(async()=>{
+  const actual=await getConnection(connectionId);
+  // Fail closed on a misconfigured database or changed connection binding.
+  if(actual.id!==expected.id||actual.sourceId!==expected.sourceId||actual.provider!==expected.provider||actual.ownerSetupId!==expected.ownerSetupId||actual.propertySetupId!==expected.propertySetupId||actual.providerAccountRef!==expected.providerAccountRef||actual.metadata.accountId!==expected.metadata.accountId||actual.metadata.cm02ExternalObjectId!==expected.metadata.cm02ExternalObjectId||Date.parse(actual.updatedAt)!==Date.parse(expected.updatedAt))throw Error('channel_import_database_binding_mismatch');
+  return work();
+ });
+}
+export function runChannelManagerInitialSync(input:Parameters<typeof runChannelManagerInitialSyncRunning>[0]):Promise<ChannelLiveSyncResult>{
+ return runOnChannelImportDatabase(input.connectionId,()=>runChannelManagerInitialSyncRunning(input));
+}
+export function runChannelManagerIncrementalSync(input:Parameters<typeof runChannelManagerIncrementalSyncRunning>[0]):Promise<ChannelLiveSyncResult>{
+ return runOnChannelImportDatabase(input.connectionId,()=>runChannelManagerIncrementalSyncRunning(input));
+}
+
+async function runChannelManagerInitialSyncRunning(input: {
   connectionId: string;
   snapshot?: ManualChannelSnapshot;
   reuseImportedRows?: boolean;
@@ -2712,7 +2804,7 @@ export async function runChannelManagerInitialSync(input: {
       offlineInitial = { scope: revisionScope, revision };
       adapter = new Cm02NormalizedExportAdapter({config:cfg,snapshot:input.providerImport.snapshot});
     } else {
-      if (connection.metadata.cm02OfflineInitial || readCommittedIncrementalCursor(connection.metadata)?.checkpoint.startsWith('offline:')) {
+      if (connection.metadata.cm02OfflineInitial || connection.metadata.cm02OfflineWriteFence || readCommittedIncrementalCursor(connection.metadata)?.checkpoint.startsWith('offline:')) {
         throw new Error('offline_snapshot_revision_required');
       }
       adapter = createChannelLiveCoreAdapter(connection.provider, {
@@ -2725,6 +2817,15 @@ export async function runChannelManagerInitialSync(input: {
     const snapshot = await adapter.loadInitialSnapshot();
     if (input.providerImport) {
       receipt = snapshotReceipt(cm02ManualRows(snapshot), runId);
+      const fence: OfflineWriteFence | null = offlineInitial?.revision != null
+        ? { scope: offlineInitial.scope, revision: offlineInitial.revision,
+            digest: createHash('sha256').update(stableJsonValue(snapshot)).digest('hex'), kind: 'initial' }
+        : null;
+      assertOfflineWriteFence(connection.metadata, fence);
+      if (fence) {
+        await propertyLock.renew();
+        connection = await persistOfflineWriteFence(connection, connectionScope, runId, fence);
+      }
     }
     cursors = snapshot.cursors;
 
@@ -2739,13 +2840,17 @@ export async function runChannelManagerInitialSync(input: {
       await propertyLock.renew();
       stage = 'import_bookings';
       await updateRunProgress(runId, { stage, counters, objects: counters.objects });
-      bookingsImported = await importChannelBookings(connection.id, snapshot.bookings.map(bookingToRow), { importRunId: runId });
+      bookingsImported = await importChannelBookings(connection.id, snapshot.bookings.map(bookingToRow), { importRunId: runId, authoritativeRevision:offlineInitial?.revision??undefined,trustedContactRevisions:Boolean(input.providerImport) });
 
       await propertyLock.renew();
       stage = 'import_calendar';
       await updateRunProgress(runId, { stage, counters, bookings: bookingsImported });
       counters.calendarDays = await importChannelCalendar(connection.id, snapshot.calendar.map(calendarToRow), { importRunId: runId });
       counters.prices = await importChannelCalendar(connection.id, snapshot.pricing.map(calendarToRow), { importRunId: runId, pricing: true });
+      if(input.providerImport&&connection.sourceId==='avito'){
+        const {data,error}=await supabase.rpc('booking_cm_fill_avito_initial_nights_v1',{p_scope:connectionScope,p_run_id:runId,p_external_object_id:input.providerImport.config.mappings[0].externalObjectId});
+        if(error||typeof data!=='number'||!Number.isSafeInteger(data)||data<0)throw Error('avito_initial_occupancy_failed');
+      }
     } else {
       counters.objects = snapshot.properties.length;
       bookingsImported = snapshot.bookings.length;
@@ -2757,11 +2862,12 @@ export async function runChannelManagerInitialSync(input: {
       stage, counters, bookings: bookingsImported, calendarDays: counters.calendarDays, prices: counters.prices,
       metadata: { cursorPlaceholder: cursors },
     });
-    await reconcileImportedObjects(connection.id);
+    await reconcileImportedObjects(connection.id,runId);
 
     stage = 'reconcile_bookings';
     await updateRunProgress(runId, { stage, counters });
     const reconciliation = await reconcileImportedBookings(connection.id, {
+      importRunId:runId,
       propertyId: connectionScope.propertyId,
       accountId: propertyLock.accountId,
     });
@@ -2796,17 +2902,21 @@ export async function runChannelManagerInitialSync(input: {
       if (reconciliationBlockers.length) return;
       if (!connectionScope || !propertyLock) throw connectionScopeMismatchError();
       await assertChannelManagerConnectionScopeCurrent(connectionScope);
-      return processImportedBookingsForLiveSync(
+      await propertyLock.renew();
+      const fenceScope={...connectionScope,accountId:propertyLock.accountId};
+      if(!runId)throw Error('channel_import_run_unavailable');
+      return withChannelImportWriteFence({scope:fenceScope,runId},()=>processImportedBookingsForLiveSync(
         connection.id,
         counters,
         warnings,
         {
           reservationMetadata,
           injectFailureAfterBookingOpsCreate: input.injectFailureAfterBookingOpsCreate === true,
-          scope: { ...connectionScope, accountId: propertyLock.accountId },
+          scope: fenceScope,
           externalBookingIds: input.providerImport ? snapshot.bookings.map(b => b.externalBookingId) : undefined,
+          renewLease:propertyLock?.renew,
         },
-      );
+      ));
     };
     if (isAcceptanceHarness && reservationMetadata) {
       await runWithLiveCoreAcceptanceCreateContext({
@@ -2819,7 +2929,9 @@ export async function runChannelManagerInitialSync(input: {
       await processBookings();
     }
 
-    const finalAvailability = await auditChannelImportAvailability(connection.id);
+    if(!connectionScope||!propertyLock||!runId)throw connectionScopeMismatchError();
+    await propertyLock.renew();
+    const finalAvailability = await withChannelImportWriteFence({scope:{...connectionScope,accountId:propertyLock.accountId},runId},()=>auditChannelImportAvailability(connection.id));
     const finalConflicts = await getChannelImportConflicts(connection.id);
     warnings = [...reconciliationBlockers, ...finalConflicts, ...warnings.slice(preAuditWarnings)];
     for (const check of finalAvailability) {
@@ -2898,6 +3010,14 @@ export async function runChannelManagerInitialSync(input: {
     };
   } catch (error) {
     const code = (error as { code?: string })?.code;
+    if(code==='account_scope_mismatch'&&!warnings.some(w=>w.type==='account_scope_mismatch'&&w.severity==='blocker')){
+      warnings.push({type:'account_scope_mismatch',severity:'blocker',message:'Несоответствие контура подключения или связанной брони.'});
+      // Preserve read-only diagnostics when a database fence stops import before reconciliation.
+      // Never persist an availability audit or attempt repair after a scope rejection.
+      if(propertyLock&&connectionScope){
+        try{await assertChannelManagerConnectionScopeCurrent(connectionScope);await auditChannelImportAvailability(connection.id,{persist:false});}catch{/* Preserve the original blocker. */}
+      }
+    }
     const safeError = toChannelLiveSafeError(
       stage,
       error,
@@ -3108,6 +3228,40 @@ function offlineRevisionScope(config: ReturnType<typeof validateCm02Config>, pro
   return createHash('sha256').update(stableJsonValue([config, propertyId])).digest('hex');
 }
 
+type OfflineWriteFence = { scope: string; revision: number; digest: string; kind: 'initial' | 'incremental' };
+
+function assertOfflineWriteFence(metadata: Record<string, unknown>, next: OfflineWriteFence | null) {
+  const prior = metadata.cm02OfflineWriteFence as Partial<OfflineWriteFence> | undefined;
+  if (prior === undefined) return;
+  if (!prior || typeof prior !== 'object' || !Number.isSafeInteger(prior.revision) || prior.revision! < 1
+    || typeof prior.scope !== 'string' || !/^[a-f0-9]{64}$/.test(prior.scope)
+    || typeof prior.digest !== 'string' || !/^[a-f0-9]{64}$/.test(prior.digest)
+    || (prior.kind !== 'initial' && prior.kind !== 'incremental')) throw new Error('offline_snapshot_write_fence_invalid');
+  if (!next || prior.scope !== next.scope || next.revision < prior.revision!) throw new Error('offline_snapshot_stale');
+  if (next.revision === prior.revision && (next.digest !== prior.digest || next.kind !== prior.kind)) {
+    throw new Error('offline_snapshot_revision_conflict');
+  }
+}
+
+/** Persist the highest revision admitted to mutate data, not merely the last
+ * successful cursor. A failed or killed run may have already written rows.
+ * The existing per-connection run guard and property lease must be held. */
+async function persistOfflineWriteFence(connection: ChannelManagerConnection,
+  scope: ChannelManagerCanonicalScope, runId: string, fence: OfflineWriteFence): Promise<ChannelManagerConnection> {
+  const fresh = await getConnection(connection.id);
+  const lease = fresh.metadata.liveSyncLease as { runId?: unknown; status?: unknown } | undefined;
+  if (!lease || lease.runId !== runId || lease.status !== 'held') {
+    throw Object.assign(new Error('offline_snapshot_write_lease_lost'), { code: 'execution_guard' });
+  }
+  assertOfflineWriteFence(fresh.metadata, fence);
+  const {data,error}=await supabase.rpc('booking_cm_publish_offline_fence_v1',{p_scope:scope,p_run_id:runId,p_fence:fence});
+  if(error||!data||typeof data!=='object')throw Error('offline_snapshot_write_fence_not_persisted');
+  const row=data as Record<string,unknown>;
+  const persisted = (row.metadata as Record<string, unknown> | undefined)?.cm02OfflineWriteFence;
+  if (stableJsonValue(persisted) !== stableJsonValue(fence)) throw new Error('offline_snapshot_write_fence_not_persisted');
+  return { ...fresh, metadata: row.metadata as Record<string, unknown>, updatedAt: text(row.updated_at) };
+}
+
 function offlineCursorRevision(checkpoint: string) {
   const match = /^offline:v2:([a-f0-9]{64}):([1-9][0-9]{0,15}):([a-f0-9]{64}):[a-f0-9]{64}$/.exec(checkpoint);
   return match && Number.isSafeInteger(Number(match[2]))
@@ -3154,6 +3308,8 @@ async function loadAuthoritativeOfflineBatch(
     || revision <= baseline.revision!) {
     throw new Error('offline_snapshot_freshness_unavailable');
   }
+  const fence: OfflineWriteFence = { scope: revisionScope, revision, digest: snapshotDigest, kind: 'incremental' };
+  assertOfflineWriteFence(connection.metadata, fence);
   if (committed && revision <= committed.revision) {
     if (revision === committed.revision && snapshotDigest === committed.digest) return { replayed: true, revisionScope } as const;
     throw new Error(revision === committed.revision ? 'offline_snapshot_revision_conflict' : 'offline_snapshot_stale');
@@ -3164,16 +3320,16 @@ async function loadAuthoritativeOfflineBatch(
     const coverageEnd = new Date(Date.parse(dateTo) + 86_400_000).toISOString().slice(0, 10);
     // Redeliver cancellation even if a failed run already stored its row.
     const { data, error } = await supabase.from('booking_channel_imported_bookings')
-      .select('external_booking_id,checkin_date,checkout_date')
+      .select('external_booking_id,checkin_date,checkout_date,status')
       .eq('connection_id', connection.id).eq('provider', connection.provider)
       .eq('external_object_id', externalObjectId).gte('checkin_date', dateFrom).lte('checkout_date', coverageEnd)
       .limit(MAX_INCREMENTAL_BATCH_ROWS + 1);
     if (error || !data || data.length > MAX_INCREMENTAL_BATCH_ROWS) throw new Error('offline_snapshot_history_unavailable');
     const seen = new Set(snapshot.bookings.map(row => row.externalBookingId));
     for (const row of data) {
-      if (seen.has(row.external_booking_id)) continue;
+      if (seen.has(row.external_booking_id)||row.status==='cancelled') continue;
       snapshot.bookings.push({ externalBookingId: row.external_booking_id, externalObjectId,
-        checkInDate: row.checkin_date, checkOutDate: row.checkout_date, status: 'cancelled', changeKind: 'cancelled' });
+        checkInDate: row.checkin_date, checkOutDate: row.checkout_date, status: 'cancelled', changeKind: 'cancelled', snapshotAbsent:true });
     }
   }
   const currentCursor = previousCursor ? { stream: 'incremental' as const, checkpoint: previousCursor.checkpoint } : null;
@@ -3182,11 +3338,11 @@ async function loadAuthoritativeOfflineBatch(
     currentCursor, nextCursor: { stream: 'incremental', checkpoint },
     bookings: snapshot.bookings.map(row => ({ ...bookingToRow(row), changeKind: row.changeKind })),
     calendar: snapshot.calendar.map(calendarToRow), pricing: snapshot.pricing.map(calendarToRow),
-  });
-  return { replayed: false, batch, revisionScope, coverage: { externalObjectId, dateFrom, dateTo } } as const;
+  },{trustedContactRevisions:true});
+  return { replayed: false, batch, revisionScope, fence, coverage: { externalObjectId, dateFrom, dateTo } } as const;
 }
 
-export async function runChannelManagerIncrementalSync(input: {
+async function runChannelManagerIncrementalSyncRunning(input: {
   connectionId: string;
   delta?: ManualChannelIncrementalDelta;
   authoritativeOfflineSnapshot?: AuthoritativeOfflineSnapshot;
@@ -3248,7 +3404,7 @@ export async function runChannelManagerIncrementalSync(input: {
 
     stage = 'load_cursor';
     previousCursor = readCommittedIncrementalCursor(connection.metadata);
-    if (validatedBatch && (connection.metadata.cm02OfflineInitial || previousCursor?.checkpoint.startsWith('offline:')
+    if (validatedBatch && (connection.metadata.cm02OfflineInitial || connection.metadata.cm02OfflineWriteFence || previousCursor?.checkpoint.startsWith('offline:')
       || validatedBatch.nextCursor.checkpoint?.startsWith('offline:'))) {
       throw new Error('offline_snapshot_revision_required');
     }
@@ -3330,7 +3486,7 @@ export async function runChannelManagerIncrementalSync(input: {
     propertyLock = await acquireImportPropertyLock(scope, runId);
     connection = await getConnection(connection.id);
     previousCursor = readCommittedIncrementalCursor(connection.metadata);
-    if (validatedBatch && (connection.metadata.cm02OfflineInitial || previousCursor?.checkpoint.startsWith('offline:')
+    if (validatedBatch && (connection.metadata.cm02OfflineInitial || connection.metadata.cm02OfflineWriteFence || previousCursor?.checkpoint.startsWith('offline:')
       || validatedBatch.nextCursor.checkpoint?.startsWith('offline:'))) {
       throw new Error('offline_snapshot_revision_required');
     }
@@ -3408,6 +3564,10 @@ export async function runChannelManagerIncrementalSync(input: {
     }
 
     if (!candidate) throw new Error('incremental_input_required');
+    if (offline?.replayed === false) {
+      await propertyLock.renew();
+      connection = await persistOfflineWriteFence(connection, scope, runId, offline.fence);
+    }
     const nextCheckpoint = candidate.nextCursor.checkpoint!;
     const currentCheckpoint = candidate.currentCursor?.checkpoint ?? null;
     const batchHash = computeIncrementalBatchHash(candidate);
@@ -3458,8 +3618,9 @@ export async function runChannelManagerIncrementalSync(input: {
         batchHashPrefix: batchHash.slice(0, 16),
       }),
     });
-    const bookingsImported = batch.bookings.length > 0
-      ? await importChannelBookings(connection.id, batch.bookings.map(bookingToRow), { importRunId: runId })
+    const atomicSutochno=offline?.replayed===false&&connection.sourceId==='sutochno';
+    const bookingsImported = atomicSutochno?batch.bookings.length:batch.bookings.length > 0
+      ? await importChannelBookings(connection.id, batch.bookings.map(bookingToRow), { importRunId: runId, authoritativeRevision:offline?.replayed===false?offline.fence.revision:undefined,trustedContactRevisions:Boolean(offline) })
       : 0;
 
     await propertyLock.renew();
@@ -3468,7 +3629,13 @@ export async function runChannelManagerIncrementalSync(input: {
     if (offline?.replayed === false) {
       await replaceChannelCalendarSnapshot(scope, offline.coverage, {
         calendar: batch.calendar.map(calendarToRow), pricing: batch.pricing.map(calendarToRow),
-      }, runId);
+      }, runId, { ...offline.fence, kind: 'incremental' },atomicSutochno?batch.bookings.map(bookingToRow):undefined);
+      if(connection.sourceId==='avito'){
+        const external=connection.metadata.cm02ExternalObjectId;
+        if(typeof external!=='string')throw Error('offline_snapshot_calendar_scope_mismatch');
+        const {data,error}=await supabase.rpc('booking_cm_fill_avito_initial_nights_v1',{p_scope:scope,p_run_id:runId,p_external_object_id:external});
+        if(error||typeof data!=='number'||!Number.isSafeInteger(data)||data<0)throw Error('avito_accepted_occupancy_failed');
+      }
       counters.calendarDays = batch.calendar.length;
       counters.prices = batch.pricing.length;
     } else {
@@ -3483,6 +3650,7 @@ export async function runChannelManagerIncrementalSync(input: {
       stage, counters, bookings: bookingsImported, calendarDays: counters.calendarDays, prices: counters.prices,
     });
     const reconcileResult = await reconcileImportedBookings(connection.id, {
+      importRunId:runId,
       connectionId: connection.id,
       externalBookingIds: batch.bookings.map((item) => item.externalBookingId),
       propertyId: scope.propertyId,
@@ -3514,16 +3682,17 @@ export async function runChannelManagerIncrementalSync(input: {
     for (const booking of batch.bookings) {
       changeKindByExternalId[booking.externalBookingId] = booking.changeKind;
     }
-    await processImportedBookingsForLiveSync(connection.id, counters, warnings, {
+    await withChannelImportWriteFence({scope:{...scope,accountId:propertyLock.accountId},runId},()=>processImportedBookingsForLiveSync(connection.id, counters, warnings, {
       externalBookingIds: batch.bookings.map((item) => item.externalBookingId),
       changeKindByExternalId,
       scope,
-    });
+      renewLease:propertyLock?.renew,
+    }));
 
     await propertyLock.renew();
     stage = 'audit_availability';
     await updateRunProgress(runId, { stage, counters, warnings });
-    const availabilityChecks = await auditChannelImportAvailability(connection.id);
+    const availabilityChecks = await withChannelImportWriteFence({scope:{...scope,accountId:propertyLock.accountId},runId},()=>auditChannelImportAvailability(connection.id));
     const conflictWarnings = await getChannelImportConflicts(connection.id);
     warnings = [...warnings, ...conflictWarnings];
     for (const check of availabilityChecks) {
@@ -3551,6 +3720,7 @@ export async function runChannelManagerIncrementalSync(input: {
       };
     }
 
+    await propertyLock.renew();
     stage = 'commit_cursor';
     const finishedAt = new Date().toISOString();
     const safeRunMetadata = {
@@ -3633,6 +3803,9 @@ export async function runChannelManagerIncrementalSync(input: {
     };
   } catch (error) {
     const code = (error as { code?: string })?.code;
+    if(code==='account_scope_mismatch'&&!warnings.some(w=>w.type==='account_scope_mismatch'&&w.severity==='blocker')){
+      warnings.push({type:'account_scope_mismatch',severity:'blocker',message:'Несоответствие контура подключения или связанной брони.'});
+    }
     const safeError = toChannelLiveSafeError(
       stage,
       error,

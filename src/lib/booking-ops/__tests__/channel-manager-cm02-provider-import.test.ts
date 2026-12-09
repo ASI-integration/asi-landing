@@ -88,3 +88,12 @@ describe('CM-02 ASI normalized interchange (not official provider payloads)',()=
     expect(empty.bookings).toEqual([]);expect(empty.calendar).toEqual([]);expect(empty.pricing).toEqual([]);
   });
 });
+
+it('carries independent contact revision and opaque reference through normalized import',()=>{
+ const s=snapshot('sutochno');const booking=s.bookings[0];Object.assign(booking,{guestSafeName:'Guest A',guestContactRef:'contact:opaque-1',externalRevision:11,contactRevision:7});
+ const normalized=normalizeCm02Export(config('sutochno'),s);
+ expect(normalized.bookings[0]).toMatchObject({externalRevision:11,contactRevision:7,guestContactRef:'contact:opaque-1'});
+ expect(cm02ManualRows(normalized).bookings?.[0]).toMatchObject({external_revision:11,contact_revision:7,guest_contact_ref:'contact:opaque-1'});
+ expect(()=>normalizeCm02Export(config('sutochno'),{...s,bookings:[{...booking,contactRevision:0}]})).toThrow('invalid_normalized_export');
+ expect(()=>normalizeCm02Export(config('sutochno'),{...s,bookings:[{...booking,guestContactRef:'123456789'}]})).toThrow('invalid_normalized_export');
+});

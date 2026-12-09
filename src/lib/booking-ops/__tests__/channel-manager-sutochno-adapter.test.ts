@@ -216,7 +216,10 @@ describe('Sutochno official offline Live Core adapter', () => {
       expect.objectContaining({ externalObjectId: OBJECT, externalBookingId: 'first-event', status: 'cancelled', changeKind: 'cancelled' }),
       expect.objectContaining({ externalObjectId: otherObject, externalBookingId: 'second-event', status: 'confirmed' }),
     ]);
-    expect(await sutochno.readBookings()).toEqual([second]);
+    expect(await sutochno.readBookings()).toEqual([
+      expect.objectContaining({externalObjectId:OBJECT,externalBookingId:'first-event',status:'cancelled'}),
+      second,
+    ]);
   });
 
   it('syncs occupancy through the simulated iCal import feed and keeps rates unpublished', async () => {
@@ -433,4 +436,57 @@ describe('Sutochno snapshot pagination',()=>{
       await expect(foreign.loadIncrementalBatch({ cursor: first.nextCursor })).rejects.toThrow('offline_snapshot_scope_mismatch');
     } finally { rmSync(directory, { recursive: true, force: true }); }
   });
+});
+
+it('rejects a lifecycle bound to a different circuit before fetching sutochno',async()=>{
+ const a=adapter();const spy=vi.spyOn(a,'listExternalProperties');
+ const first=new AsiLiveCoreOfflineCircuit({accountId:ACCOUNT,propertyId:PROPERTY});
+ const other=new AsiLiveCoreOfflineCircuit({accountId:OTHER,propertyId:PROPERTY});
+ await expect(ingestSutochnoSnapshotIntoCircuit({adapter:a,circuit:first,lifecycle:new AsiChannelLifecycleIntegration({circuit:other})})).rejects.toMatchObject({code:'account_scope_mismatch'});
+ expect(spy).not.toHaveBeenCalled();expect(other.getBookings()).toEqual([]);
+});
+
+import {parseSutochnoIcal} from '../channel-manager-sutochno-schema-validator';
+it.each(['BEGIN:VCALENDAR\nVERSION:2.0','BEGIN:VCALENDAR\nEND:VCALENDAR\nBEGIN:VCALENDAR\nEND:VCALENDAR'])('rejects incomplete or concatenated calendars: %s',value=>{expect(()=>parseSutochnoIcal(value)).toThrow();});
+
+it('rejects line injection in serialized calendar fields',async()=>{
+ const {serializeSutochnoIcal}=await import('../channel-manager-sutochno-schema-validator');
+ const doc=occupancy();expect(()=>serializeSutochnoIcal({...doc,events:[{...doc.events[0],summary:'note\nDTEND:20261230'}]})).toThrow();
+});
+it('keeps a removed booking visible on repeat reads',async()=>{
+ const a=adapter();await a.readBookings();
+ a.transport.seedOccupancy(OBJECT,{prodid:'-//fixture//RU',events:[]});
+ expect(await a.readBookings()).toEqual(expect.arrayContaining([expect.objectContaining({externalBookingId:'busy-11111',status:'cancelled'})]));
+ expect(await a.readBookings()).toEqual(expect.arrayContaining([expect.objectContaining({externalBookingId:'busy-11111',status:'cancelled'})]));
+});
+
+it('rejects unknown listing writes and isolates mutable response documents',()=>{
+ const t=adapter().transport;
+ const req={method:'PUT' as const,path:'/ical/import-feed',asiAccountId:ACCOUNT,sutochnoOwnerId:OWNER,body:occupancy()};
+ expect(t.request({...req,query:{objectId:'missing'}}).status).toBe(409);
+ const response=t.request({...req,query:{objectId:OBJECT}});
+ expect(response.status).toBe(200);
+ (response.body as {document:ReturnType<typeof occupancy>}).document.events.length=0;
+ (req.body).events.length=0;
+ expect(t.snapshot().occupancyByObjectId[OBJECT].events).toHaveLength(1);
+});
+it('enforces configured hotel membership even when the caller omits it',()=>{
+ const t=new SimulatedSutochnoTransport({asiAccountId:ACCOUNT,sutochnoOwnerId:OWNER,seed:{listings:[{objectId:'a',objectKind:'hotel_category',hotelId:'hotel',publishedOnSutochno:true},{objectId:'b',objectKind:'hotel_category',hotelId:'hotel',publishedOnSutochno:true}]}});
+ const req={method:'OWNER_BINDING' as const,path:'/owner/sync-key',asiAccountId:ACCOUNT,sutochnoOwnerId:OWNER};
+ const a={objectId:'a',propertyId:'p1',objectKind:'hotel_category',syncKey:'shared'};
+ expect(t.request({...req,body:a}).status).toBe(200);
+ expect(t.request({...req,body:{...a,objectId:'b',propertyId:'p2',syncKey:'different'}}).status).toBe(409);
+ expect(t.request({...req,body:{...a,objectId:'b',propertyId:'p2',hotelId:'foreign'}}).status).toBe(409);
+ expect(t.request({...req,body:{...a,objectId:'b',propertyId:'p2'}}).status).toBe(200);
+ expect(t.snapshot().bindingsByObjectId.b.hotelId).toBe('hotel');
+});
+
+it('rolls back the entire offline snapshot and lifecycle drafts if a later booking conflicts',async()=>{
+ const s=adapter(); const circuit=new AsiLiveCoreOfflineCircuit({accountId:ACCOUNT,propertyId:PROPERTY});
+ const lifecycle=new AsiChannelLifecycleIntegration({circuit});
+ circuit.applyEvent({externalBookingId:'occupied',propertyId:PROPERTY,checkInDate:'2026-12-10',checkOutDate:'2026-12-12',status:'confirmed',changeKind:'created',channel:'manual',op:'created'});
+ const doc=occupancy('free',{dtstart:'2026-12-20',dtend:'2026-12-22'});doc.events.push(...occupancy('conflict').events);s.transport.seedOccupancy(OBJECT,doc);
+ const before=structuredClone(circuit.snapshot());const r=await ingestSutochnoSnapshotIntoCircuit({adapter:s,circuit,lifecycle});
+ expect(r.accepted).toHaveLength(2);expect(r.accepted.every(x=>!x.accepted)).toBe(true);expect(circuit.snapshot()).toEqual(before);
+ expect(lifecycle.getCommunicationDrafts('free')).toHaveLength(0);expect(lifecycle.getHousekeeping('free')).toBeNull();
 });

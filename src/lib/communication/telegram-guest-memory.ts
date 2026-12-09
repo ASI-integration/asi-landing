@@ -90,6 +90,8 @@ export async function resolveTelegramGuestIdentityV1(params: {
   booking_id?: string | null;
   /** Trusted account assertion from the server, not from incoming text. */
   accountId?: string | null;
+  /** Server-verified reservation scope, not identifiers supplied by a guest. */
+  verifiedReservation?: {reservationId:string;guestId:string;propertyId:string};
   db?: SupabaseLike;
 }): Promise<TelegramGuestIdentityResolutionV1> {
   const db = params.db ?? (supabase as unknown as SupabaseLike);
@@ -126,11 +128,18 @@ export async function resolveTelegramGuestIdentityV1(params: {
 
   // Only reservations already durably linked to the authenticated Telegram
   // chat may establish identity. Typed identifiers are candidates, not proof.
-  const linkedRows = await checkedRows(db.from('tg_guest_reservations')
+  let linkedQuery=db.from('tg_guest_reservations')
     .select('id, booking_id, property_id, guest_id, guest_name, phone, guest_phone, check_in, check_out, chat_id')
-    .eq('chat_id', chatId).limit(10));
+    .eq('chat_id', chatId);
+  const verified=params.verifiedReservation;
+  if(verified){
+    if(!params.accountId||!verified.reservationId||!verified.guestId||!verified.propertyId)return base({reason:'verified_scope_required'});
+    linkedQuery=linkedQuery.eq('id',verified.reservationId).eq('guest_id',verified.guestId).eq('property_id',verified.propertyId);
+  }
+  const linkedRows = await checkedRows(linkedQuery.limit(10));
   if (!linkedRows) return base({ reason: 'identity_evidence_unavailable' });
   const candidates = linkedRows.filter(row => Number(row.chat_id) === chatId && row.guest_id && row.property_id
+    && (!verified||(String(row.id)===verified.reservationId&&String(row.guest_id)===verified.guestId&&String(row.property_id)===verified.propertyId))
     && (!bookingId || [row.id, row.booking_id].some(value => String(value ?? '').toUpperCase() === bookingId)));
   if (candidates.length !== 1) return base({
     status: candidates.length > 1 || linkedRows.length ? 'partially_verified' : bookingId || phone ? 'unverified' : 'unknown',

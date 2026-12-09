@@ -9,6 +9,8 @@ import type {AdmissionRequest} from './paid-provider-admission';
 export interface FinanceSqlConnection {
   query(sql: string, values?: unknown[]): Promise<{command:string; rows:unknown[]}>;
   release(destroy?:boolean):void;
+  /** Required for a live product transport: abort on loss of the pinned connection. */
+  watchDisconnect?(listener:()=>void):()=>void;
 }
 export type AcquireFinanceConnection=()=>Promise<FinanceSqlConnection>;
 
@@ -77,16 +79,16 @@ export function createPostgresAuthorizeOnce(acquire:AcquireFinanceConnection){
  * current pinned channel proof, not a caller's assertion of ownership.
  * The existing SQL authorizer and executor claim independently recheck it.
  * A verified inbound receipt is still mandatory outside this interface. */
-export type GuestFinanceBinding = Readonly<{
+export type GuestFinanceScope = Readonly<{
   sessionId:string;accountId:string;guestId:string;propertyId:string;reservationId:string;
-  channel:'telegram';authenticatedExternalRef:string;updateId:number;
+  channel:'telegram';authenticatedExternalRef:string;
 }>;
+export type GuestFinanceBinding = GuestFinanceScope & Readonly<{updateId:number}>;
 const VERIFY_BINDING_SQL='SELECT asi_comm_finance.verify_guest_binding($1::uuid,$2::uuid,$3::text,$4::text,$5::text,$6::text,$7::text) AS verified';
-export function createPostgresVerifyGuestBinding(acquire:AcquireFinanceConnection){
-  return async(input:GuestFinanceBinding):Promise<boolean>=>{
+export function createPostgresVerifyGuestScope(acquire:AcquireFinanceConnection){
+  return async(input:GuestFinanceScope):Promise<boolean>=>{
     if(!input||!uuid(input.sessionId)||!uuid(input.accountId)||input.channel!=='telegram'||
        !/^[1-9][0-9]{0,15}$/.test(input.authenticatedExternalRef)||!Number.isSafeInteger(Number(input.authenticatedExternalRef))||
-       !Number.isSafeInteger(input.updateId)||input.updateId<0||
        ![[input.guestId,120],[input.propertyId,160],[input.reservationId,160]].every(([v,n])=>
          typeof v==='string'&&v.length>0&&v.length<=Number(n)&&v.trim()===v&&!/\s/u.test(v)))return false;
     const b=Object.freeze({...input});
@@ -112,5 +114,13 @@ export function createPostgresVerifyGuestBinding(acquire:AcquireFinanceConnectio
       if(c)try{c.release(!clean);}catch{allowed=false;}
     }
     return clean&&allowed;
+  };
+}
+
+export function createPostgresVerifyGuestBinding(acquire:AcquireFinanceConnection){
+  const verify=createPostgresVerifyGuestScope(acquire);
+  return async(input:GuestFinanceBinding):Promise<boolean>=>{
+    if(!input||!Number.isSafeInteger(input.updateId)||input.updateId<0)return false;
+    return verify(input);
   };
 }

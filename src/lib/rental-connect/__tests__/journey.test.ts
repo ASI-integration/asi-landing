@@ -134,11 +134,11 @@ describe('RU connection route and persistence contracts', () => {
   });
 
   it('requires authentication and an owner/manager membership', async () => {
-    expect((await read()).status).toBe(401);
+    expect((await read(new Request('http://localhost/api/cabinet/connect'))).status).toBe(401);
     expect((await saveManager()).status).toBe(401);
     fixture.session.userId = 'outsider';
     fixture.rows.account_members = [{ user_id: 'outsider', account_id: 'foreign', role: 'operator' }];
-    expect((await read()).status).toBe(403);
+    expect((await read(new Request('http://localhost/api/cabinet/connect'))).status).toBe(403);
     expect((await saveManager()).status).toBe(403);
     expect(fixture.rows.ops_v17_onboardings).toBeUndefined();
   });
@@ -148,10 +148,10 @@ describe('RU connection route and persistence contracts', () => {
     const firstId = fixture.session.userId;
     fixture.session.userId = '';
     await signup(request({ ...credentials, email: 'second@example.test' }));
-    const second = await (await read()).json();
+    const second = await (await read(new Request('http://localhost/api/cabinet/connect'))).json();
     expect(second.draft.name).toBe(''); expect(second.draft.wifiPassword).toBe('');
     fixture.session.userId = firstId;
-    expect((await (await read()).json()).draft.name).toBe(property.name);
+    expect((await (await read(new Request('http://localhost/api/cabinet/connect'))).json()).draft.name).toBe(property.name);
   });
 
   it('saves the three steps, reloads them and enters canonical setup without activating the pilot', async () => {
@@ -161,7 +161,7 @@ describe('RU connection route and persistence contracts', () => {
     const data = await response.json();
     expect(data.draft.step).toBe(3); expect(data.pilotStatus).toBe('setup');
     expect(data.readiness.ready).toBe(false);
-    expect((await (await read()).json()).draft).toMatchObject(property);
+    expect((await (await read(new Request('http://localhost/api/cabinet/connect'))).json()).draft).toMatchObject(property);
     expect(fixture.rows.properties[0].account_id).toBe(fixture.rows.accounts[0].id);
     expect(fixture.rows.tg_property_knowledge[0]).toMatchObject({ object_name: property.name, communication_autopilot: 'disabled' });
     expect(fixture.rows.ru_commercial_pilot_lifecycle[0].pilot_started_at).toBeNull();
@@ -193,7 +193,7 @@ describe('RU connection route and persistence contracts', () => {
   it('keeps the previous saved step when storage fails and allows retry', async () => {
     await prepare(); fixture.failTable = 'properties';
     expect((await save(request({ step: 2, values: property }))).status).toBe(503);
-    expect((await (await read()).json()).draft.step).toBe(2);
+    expect((await (await read(new Request('http://localhost/api/cabinet/connect'))).json()).draft.step).toBe(2);
     fixture.failTable = '';
     expect((await save(request({ step: 2, values: property }))).status).toBe(200);
   });
@@ -215,7 +215,7 @@ describe('RU connection route and persistence contracts', () => {
   it('creates one operator handoff and retries a failed handoff without completing the wizard', async () => {
     await prepare(); fixture.failTable = 'ops_operator_tasks';
     expect((await save(request({ step: 2, values: property }))).status).toBe(503);
-    expect((await (await read()).json()).draft.step).toBe(2);
+    expect((await (await read(new Request('http://localhost/api/cabinet/connect'))).json()).draft.step).toBe(2);
     fixture.failTable = '';
     expect((await save(request({ step: 2, values: property }))).status).toBe(200);
     await save(request({ step: 2, values: property }));
@@ -320,7 +320,7 @@ describe('all requested RU onboarding channels', () => {
     const channels = ['avito','sutochno','yandex_travel','ostrovok','ozon_travel','direct'];
     expect((await save(request({step:1,values:{channels}}))).status).toBe(200);
     expect((await save(request({step:2,values:property}))).status).toBe(200);
-    const payload = await (await read()).json();
+    const payload = await (await read(new Request('http://localhost/api/cabinet/connect'))).json();
     expect(payload.draft.manager).toBe('travelline');
     expect(payload.draft.channels).toEqual(channels);
     expect(payload.pilotStatus).toBe('setup');
@@ -363,7 +363,7 @@ describe('LAUNCH-01 multi-property owner journey',()=>{
    expect(fixture.rows.properties.find(p=>p.id===first)?.name).toBe(property.name);
    expect(fixture.rows.ru_commercial_pilot_lifecycle).toHaveLength(3);
    expect(fixture.rows.ru_commercial_pilot_lifecycle.every(p=>p.status==='setup'&&p.pilot_started_at===null)).toBe(true);
-   const firstRead=await (await read()).json();
+   const firstRead=await (await read(new Request('http://localhost/api/cabinet/connect'))).json();
    expect(firstRead.slots).toHaveLength(3);
    expect(firstRead.propertyId).toBe(first);
    await signup(request({...credentials,email:'another-owner@example.test'}));

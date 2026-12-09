@@ -1,3 +1,4 @@
+import { requireImportStep } from './channel-import-transaction-access';
 import { randomUUID } from 'node:crypto';
 import { supabase } from '@/lib/supabase';
 import { requireBookingOpsRecordScope } from './repository';
@@ -174,7 +175,7 @@ export async function initializeLifecycleForBooking(bookingId: string, expectedS
   error?: string;
 }> {
   const id = text(bookingId);
-  if (!id) return { ok: false, error: 'booking_id_required' };
+  if (!id) return requireImportStep({ ok: false, error: 'booking_id_required' },'lifecycle_booking_id');
   if (expectedScope) await requireBookingOpsRecordScope(id, expectedScope);
   const now = new Date().toISOString();
   const rows = BOOKING_LIFECYCLE_GATE_KEYS.map((gateKey) => ({
@@ -192,7 +193,7 @@ export async function initializeLifecycleForBooking(bookingId: string, expectedS
   const { error } = await supabase
     .from('booking_lifecycle_gates')
     .upsert(rows, { onConflict: 'booking_id,gate_key', ignoreDuplicates: true });
-  if (error) return { ok: false, error: error.message };
+  if (error) return requireImportStep({ ok: false, error: error.message },'lifecycle_initialize');
   return { ok: true, gates: await listGates(id) };
 }
 
@@ -207,8 +208,8 @@ async function updateGate(input: {
   metadata?: Record<string, unknown>;
 }): Promise<{ ok: boolean; gate?: BookingLifecycleGate; error?: string }> {
   const id = text(input.bookingId);
-  if (!id) return { ok: false, error: 'booking_id_required' };
-  await initializeLifecycleForBooking(id, input.expectedScope);
+  if (!id) return requireImportStep({ ok: false, error: 'booking_id_required' },'lifecycle_booking_id');
+  requireImportStep(await initializeLifecycleForBooking(id, input.expectedScope),'initialize_lifecycle');
   if (input.expectedScope) await requireBookingOpsRecordScope(id, input.expectedScope);
   const now = new Date().toISOString();
   const source = input.source ?? 'system';
@@ -228,7 +229,7 @@ async function updateGate(input: {
     .upsert(row, { onConflict: 'booking_id,gate_key' })
     .select('*')
     .single();
-  if (error || !data) return { ok: false, error: error?.message ?? 'gate_update_failed' };
+  if (error || !data) return requireImportStep({ ok: false, error: error?.message ?? 'gate_update_failed' },'lifecycle_gate_update');
   if (input.status === 'blocked' || input.status === 'failed') {
     await ensureException({
       expectedScope: input.expectedScope,
@@ -333,9 +334,9 @@ export async function readLifecycleStatus(bookingId: string): Promise<{
   error?: string;
 }> {
   const id = text(bookingId);
-  if (!id) return { ok: false, error: 'booking_id_required' };
+  if (!id) return requireImportStep({ ok: false, error: 'booking_id_required' },'lifecycle_booking_id');
   const gates = await listGates(id);
-  if (!gates.length) return { ok: false, error: 'lifecycle_not_initialized' };
+  if (!gates.length) return requireImportStep({ ok: false, error: 'lifecycle_not_initialized' },'lifecycle_status');
   const blockedGates = gates.filter((gate) => gate.status === 'blocked' || gate.status === 'failed');
   const nextRequiredGates = gates
     .filter((gate) => gate.status === 'pending' || gate.status === 'in_progress')
@@ -361,7 +362,7 @@ export async function getLifecycleStatus(bookingId: string, expectedScope?: Expe
   error?: string;
 }> {
   const id = text(bookingId);
-  if (!id) return { ok: false, error: 'booking_id_required' };
+  if (!id) return requireImportStep({ ok: false, error: 'booking_id_required' },'lifecycle_booking_id');
   const initialized = await initializeLifecycleForBooking(id, expectedScope);
   if (expectedScope) await requireBookingOpsRecordScope(id, expectedScope);
   if (!initialized.ok) return { ok: false, error: initialized.error };

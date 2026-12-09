@@ -1,5 +1,5 @@
 import {describe,it,expect,vi} from 'vitest';
-import {createPostgresClaimedExecutor} from '../comm-finance-dispatch-claim';
+import {createPostgresClaimedExecutor,withPostgresProductDispatchLock} from '../comm-finance-dispatch-claim';
 import {hashPaidAttempt,type PreparedPaidAttempt} from '../paid-provider-admission';
 import {WIRE_CONTRACT_VERSION,type FencedDispatchRequest} from '../global-fenced-dispatch';
 import type {FinanceSqlConnection} from '../comm-finance-postgres';
@@ -60,4 +60,75 @@ describe('executor-side committed finance claim (connection fixtures)',()=>{
  it('does not retry or refund a lost global response',async()=>{
   const f=fixture({globalFail:true});await expect(f.claim(req)).rejects.toThrow();expect(f.execute).toHaveBeenCalledTimes(1);expect(f.events).toEqual(['begin','claim','commit','release:false','global']);
  });
+});
+
+describe('pinned product gate transaction (connection fixture)',()=>{
+ function lockFixture(allowed=true){
+  const events:string[]=[];
+  let disconnect:(()=>void)|undefined;
+  let prepared=false,pendingPrepare=false;
+  const c:FinanceSqlConnection={
+   async query(sql){
+    if(sql.startsWith('BEGIN')){events.push('begin');return {command:'BEGIN',rows:[]};}
+    if(sql.includes('current_user'))return {command:'SELECT',rows:[{role:'asi_comm_dispatch_executor'}]};
+    if(sql.includes('prepare_product_voice_dispatch')){events.push('prepared');const allowed=!prepared&&!pendingPrepare;pendingPrepare=allowed;return {command:'SELECT',rows:[{prepared:allowed}]};}
+    if(sql.includes('lock_claimed_voice_dispatch')){events.push('locked');return {command:'SELECT',rows:[{locked:allowed}]};}
+    if(sql==='COMMIT'&&pendingPrepare){prepared=true;pendingPrepare=false;}
+    if(sql==='ROLLBACK')pendingPrepare=false;
+    events.push(sql);return {command:sql,rows:[]};
+   },
+   watchDisconnect(fn){disconnect=fn;return()=>{disconnect=undefined;};},
+   release(destroy){events.push('release:'+destroy);},
+  };
+  return {events,acquire:async()=>c,disconnect:()=>disconnect?.()};
+ }
+ it('does not commit or release until the single transport has settled',async()=>{
+  const f=lockFixture();let done!:()=>void;
+  const pending=withPostgresProductDispatchLock(f.acquire,g,async()=>{
+   f.events.push('transport');
+   await new Promise<void>(r=>{done=r;});return 'ok';
+  });
+  await vi.waitFor(()=>expect(f.events).toEqual(['begin','prepared','COMMIT','begin','locked','transport']));
+  done();await expect(pending).resolves.toBe('ok');
+  expect(f.events).toEqual(['begin','prepared','COMMIT','begin','locked','transport','COMMIT','release:true']);
+ });
+ it('never dispatches when the gate/booking lock is denied',async()=>{
+  const f=lockFixture(false);const dispatch=vi.fn();
+  await expect(withPostgresProductDispatchLock(f.acquire,g,dispatch)).rejects.toThrow();
+  expect(dispatch).not.toHaveBeenCalled();expect(f.events).toEqual(['begin','prepared','COMMIT','begin','locked','ROLLBACK','release:true']);
+ });
+ it('consumes the start marker on an unknown response; no second dispatch',async()=>{
+  const f=lockFixture();const dispatch=vi.fn(async()=>{f.events.push('transport');throw Error('lost provider response');});
+  await expect(withPostgresProductDispatchLock(f.acquire,g,dispatch)).rejects.toThrow('UNKNOWN_NO_REPLAY');
+  await expect(withPostgresProductDispatchLock(f.acquire,g,dispatch)).rejects.toThrow('UNKNOWN_NO_REPLAY');
+  expect(dispatch).toHaveBeenCalledTimes(1);expect(f.events).toEqual(['begin','prepared','COMMIT','begin','locked','transport','COMMIT','release:true','begin','prepared','ROLLBACK','release:true']);
+ });
+ it('aborts on loss of the pinned connection',async()=>{
+  const f=lockFixture();
+  const pending=withPostgresProductDispatchLock(f.acquire,g,async signal=>{
+   f.events.push('transport');
+   await new Promise<void>(resolve=>{signal.addEventListener('abort',()=>resolve(),{once:true});});
+   signal.throwIfAborted();return 'unreachable';
+  });
+  await vi.waitFor(()=>expect(f.events).toContain('transport'));
+  f.disconnect();await expect(pending).rejects.toThrow('UNKNOWN_NO_REPLAY');
+ });
+});
+
+it('forwards client cancellation through the pinned transport without a replay',async()=>{
+ const controller=new AbortController();let started=false,commits=0;
+ const c:FinanceSqlConnection={async query(sql){
+  if(sql.startsWith('BEGIN'))return {command:'BEGIN',rows:[]};
+  if(sql.includes('current_user'))return {command:'SELECT',rows:[{role:'asi_comm_dispatch_executor'}]};
+  if(sql.includes('prepare_product_voice_dispatch'))return {command:'SELECT',rows:[{prepared:true}]};
+  if(sql.includes('lock_claimed_voice_dispatch'))return {command:'SELECT',rows:[{locked:true}]};
+  if(sql==='COMMIT')commits++;
+  return {command:sql,rows:[]};
+ },watchDisconnect(){return()=>{};},release(){}};
+ const p=withPostgresProductDispatchLock(async()=>c,g,async signal=>{
+  started=true;expect(commits).toBe(1);
+  await new Promise<void>(r=>signal.addEventListener('abort',()=>r(),{once:true}));signal.throwIfAborted();return 'never';
+ },controller.signal);
+ await vi.waitFor(()=>expect(started).toBe(true));controller.abort();
+ await expect(p).rejects.toThrow('UNKNOWN_NO_REPLAY');
 });

@@ -6,7 +6,7 @@ import { hasUnifiedSubscriptionEntitlement, settleUnifiedSubscription } from '..
 
 const order = {
   orderId:'10000000-0000-4000-8000-000000000001',paymentId:'provider-1',
-  amountMinor:12345,currency:'RUB',status:'paid' as const,
+  amountMinor:12345,currency:'RUB',merchantRef:'shop-fixture',status:'paid' as const,
 };
 beforeEach(() => rpc.mockReset());
 describe('unified RU subscription boundary', () => {
@@ -32,7 +32,7 @@ describe('unified RU subscription boundary', () => {
     await expect(settleUnifiedSubscription(order)).rejects.toThrow('settlement rejected');
     await expect(settleUnifiedSubscription(order)).resolves.toBeUndefined();
     expect(rpc).toHaveBeenLastCalledWith('ru_asi_settle_unified_subscription',{
-      p_order_id:order.orderId,p_payment_id:order.paymentId,p_amount_minor:order.amountMinor,p_currency:'RUB',p_status:'paid',
+      p_order_id:order.orderId,p_payment_id:order.paymentId,p_amount_minor:order.amountMinor,p_currency:'RUB',p_status:'paid',p_merchant_ref:'shop-fixture',
     });
   });
 });

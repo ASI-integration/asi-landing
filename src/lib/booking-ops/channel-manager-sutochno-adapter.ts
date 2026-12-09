@@ -425,7 +425,7 @@ export class SutochnoOfflineLiveCoreAdapter implements ChannelManagerLiveCoreAda
       };
     });
     for (const [uid, previous] of previousById) {
-      if (seen.has(uid) || (!history && previous === 'cancelled')) continue;
+      if (seen.has(uid)) continue;
       const changeKind = this.classifyBookingChange(previous, 'cancelled');
       previousById.set(uid, 'cancelled');
       bookings.push({
@@ -472,6 +472,7 @@ export function createSutochnoOfflineLiveCoreAdapter(
     listingMap: input?.listingMap,
     transport: input?.transport,
     seed: input?.seed,
+    historyDirectory: input?.historyDirectory,
   });
 }
 

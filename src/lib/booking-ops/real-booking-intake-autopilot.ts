@@ -1,3 +1,4 @@
+import { requireImportStep } from './channel-import-transaction-access';
 import { withBookingAutomationLease } from './automation-pause';
 import { guardBookingCommunicationDraft } from '@/lib/communication/booking-knowledge-boundary';
 import { createHash, randomUUID } from 'node:crypto';
@@ -1016,10 +1017,10 @@ export async function initializeBookingAutomationStack(
   await recomputeBookingCheckinReadiness(bookingOpsRecordId, expectedScope ? { expectedScope } : undefined);
   modules.push('pre_checkin_readiness');
 
-  await syncBookingOpsTasksForRecordId(bookingOpsRecordId, expectedScope ? { expectedScope } : undefined);
+  requireImportStep(await syncBookingOpsTasksForRecordId(bookingOpsRecordId, expectedScope ? { expectedScope } : undefined),'intake_task_sync');
   modules.push('ops_tasks');
 
-  const lifecycle = await getLifecycleStatus(bookingOpsRecordId);
+  const lifecycle = requireImportStep(await getLifecycleStatus(bookingOpsRecordId),'intake_lifecycle_status');
   if (lifecycle.ok) modules.push('lifecycle_sync');
 
   const comms = await queueInitialBookingCommunications(bookingOpsRecordId, context, expectedScope);

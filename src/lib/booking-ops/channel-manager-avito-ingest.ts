@@ -40,6 +40,8 @@ function toEvent(
     changeKind: booking.changeKind,
     guestSafeName: booking.guestSafeName,
     guestContactRef: booking.guestContactRef,
+    externalRevision: booking.externalRevision,
+    contactRevision: booking.contactRevision,
     channel,
   };
 }
@@ -51,14 +53,14 @@ export async function ingestAvitoSnapshotIntoCircuit(input: {
   ownerMode?: OwnerAuthorityMode;
 }): Promise<AvitoIngestResult> {
   void input.ownerMode;
-  if (input.adapter.asiAccountId !== input.circuit.accountId) {
+  if (input.adapter.asiAccountId !== input.circuit.accountId ||
+      (input.lifecycle && input.lifecycle.circuit !== input.circuit)) {
     throw Object.assign(new Error('Avito adapter/circuit account mismatch'), {
       code: 'account_scope_mismatch', statusCode: 403,
     });
   }
-  const properties = await input.adapter.listExternalProperties();
+  const {properties,bookings}=await input.adapter.readSnapshot();
   const unmatchedListings = input.adapter.unmatchedListings(properties).map((item) => item.externalObjectId);
-  const bookings = await input.adapter.fetchInitialBookingSnapshot();
   const accepted: ApplyResult[] = [];
 
   for (const booking of bookings) {

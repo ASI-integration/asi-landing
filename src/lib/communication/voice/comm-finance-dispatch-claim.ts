@@ -69,3 +69,60 @@ export function createPostgresClaimedExecutor(acquire:AcquireFinanceConnection,e
     try{return await executeGlobal(req);}catch{return unknown();}
   };
 }
+
+/** Product-only transport lease. Commit the irreversible claim on a fresh
+ * dedicated connection, then retain it through the locked transport. Keep the product gate
+ * and guest/reservation locks until the single bounded transport settles.
+ */
+export async function withPostgresProductDispatchLock<T>(acquire:AcquireFinanceConnection,
+ g:CommittedFinanceGrant,dispatch:(signal:AbortSignal)=>Promise<T>,clientSignal?:AbortSignal):Promise<T>{
+  let c:FinanceSqlConnection|undefined,detach:(()=>void)|undefined;
+  let began=false,clean=false,commitStarted=false;
+  const controller=new AbortController();
+  const abort=()=>controller.abort();
+  clientSignal?.addEventListener("abort",abort,{once:true});
+  if(clientSignal?.aborted)abort();
+  const timeout=setTimeout(abort,90000);
+  try{
+    c=await acquire();
+    if(typeof c.watchDisconnect!=='function')return unknown();
+    detach=c.watchDisconnect(()=>controller.abort());
+    if((await c.query('BEGIN ISOLATION LEVEL READ COMMITTED')).command!=='BEGIN')return unknown();
+    began=true;
+    const who=await c.query('SELECT current_user::text AS role');
+    if(who.command!=='SELECT'||who.rows.length!==1||(who.rows[0] as {role?:unknown}|null)?.role!=='asi_comm_dispatch_executor')return unknown();
+    controller.signal.throwIfAborted();
+    const args=[g.requestId,g.requestHash,g.provider,g.model,g.operation,g.maximumMicros];
+    const prepared=await c.query('SELECT asi_comm_finance.prepare_product_voice_dispatch($1::uuid,$2::text,$3::text,$4::text,$5::text,$6::bigint) AS prepared',args);
+    if(prepared.command!=='SELECT'||prepared.rows.length!==1||(prepared.rows[0] as {prepared?:unknown}|null)?.prepared!==true)return unknown();
+    // The start marker and claim survive rollback of the subsequent lock
+    // transaction. The exact same backend must acquire that lock.
+    commitStarted=true;
+    if((await c.query('COMMIT')).command!=='COMMIT')return unknown();
+    began=false;commitStarted=false;
+    controller.signal.throwIfAborted();
+    if((await c.query('BEGIN ISOLATION LEVEL READ COMMITTED')).command!=='BEGIN')return unknown();
+    began=true;
+    const result=await c.query('SELECT asi_comm_finance.lock_claimed_voice_dispatch($1::uuid,$2::text,$3::text,$4::text,$5::text,$6::bigint) AS locked',
+      [g.requestId,g.requestHash,g.provider,g.model,g.operation,g.maximumMicros]);
+    if(result.command!=='SELECT'||result.rows.length!==1||(result.rows[0] as {locked?:unknown}|null)?.locked!==true)return unknown();
+    controller.signal.throwIfAborted();
+    let value:T|undefined,failed=false;
+    try{value=await dispatch(controller.signal);controller.signal.throwIfAborted();}
+    catch{failed=true;}
+    // Release the product gate only after transport settles. The earlier
+    // committed start marker is irreversible, even if this COMMIT fails.
+    commitStarted=true;
+    if((await c.query('COMMIT')).command!=='COMMIT')return unknown();
+    clean=true;
+    if(failed||controller.signal.aborted)return unknown();
+    return value as T;
+  }catch{return unknown();}
+  finally{
+    clearTimeout(timeout);
+    clientSignal?.removeEventListener("abort",abort);
+    if(c&&began&&!commitStarted)try{await c.query('ROLLBACK');}catch{/* discard */}
+    if(detach)try{detach();}catch{clean=false;}
+    if(c)try{c.release(true);}catch{return unknown();}
+  }
+}

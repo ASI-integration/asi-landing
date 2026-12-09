@@ -243,6 +243,7 @@ export class AsiChannelLifecycleIntegration {
   private locks: LockAccessIntent[] = [];
   private deviceLog: DeviceSignal[] = [];
   private incidents: IncidentRecord[] = [];
+  private blockedIncidentProperties = new Set<string>();
   private clock: () => string;
   private sentCount = 0;
   private mvdSubmitCount = 0;
@@ -271,7 +272,13 @@ export class AsiChannelLifecycleIntegration {
   }
 
   setStayProfile(propertyId: string, profile: PropertyStayProfile): void {
-    this.profiles.set(propertyId, profile);
+    this.profiles.set(propertyId, {...profile});
+    for(const booking of this.circuit.getBookings()){
+      if(booking.propertyId!==propertyId||booking.status==='cancelled'||this.getLifecycleGates(booking.externalBookingId).some(g=>g.gateKey==='guest_checked_in'&&g.status==='completed'))continue;
+      this.mvd.delete(booking.externalBookingId);
+      this.prepareMvd(booking);
+      this.placements=this.placements.filter(x=>x.bookingId!==booking.externalBookingId);
+    }
   }
 
   applyChannelEvent(event: CircuitBookingEvent): ApplyResult {
@@ -279,6 +286,9 @@ export class AsiChannelLifecycleIntegration {
     const result = this.circuit.applyEvent(event);
     if (result.accepted && !result.replayed && result.booking) {
       const current = result.booking;
+      // A stale booking half must not trigger cancellation, reopen a stay,
+      // recreate housekeeping or dispatch another lifecycle transition.
+      if(result.message==='contact_updated')return result;
       const changedStay = previous && (previous.checkInDate !== current.checkInDate
         || previous.checkOutDate !== current.checkOutDate || previous.propertyId !== current.propertyId
         || previous.status === 'cancelled');
@@ -286,6 +296,7 @@ export class AsiChannelLifecycleIntegration {
         .some(gate => gate.gateKey === 'guest_checked_in' && gate.status === 'completed');
       if (current.status === 'cancelled' || (changedStay && !alreadyCheckedIn)) {
         this.invalidatePreArrivalReadiness(current.externalBookingId);
+        this.mvd.delete(current.externalBookingId);
       }
       if (previous?.status === 'cancelled' && current.status !== 'cancelled' && !alreadyCheckedIn) {
         this.noteGate(current.externalBookingId, 'booking_closed', 'pending');
@@ -293,6 +304,12 @@ export class AsiChannelLifecycleIntegration {
       this.syncFromBooking(current, event.op);
     }
     return result;
+  }
+
+  applySnapshotAtomically(events:CircuitBookingEvent[]):ApplyResult[]{
+    const prior=structuredClone({housekeeping:this.housekeeping,gates:this.gates,mvd:this.mvd,drafts:this.drafts,placements:this.placements,locks:this.locks});
+    const rollback=()=>{this.housekeeping=prior.housekeeping;this.gates=prior.gates;this.mvd=prior.mvd;this.drafts=prior.drafts;this.placements=prior.placements;this.locks=prior.locks;};
+    try{const results=this.circuit.applySnapshotAtomically(events,e=>this.applyChannelEvent(e));if(results.some(r=>!r.accepted||r.conflict))rollback();return results;}catch(error){rollback();throw error;}
   }
 
   getHousekeeping(bookingId: string): HousekeepingTaskState | null {
@@ -379,7 +396,7 @@ export class AsiChannelLifecycleIntegration {
     this.completeGate(bookingId, 'cleaning_scheduled');
     this.completeGate(bookingId, 'linen_scheduled');
     this.completeGate(bookingId, 'inspection_scheduled');
-    this.completeGate(bookingId, 'property_ready');
+    if(!this.blockedIncidentProperties.has(this.requireBooking(bookingId).propertyId))this.completeGate(bookingId, 'property_ready');
     return task;
   }
 
@@ -412,6 +429,7 @@ export class AsiChannelLifecycleIntegration {
       return { allowed: false, ready: false, lock, communication: null, placement: null };
     }
     const ready = this.isPropertyReady(bookingId);
+    this.prepareMvd(booking);
     const legal = this.mvd.get(bookingId);
     const physical = computePhysicalReadiness({
       cleaningStatus: ready ? 'verified' : 'pending',
@@ -420,7 +438,7 @@ export class AsiChannelLifecycleIntegration {
       finalApproved: ready,
     });
     const release = canReleaseCheckInInstructions({
-      legalReady: !legal?.applicable || legal.status === 'export_ready' || legal.status === 'not_required',
+      legalReady: Boolean(legal && (!legal.applicable || legal.status === 'export_ready' || legal.status === 'not_required')),
       physical,
     });
     const lock: LockAccessIntent = {
@@ -454,6 +472,7 @@ export class AsiChannelLifecycleIntegration {
     const incidents = this.correlateCascade(signal);
     const results: OpsDecisionResult[] = [];
     for (const incident of incidents) {
+      if(this.incidents.some(x=>x.incidentId===incident.incidentId))continue;
       this.incidents.push(incident);
       const decision = evaluateOpsDecision({
         incident,
@@ -466,10 +485,13 @@ export class AsiChannelLifecycleIntegration {
         bookingChannel: 'ota',
       });
       results.push(decision);
-      if (decision.blockCheckin && signal.bookingId) {
-        this.noteGate(signal.bookingId, 'property_ready', 'blocked', decision.reasons.join('; '));
-        const booking = this.circuit.getBookings().find((item) => item.externalBookingId === signal.bookingId);
-        if (booking) this.proposeAlternativePlacement(booking, 'incident');
+      if (decision.blockCheckin) {
+        this.blockedIncidentProperties.add(incident.propertyId);
+        const booking = this.circuit.getBookings().find(item=>item.externalBookingId===incident.reservationRef&&item.propertyId===incident.propertyId);
+        if (booking) {
+          this.noteGate(booking.externalBookingId, 'property_ready', 'blocked', decision.reasons.join('; '));
+          this.proposeAlternativePlacement(booking, 'incident');
+        }
       }
       mapIncidentToUnitStatePatch(incident);
     }
@@ -616,10 +638,13 @@ export class AsiChannelLifecycleIntegration {
     });
     const targetId = next?.id ?? previous.externalBookingId;
     const existing = this.housekeeping.get(taskKey(targetId, 'cleaning_needed'));
-    if (existing && existing.status !== 'cancelled') {
-      existing.previousBookingId = previous.externalBookingId;
+    if (existing && existing.status !== 'cancelled'&&existing.previousBookingId===previous.externalBookingId) {
       return existing;
     }
+    // A prior arrival cleaning approval cannot certify the next turnover.
+    if(existing){existing.status='cancelled';existing.confirmedReady=false;}
+    this.noteGate(targetId,'property_ready','pending','Fresh turnover cleaning required.');
+
     const cleaner = this.assignCleaner(previous.propertyId, null);
     const task: HousekeepingTaskState = {
       id: taskKey(targetId, 'cleaning_needed'),
@@ -641,6 +666,7 @@ export class AsiChannelLifecycleIntegration {
    * Only offline drafts are invalidated here, never a real sent-message record.
    */
   private invalidatePreArrivalReadiness(bookingId: string): void {
+    this.placements=this.placements.filter(x=>x.bookingId!==bookingId);
     const task = this.housekeeping.get(taskKey(bookingId, 'cleaning_needed'));
     if (task) { task.status = 'cancelled'; task.confirmedReady = false; }
     for (const key of ['cleaning_scheduled', 'linen_scheduled', 'inspection_scheduled',
@@ -675,7 +701,7 @@ export class AsiChannelLifecycleIntegration {
 
   private isPropertyReady(bookingId: string): boolean {
     const booking = this.circuit.getBookings().find((item) => item.externalBookingId === bookingId);
-    if (!booking || booking.status === 'cancelled') return false;
+    if (!booking || booking.status === 'cancelled'||this.blockedIncidentProperties.has(booking.propertyId)) return false;
     const cleaning = this.getHousekeeping(bookingId);
     const tasks: BookingOpsTask[] = [
       opsTask(bookingId, 'checkout_confirmed', 'completed'),
@@ -750,13 +776,12 @@ export class AsiChannelLifecycleIntegration {
       operatorRequired: plan.action === 'operator' || this.ownerMode === 'red',
     };
     this.drafts.push(draft);
-    if (eventType === 'checkin.ready' && accessAllowed) this.completeGate(booking.externalBookingId, 'checkin_instructions_sent');
+    // Dry-run draft is not proof of delivery. Keep checkin_instructions_sent pending.
     return draft;
   }
 
   private proposeAlternativePlacement(booking: CircuitBooking, reason: AlternativePlacementIntent['reason']): AlternativePlacementIntent {
-    const existing = this.placements.find((item) => item.bookingId === booking.externalBookingId && item.reason === reason);
-    if (existing) return existing;
+    this.placements=this.placements.filter(x=>x.bookingId!==booking.externalBookingId||x.reason!==reason);
     const needed = nights(booking.checkInDate, booking.checkOutDate);
     const profile = this.profiles.get(booking.propertyId);
     const candidate = this.network.find((property) => {
@@ -767,7 +792,7 @@ export class AsiChannelLifecycleIntegration {
         const ts = Date.parse(`${booking.checkInDate}T00:00:00Z`) + index * 24 * 60 * 60 * 1000;
         return new Date(ts).toISOString().slice(0, 10);
       });
-      return days.every((date) => this.circuit.getAvailability(property.propertyId, date) !== 'booked');
+      return days.every((date) => this.circuit.getAvailability(property.propertyId, date) === 'open');
     });
     const intent: AlternativePlacementIntent = {
       bookingId: booking.externalBookingId,
@@ -784,7 +809,7 @@ export class AsiChannelLifecycleIntegration {
 
   private correlateCascade(latest: DeviceSignal): IncidentRecord[] {
     const from = Date.parse(latest.at) - CASCADE_WINDOW_MS;
-    const window = this.deviceLog.filter((item) => item.propertyId === latest.propertyId && Date.parse(item.at) >= from);
+    const window = this.deviceLog.filter((item) => item.propertyId === latest.propertyId && Date.parse(item.at) >= from && Date.parse(item.at)<=Date.parse(latest.at));
     const incidents: IncidentRecord[] = [];
     const critical = window.filter((item) => item.kind === 'smoke' || item.kind === 'water' || item.critical);
     for (const signal of critical) {

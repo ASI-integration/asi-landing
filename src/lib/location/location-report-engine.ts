@@ -21,7 +21,7 @@ export {
 };
 import { applyLocationDataIntegrityGate } from './location-data-integrity';
 import { buildAnalysis } from './gravity-scoring';
-import { vziV2MapCompleteness, withPublicVziV2 } from './location-score-public';
+import { vziV2MapCompleteness, withPublicVziV2, resolveVziV2Public, type VziV2PublicPresentation } from './location-score-public';
 import { buildLocationReportPermalink } from './report-state';
 import { fetchOsmData } from './overpass';
 import { cacheGet, cacheGetByAddress, cacheSet } from './cache';
@@ -220,6 +220,7 @@ export type FreeLocationReportNearbyObjectSummary = {
 export type GeneratedLocationReportMode = 'free' | 'paid';
 
 export type GeneratedFreeLocationReportData = {
+  vziV2Public?: VziV2PublicPresentation;
   reportId: string;
   reportMode: 'free';
   inputAddress: string;
@@ -278,7 +279,7 @@ function standaloneSummary(report: LocationStandaloneReport): LocationFreeReport
   const summary = report.sections.find(s => s.id === 'summary');
   const verdict = summary?.id === 'summary' ? summary.verdict : 'Отчёт по локации готов.';
   const factors = summary?.id === 'summary' ? summary.drivers.slice(0, 5) : [];
-  const vziV2Public = report.freeSummary?.vziV2Public ?? report.vziV2Public;
+  const vziV2Public = resolveVziV2Public({ vziV2Public: report.freeSummary?.vziV2Public ?? report.vziV2Public });
   return {
     ...(vziV2Public ? { vziV2Public } : {}),
     conclusionRu: vziV2Public ? `${vziV2Public.labelRu}. ${vziV2Public.explanationRu}` : report.freeSummary?.conclusionRu ?? verdict,
@@ -699,6 +700,7 @@ export function buildGeneratedLocationReportDocument(
       ...(normalizedAddress ? { normalizedAddress } : {}),
       calculatedAt,
       status,
+      ...(freeSummary.vziV2Public ? { vziV2Public: freeSummary.vziV2Public } : {}),
       score: freeSummary.publicScore,
       verdictSummary: freeSummary.conclusionRu,
       evidenceBullets: publicEvidenceBullets,

@@ -188,6 +188,7 @@ export function prepareRuMvdPacket(packet: RuMvdPacket, now: string, documentRef
     ...packet,
     status: 'draft_ready',
     prepared: true,
+    validated: false,
     sealed: {
       bookingId: packet.bookingId,
       containsPassport: true,

@@ -350,3 +350,11 @@ describe('property timezone helpers', () => {
     expect(parts.minutes).toBe(30);
   });
 });
+
+it.each(['The code for the door is 1234','Код от двери: 1234'])('keeps credential variants out of urgent and preferred voice: %s',replyText=>{
+ expect(containsCopyableGuestData(replyText)).toBe(true);
+ for(const isUrgent of [true,false]){
+  const result=evaluateVoiceResponsePolicy({...baseInput,replyText,inboundTransport:'telegram_voice',detectedIntent:'guest_checkin',domainZone:'core',isUrgent,userVoiceSettings:{...baseInput.userVoiceSettings,preferredResponseModality:'voice'}});
+  expect(result.shouldSendVoice).toBe(false);expect(result.reason).toBe('copyable_data_text_only');
+ }
+});

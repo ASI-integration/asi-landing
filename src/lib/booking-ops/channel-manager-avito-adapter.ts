@@ -28,6 +28,7 @@ import {
   intervalOpenDates,
   SimulatedAvitoTransport,
   type SimulatedAvitoTransportOptions,
+  type SimulatedAvitoAccountState,
 } from './channel-manager-avito-simulated-transport';
 import {
   CHANNEL_MANAGER_WRITES_DISABLED_CODE,
@@ -47,6 +48,8 @@ import {
   type ChannelManagerLiveCoreAdapter,
   type NormalizedExternalBookingStatus,
 } from './channel-manager-live-core';
+
+import {createPostgresAvitoAccountReadQuota,type AvitoAccountReadQuota} from './channel-manager-avito-quota';
 
 export const AVITO_OFFLINE_ADAPTER_ID = 'avito' as const;
 
@@ -140,6 +143,9 @@ export class AvitoOfflineLiveCoreAdapter implements ChannelManagerLiveCoreAdapte
   private lastCheckpoint: string | null = null;
   private readonly history: ReturnType<typeof createOfflineSnapshotHistory>;
   private incrementalBusy = false;
+  private initialInFlight:Promise<ChannelLiveInitialSnapshot>|null=null;
+  private readInFlight:Promise<Omit<ChannelLiveInitialSnapshot,'cursors'>>|null=null;
+  private readonly readQuota?:AvitoAccountReadQuota;
 
   constructor(input: {
     historyDirectory?: string;
@@ -149,8 +155,10 @@ export class AvitoOfflineLiveCoreAdapter implements ChannelManagerLiveCoreAdapte
     window?: Partial<AvitoAdapterSyncWindow>;
     transport?: SimulatedAvitoTransport;
     seed?: SimulatedAvitoTransportOptions['seed'];
+    readQuota?:AvitoAccountReadQuota;
   }) {
     this.asiAccountId = input.asiAccountId;
+    this.readQuota=input.readQuota;
     this.avitoUserId = input.avitoUserId;
     this.listingMap = Object.freeze({ ...(input.listingMap ?? {}) });
     this.window = Object.freeze({ ...DEFAULT_WINDOW, ...input.window });
@@ -201,28 +209,95 @@ export class AvitoOfflineLiveCoreAdapter implements ChannelManagerLiveCoreAdapte
   }
 
   async listExternalProperties(): Promise<ChannelLiveExternalProperty[]> {
-    const response = this.call('GET', '/core/v1/items', { page: 1, per_page: 50 });
-    const resources = Array.isArray((response.body as { resources?: unknown[] }).resources)
-      ? (response.body as { resources: AvitoOfficialItem[] }).resources
-      : [];
-    return resources.map((item) => this.mapItem(item));
+    return this.discoverProperties(false);
+  }
+  private async discoverProperties(wait:boolean):Promise<ChannelLiveExternalProperty[]>{
+    const items=new Map<string,ChannelLiveExternalProperty>();
+    const revision=this.transport.snapshotRevision;
+    for(let page=1;page<=201;page++){
+      const response=await this.readCall('/core/v1/items',{page,per_page:50},wait||page>1,revision);
+      const resources=(response.body as {resources?:AvitoOfficialItem[]}).resources;
+      if(!Array.isArray(resources)||resources.length>50)throw Error('avito_listing_page_invalid');
+      if(page===201&&resources.length)throw Error('avito_listing_page_limit');
+      for(const item of resources){if(!item||!Number.isSafeInteger(item.id)||item.id<=0)throw Error('avito_listing_id_invalid');items.set(String(item.id),this.mapItem(item));}
+      if(resources.length<50)return [...items.values()];
+    }
+    throw Error('avito_listing_page_limit');
   }
 
   async fetchInitialBookingSnapshot(): Promise<ChannelLiveExternalBooking[]> {
-    const items = await this.listExternalProperties();
-    const bookings: ChannelLiveExternalBooking[] = [];
-    for (const item of items) {
-      bookings.push(...this.readItemBookings(item.externalObjectId));
-    }
-    return bookings;
+    return (await this.readSnapshot()).bookings;
   }
 
   async fetchCalendarSnapshot(): Promise<ChannelLiveCalendarDay[]> {
-    const items = await this.listExternalProperties();
-    const snapshot = this.transport.snapshot();
+    return (await this.captureRead()).calendar;
+  }
+
+  /** A shared capture for initial, incremental, standalone booking/calendar/rate
+   * reads and ingest. The adapter is immutable and tenant-bound. */
+  private async captureRead():Promise<Omit<ChannelLiveInitialSnapshot,'cursors'>>{
+    if(this.readInFlight)return structuredClone(await this.readInFlight);
+    const run=this.captureReadOnce();this.readInFlight=run;
+    try{return structuredClone(await run);}finally{if(this.readInFlight===run)this.readInFlight=null;}
+  }
+
+  async readSnapshot():Promise<Omit<ChannelLiveInitialSnapshot,'cursors'>>{
+    const result=await this.captureRead();
+    const previous=new Map(this.previousById);
+    result.bookings=result.bookings.map(row=>{
+      const key=JSON.stringify([row.externalObjectId,row.externalBookingId]);
+      const changeKind=this.classifyBookingChange(previous.get(key),row.status);
+      this.previousById.set(key,row.status);return {...row,changeKind};
+    });return result;
+  }
+
+  private async readCall(path:string,query:Record<string,string|number|boolean|undefined>,wait:boolean,revision:number){
+    const assertRevision=()=>{if(this.transport.snapshotRevision!==revision)throw Object.assign(Error('avito_snapshot_changed_during_capture'),{code:'avito_snapshot_changed_during_capture',retryable:true});};
+    const owner=this.transport.snapshot();
+    if(owner.asiAccountId!==this.asiAccountId||owner.avitoUserId!==this.avitoUserId)asError({status:403,code:'account_scope_mismatch',retryable:false,body:null});
+    // In server-managed mode every read spends one durable account slot before
+    // dispatch. No fallback on a failed or ambiguous database response.
+    if(this.readQuota){
+      for(let attempt=0;attempt<120;attempt++){
+        assertRevision();const slot=await this.readQuota.take(this.asiAccountId);assertRevision();
+        if(slot.allowed)return this.dispatch('GET',path,query);
+        if(!wait||slot.retryAfterMs>1000)asError({status:429,code:AVITO_RATE_LIMIT_CODE,retryable:true,retryAfterMs:slot.retryAfterMs,body:null});
+        await new Promise<void>(resolve=>setTimeout(resolve,slot.retryAfterMs));
+      }
+      throw Error('avito_quota_wait_limit');
+    }
+    // Pure simulator: recheck and spend synchronously in the same event-loop
+    // turn, avoiding the old await/check/use race on a shared transport.
+    for(;;){
+      assertRevision();const delay=this.transport.readSlotWaitMs();
+      if(delay<=0||!wait)return this.dispatch('GET',path,query);
+      await new Promise<void>(resolve=>setTimeout(resolve,delay));
+    }
+  }
+
+  private async captureReadOnce():Promise<Omit<ChannelLiveInitialSnapshot,'cursors'>>{
+    const revision=this.transport.snapshotRevision;
+    const snapshot=this.transport.snapshot();
+    if(snapshot.asiAccountId!==this.asiAccountId||snapshot.avitoUserId!==this.avitoUserId)asError({status:403,code:'account_scope_mismatch',retryable:false,body:null});
+    const assertRevision=()=>{if(this.transport.snapshotRevision!==revision)throw Object.assign(Error('avito_snapshot_changed_during_capture'),{code:'avito_snapshot_changed_during_capture',retryable:true});};
+    const properties=await this.discoverProperties(true);
+    const byItem=new Map<string,ChannelLiveExternalBooking[]>();
+    for(const item of properties){
+      if(byItem.has(item.externalObjectId))continue;
+      const response=await this.readCall(`/realty/v1/accounts/${this.avitoUserId}/items/${item.externalObjectId}/bookings`,{date_start:this.window.dateStart,date_end:this.window.dateEnd,with_unpaid:this.window.withUnpaid!==false},true,revision);
+      const rows=(response.body as {bookings?:AvitoOfficialBooking[]}).bookings;
+      if(!Array.isArray(rows))throw Error('avito_bookings_payload_invalid');
+      byItem.set(item.externalObjectId,this.mapBookingRows(item.externalObjectId,rows,false));
+    }
+    assertRevision();
+    const known=new Set(properties.map(p=>p.externalObjectId));
+    return {properties,bookings:[...byItem.values()].flat(),calendar:this.calendarFromCapture(properties,byItem,snapshot),pricing:this.pricingFromCapture(snapshot).filter(row=>known.has(row.externalObjectId))};
+  }
+
+  private calendarFromCapture(items: ChannelLiveExternalProperty[], byItem: Map<string, ChannelLiveExternalBooking[]>,snapshot:SimulatedAvitoAccountState): ChannelLiveCalendarDay[] {
     const days: ChannelLiveCalendarDay[] = [];
     for (const item of items) {
-      const bookings = this.readItemBookings(item.externalObjectId, false);
+      const bookings = byItem.get(item.externalObjectId) ?? [];
       const occupancy = new Set<string>(occupancyBlockedDates(snapshot.occupancyByItemId[item.externalObjectId]));
       for (const booking of bookings) {
         if (booking.status === 'cancelled' || booking.status === 'unknown') continue;
@@ -237,10 +312,10 @@ export class AvitoOfflineLiveCoreAdapter implements ChannelManagerLiveCoreAdapte
       const yearAheadUntil = intervalState?.yearAheadUntil ?? avitoYearAheadEnd(yearAheadFrom);
       const yearAheadDates = avitoExclusiveEndDays(yearAheadFrom, yearAheadUntil);
       const dates = intervalState?.yearAheadClose
-        ? yearAheadDates
+        ? [...new Set([...yearAheadDates, ...occupancy, ...open])].sort()
         : [...new Set([...occupancy, ...open, ...windowDates.filter((date) => occupancy.has(date))])].sort();
       for (const date of dates) {
-        const blocked = occupancy.has(date) || (intervalState?.yearAheadClose === true && !open.has(date));
+        const blocked = occupancy.has(date) || (intervalState?.yearAheadClose === true && date >= yearAheadFrom && date < yearAheadUntil && !open.has(date));
         days.push({
           externalObjectId: item.externalObjectId,
           date,
@@ -252,7 +327,10 @@ export class AvitoOfflineLiveCoreAdapter implements ChannelManagerLiveCoreAdapte
   }
 
   async fetchPricingSnapshot(): Promise<ChannelLiveCalendarDay[]> {
-    const snapshot = this.transport.snapshot();
+    return (await this.captureRead()).pricing;
+  }
+
+  private pricingFromCapture(snapshot:SimulatedAvitoAccountState):ChannelLiveCalendarDay[]{
     const days: ChannelLiveCalendarDay[] = [];
     for (const [itemId, periods] of Object.entries(snapshot.pricesByItemId)) {
       const minStay = snapshot.baseByItemId[itemId]?.minimal_duration ?? null;
@@ -271,11 +349,14 @@ export class AvitoOfflineLiveCoreAdapter implements ChannelManagerLiveCoreAdapte
     return days;
   }
 
-  async loadInitialSnapshot(): Promise<ChannelLiveInitialSnapshot> {
-    const properties = await this.listExternalProperties();
-    const bookings = properties.flatMap(item => this.readItemBookings(item.externalObjectId, false));
-    const calendar = await this.fetchCalendarSnapshot();
-    const pricing = await this.fetchPricingSnapshot();
+  async loadInitialSnapshot():Promise<ChannelLiveInitialSnapshot>{
+    if(this.initialInFlight)return structuredClone(await this.initialInFlight);
+    const run=this.captureInitialSnapshot();this.initialInFlight=run;
+    try{return structuredClone(await run);}finally{if(this.initialInFlight===run)this.initialInFlight=null;}
+  }
+
+  private async captureInitialSnapshot(): Promise<ChannelLiveInitialSnapshot> {
+    const {properties,bookings,calendar,pricing}=await this.captureRead();
     const checkpoint = await this.history.initial({ bookings, calendar, pricing });
     return {
       properties,
@@ -294,11 +375,10 @@ export class AvitoOfflineLiveCoreAdapter implements ChannelManagerLiveCoreAdapte
     this.incrementalBusy = true;
     try {
       const page = await this.history.page(input, async previous => {
-        const calendar = await this.fetchCalendarSnapshot();
-        const pricing = await this.fetchPricingSnapshot();
-        const items = await this.listExternalProperties();
+        const capture=await this.captureRead();
+        const {calendar,pricing}=capture;
         const previousByKey = new Map(previous.map(row => [JSON.stringify([row.externalObjectId, row.externalBookingId]), row.status]));
-        const bookings = items.flatMap(item => this.readItemBookings(item.externalObjectId, false)).map(row => ({
+        const bookings = capture.bookings.map(row => ({
           ...row,
           changeKind: this.classifyBookingChange(previousByKey.get(JSON.stringify([row.externalObjectId, row.externalBookingId])), row.status),
         }));
@@ -332,7 +412,8 @@ export class AvitoOfflineLiveCoreAdapter implements ChannelManagerLiveCoreAdapte
   }
 
   mapListing(itemId: number | string, propertyId: string): void {
-    this.listingMap[String(itemId)] = propertyId;
+    // History is keyed to the immutable mapping. Reconstruct the adapter for a new mapping.
+    if(this.listingMap[String(itemId)]!==propertyId)throw Object.assign(new Error('listing_mapping_immutable'),{code:'listing_mapping_immutable'});
   }
 
   matchedPropertyId(itemId: string): string | null {
@@ -458,12 +539,16 @@ export class AvitoOfflineLiveCoreAdapter implements ChannelManagerLiveCoreAdapte
   }
 
   private readItemBookings(itemId: string, remember = true): ChannelLiveExternalBooking[] {
-    const rows = this.readOfficialBookings(Number(itemId), this.window.withUnpaid !== false);
-    return rows.map((booking) => {
+    return this.mapBookingRows(itemId,this.readOfficialBookings(Number(itemId),this.window.withUnpaid!==false),remember);
+  }
+
+  private mapBookingRows(itemId:string,rows:AvitoOfficialBooking[],remember:boolean):ChannelLiveExternalBooking[]{
+    return rows.map((booking)=>{
       const status = this.normalizeBookingStatus(booking.status);
-      const previous = this.previousById.get(String(booking.avito_booking_id)) ?? null;
+      const key=JSON.stringify([itemId,String(booking.avito_booking_id)]);
+      const previous = this.previousById.get(key) ?? null;
       const changeKind = this.classifyBookingChange(previous, status);
-      if (remember) this.previousById.set(String(booking.avito_booking_id), status);
+      if (remember) this.previousById.set(key, status);
       return {
         externalBookingId: String(booking.avito_booking_id),
         externalObjectId: itemId,
@@ -485,6 +570,11 @@ export class AvitoOfflineLiveCoreAdapter implements ChannelManagerLiveCoreAdapte
     query?: Record<string, string | number | boolean | undefined>,
     body?: unknown,
   ) {
+    if(this.readQuota)throw Error('avito_durable_quota_requires_async_read');
+    return this.dispatch(method,path,query,body);
+  }
+
+  private dispatch(method:'GET'|'POST',path:string,query?:Record<string,string|number|boolean|undefined>,body?:unknown){
     const response = this.transport.request({
       method,
       path,
@@ -506,7 +596,14 @@ export function createAvitoOfflineLiveCoreAdapter(input?: Partial<ConstructorPar
     window: input?.window,
     transport: input?.transport,
     seed: input?.seed,
+    historyDirectory: input?.historyDirectory,
+    readQuota:input?.readQuota,
   });
+}
+
+/** Explicit server-managed mode. Does not enable real provider calls. */
+export function createServerManagedAvitoOfflineAdapter(input:Omit<ConstructorParameters<typeof AvitoOfflineLiveCoreAdapter>[0],'readQuota'>){
+ return new AvitoOfflineLiveCoreAdapter({...input,readQuota:createPostgresAvitoAccountReadQuota()});
 }
 
 export function isAvitoRetryableError(error: unknown): error is AvitoRetryableError {

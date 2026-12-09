@@ -66,3 +66,17 @@ describe('CM-03 independent source comparison',()=>{
    expect(simulatedWriter(state)).toBe('external');
  });
 });
+
+it('rejects duplicate calendar and pricing observations before writer handoff',()=>{
+ const obs=sources.map(s=>observation(s));const first=obs[0].snapshot;
+ first.calendar.push({...first.calendar[0],availabilityStatus:'blocked'});
+ first.pricing.push({...first.pricing[0],priceAmount:7000});
+ const c=comparison(obs);expect(c.blockers).toContain('duplicate_calendar:avito:'+date);expect(c.blockers).toContain('duplicate_rate:avito:'+date);
+ expect(c.days[0].availability).toBe('unknown');expect(c.days[0].rates.avito).toBeNull();
+ expect(()=>transitionWriter(beginWriterHandoff(accountId,propertySetupId),0,{kind:'accept',comparison:c,ownerApproved:true})).toThrow('reconciliation_required');
+});
+
+it('blocks handoff when a booking masks unknown calendar evidence',()=>{
+ const c=comparison([observation('avito','unknown',5000,true),observation('sutochno','blocked'),observation('yandex_travel','blocked')]);
+ expect(c.blockers).toContain('unknown_availability:avito:'+date);
+});

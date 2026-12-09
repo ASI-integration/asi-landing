@@ -120,8 +120,29 @@ export async function getSessionStatus(chatId: number): Promise<SessionStatus> {
 export async function transitionSessionStatus(
   chatId: number,
   newStatus: SessionStatus,
-  opts?: { paymentExpiresAt?: Date },
+  opts?: { paymentExpiresAt?: Date; paymentId?: string },
 ): Promise<void> {
+  if(newStatus===SessionStatus.PaymentPending&&process.env.TELEGRAM_DRY_RUN!=='1'){
+    if(!opts?.paymentId)throw new Error('payment_attempt_binding_required');
+    const read=()=>supabase.from('tg_conversation_sessions').select('status,status_updated_at,payment_attempt_id').eq('chat_id',chatId).single();
+    const current=await read();
+    if(current.error||!current.data)throw new Error('payment_session_unavailable');
+    const row=current.data;
+    if(row.status===SessionStatus.PaymentPending&&row.payment_attempt_id===opts.paymentId){
+      sessionStore.set(chatId,{status:newStatus,updatedAt:new Date(),paymentExpiresAt:opts.paymentExpiresAt});
+      return;
+    }
+    if(row.status!==SessionStatus.Active||!row.status_updated_at)throw new Error('payment_session_transition_unavailable');
+    const now=new Date();
+    const updated=await supabase.from('tg_conversation_sessions')
+      .update({status:newStatus,payment_attempt_id:opts.paymentId,status_updated_at:now.toISOString(),updated_at:now.toISOString()})
+      .eq('chat_id',chatId).eq('status',row.status).eq('status_updated_at',row.status_updated_at)
+      .select('status,payment_attempt_id').maybeSingle();
+    if(updated.error||updated.data?.status!==newStatus||updated.data?.payment_attempt_id!==opts.paymentId)
+      throw new Error('payment_session_transition_unverified');
+    sessionStore.set(chatId,{status:newStatus,updatedAt:now,paymentExpiresAt:opts.paymentExpiresAt});
+    return;
+  }
   // Always consult Supabase on cold start — in-memory store is empty per serverless invocation.
   const current = await getSessionStatus(chatId);
 
@@ -169,11 +190,12 @@ export async function transitionSessionStatus(
 export async function persistPaymentSessionStatus(
   chatId: number,
   target: typeof SessionStatus.Paid | typeof SessionStatus.Cancelled,
+  paymentId: string,
 ): Promise<void> {
-  if (!Number.isSafeInteger(chatId)) throw new Error('payment_session_identity_invalid');
-  const read = () => supabase.from('tg_conversation_sessions').select('status').eq('chat_id', chatId).single();
+  if (!Number.isSafeInteger(chatId)||!paymentId) throw new Error('payment_session_identity_invalid');
+  const read = () => supabase.from('tg_conversation_sessions').select('status,payment_attempt_id').eq('chat_id', chatId).eq('payment_attempt_id',paymentId).single();
   const current = await read();
-  if (current.error || !current.data) throw new Error('payment_session_unavailable');
+  if (current.error || !current.data || current.data.payment_attempt_id!==paymentId) throw new Error('payment_session_unavailable');
   const confirmed = (status: unknown) => status === target
     || (target === SessionStatus.Paid && status === SessionStatus.BookingConfirmed);
   let status = current.data.status as SessionStatus;
@@ -184,10 +206,10 @@ export async function persistPaymentSessionStatus(
     const now = new Date().toISOString();
     const update = await supabase.from('tg_conversation_sessions')
       .update({ status: target, status_updated_at: now, updated_at: now })
-      .eq('chat_id', chatId).eq('status', status);
+      .eq('chat_id', chatId).eq('payment_attempt_id',paymentId).eq('status', status);
     if (update.error) throw new Error('payment_session_write_unavailable');
     const persisted = await read();
-    if (persisted.error || !confirmed(persisted.data?.status)) throw new Error('payment_session_transition_unverified');
+    if (persisted.error || persisted.data?.payment_attempt_id!==paymentId || !confirmed(persisted.data?.status)) throw new Error('payment_session_transition_unverified');
     status = persisted.data!.status as SessionStatus;
   }
   sessionStore.set(chatId, { status, updatedAt: new Date() });

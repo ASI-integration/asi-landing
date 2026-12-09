@@ -82,9 +82,9 @@ const META_VOICE_RESPONSE_MODES = new Set(['telegram_meta_voice_reply']);
 
 const MONEY_INTENT = 'money_sensitive';
 
-const COPYABLE_LABEL_PATTERN = /(?:\b(?:password|passcode|pin|ssid)\b|\b(?:door|access)\s+code\b|\b(?:address|phone(?:\s+number)?)\s*:|парол(?:ь|я|ем|и)?|пин(?:-?код)?|код\s+(?:доступа|двери|домофона|замка)|(?:адрес|телефон)\s*:)/iu;
+const COPYABLE_LABEL_PATTERN = /(?:\b(?:password|passcode|pin|ssid)\b|\b(?:(?:door|access|entry|lock|gate)\s+code|code\s+(?:for|to|of)\s+(?:the\s+)?(?:door|entry|lock|gate))\b|\b(?:address|phone(?:\s+number)?)\s*:|парол(?:ь|я|ем|и)?|пин(?:-?код)?|код\s+(?:(?:от|для|к)\s+)?(?:доступа|двери|домофона|замка|ворот|калитки)|(?:адрес|телефон)\s*:)/iu;
 // Credentials are never spoken, even in an urgent or explicitly voice-first turn.
-const PRIVATE_CREDENTIAL_PATTERN = /(?:\b(?:password|passcode|pin|ssid)\b|\b(?:door|access)\s+code\b|парол(?:ь|я|ем|и)?|пин(?:-?код)?|код\s+(?:доступа|двери|домофона|замка)|сеть\s*:)/iu;
+const PRIVATE_CREDENTIAL_PATTERN = /(?:\b(?:password|passcode|pin|ssid)\b|\b(?:(?:door|access|entry|lock|gate)\s+code|code\s+(?:for|to|of)\s+(?:the\s+)?(?:door|entry|lock|gate))\b|парол(?:ь|я|ем|и)?|пин(?:-?код)?|код\s+(?:(?:от|для|к)\s+)?(?:доступа|двери|домофона|замка|ворот|калитки)|сеть\s*:)/iu;
 const BOOKING_COPYABLE_VALUE_PATTERN = /(?:\b(?:booking|reservation)\s+(?:reference|number)\s*(?::|#|=|\bis\b)\s*[A-Z0-9][A-Z0-9._/-]{3,}\b|номер\s+бронирования\s*(?::|№|#|=)\s*[A-ZА-Я0-9][A-ZА-Я0-9._/-]{3,}\b)/iu;
 const WIFI_COPYABLE_PATTERN = /(?:\bwi[-\s]?fi\b|вай[-\s]?фай).{0,80}(?:\bssid\b|сеть\s*:|network\s*:|парол|password)/iu;
 const URL_OR_EMAIL_PATTERN = /(?:https?:\/\/|www\.)\S+|[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/i;

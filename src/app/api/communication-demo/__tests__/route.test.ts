@@ -14,7 +14,34 @@ describe('public communication demo — real rules, no tenant data or provider c
  it('does not send an actual escalation',async()=>{const r=await POST(request({text:'Срочно, код не работает, я на улице и не могу попасть',lang:'ru'}));expect(await r.json()).toMatchObject({action:'escalate',reply:expect.stringContaining('никому не отправляются')});expect(fetch).not.toHaveBeenCalled();});
  it('rejects tenant and guest identity fields',async()=>{expect((await POST(request({text:'пароль',lang:'ru',accountId:'other'}))).status).toBe(400);expect(fetch).not.toHaveBeenCalled();});
  it('caps an opaque server session at eight messages',async()=>{let r=await POST(request({text:'hello',lang:'en'}));const cookie=r.headers.get('set-cookie')!.split(';')[0];for(let i=0;i<7;i++){r=await POST(request({text:'hello',lang:'en'},cookie));expect(r.status).toBe(200);}expect((await POST(request({text:'hello',lang:'en'},cookie))).status).toBe(429);});
- it('expires the session after eight minutes',async()=>{vi.useFakeTimers();const r=await POST(request({text:'hello',lang:'en'}));const cookie=r.headers.get('set-cookie')!.split(';')[0];vi.setSystemTime(Date.now()+480001);expect((await POST(request({text:'hello',lang:'en'},cookie))).status).toBe(429);});
+ it('expires the session after eight minutes, clears the expired cookie, and permits a fresh window only on a new request',async()=>{
+   vi.useFakeTimers();
+   const r=await POST(request({text:'hello',lang:'en'}));
+   expect(r.headers.get('set-cookie')).toContain('Max-Age=480');
+   expect(await r.json()).toMatchObject({remaining:7,retryAfterMs:480000});
+   const cookie=r.headers.get('set-cookie')!.split(';')[0];
+   vi.setSystemTime(Date.now()+480001);
+   const expired=await POST(request({text:'hello',lang:'en'},cookie));
+   expect(expired.status).toBe(429);
+   expect(await expired.json()).toMatchObject({error:'demo_session_expired',retryAfterMs:0});
+   expect(expired.headers.get('set-cookie')).toContain('Max-Age=0');
+   const fresh=await POST(request({text:'hello',lang:'en'}));
+   expect(fresh.status).toBe(200);
+   expect(await fresh.json()).toMatchObject({remaining:7,retryAfterMs:480000});
+   expect(fetch).not.toHaveBeenCalled();
+ });
+ it('returns the original window reset duration without extending the exhausted quota',async()=>{
+   vi.useFakeTimers();
+   let r=await POST(request({text:'hello',lang:'en'}));
+   const cookie=r.headers.get('set-cookie')!.split(';')[0];
+   vi.setSystemTime(Date.now()+60000);
+   for(let i=0;i<7;i++)r=await POST(request({text:'hello',lang:'en'},cookie));
+   expect(await r.json()).toMatchObject({remaining:0,retryAfterMs:420000});
+   const blocked=await POST(request({text:'hello',lang:'en'},cookie));
+   expect(blocked.status).toBe(429);
+   expect(await blocked.json()).toMatchObject({error:'demo_limit',retryAfterMs:420000});
+   expect(fetch).not.toHaveBeenCalled();
+ });
 });
 
 describe('public voice demo opt-in',()=>{

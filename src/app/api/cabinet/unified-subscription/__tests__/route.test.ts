@@ -39,7 +39,7 @@ describe('LAUNCH-01 owner unified order API',()=>{
  it('prepares exact selected portfolio from server tariff without payment',async()=>{
    const r=await post({propertyIds:[a,b]});expect(r.status).toBe(200);
    expect(await r.json()).toMatchObject({status:'pending',paymentEnabled:false,orderId:'order-local'});
-   expect(f.rpc).toHaveBeenCalledWith('ru_asi_prepare_unified_order',{p_account_id:f.account,p_property_ids:[a,b],p_amount_minor:123456,p_period_days:30});
+   expect(f.rpc).toHaveBeenCalledWith('ru_asi_prepare_unified_order',{p_account_id:f.account,p_property_ids:[a,b],p_amount_minor:123456,p_period_days:30,p_merchant_ref:null});
  });
  it('denies foreign, stopped, invalid report and duplicate properties',async()=>{
    expect((await post({propertyIds:[foreign]})).status).toBe(409);

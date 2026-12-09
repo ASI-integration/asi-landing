@@ -45,12 +45,18 @@ export async function POST(req: Request) {
   const provided = req.headers.get('cookie')?.split(';').map(s=>s.trim()).find(s=>s.startsWith(COOKIE+'='))?.slice(COOKIE.length+1);
   let id = provided;
   let session = id ? sessions.get(id) : undefined;
-  if (provided && !session) return result({ok:false,error:'demo_session_expired'},429);
+  if (provided && !session) {
+    // The old cookie no longer identifies an active quota window. Clear it,
+    // but do not admit this request; the next request must obtain a fresh session.
+    const response=result({ok:false,error:'demo_session_expired',retryAfterMs:0},429);
+    response.cookies.set(COOKIE,'',{httpOnly:true,secure:process.env.NODE_ENV==='production',sameSite:'strict',path:'/api/communication-demo',maxAge:0});
+    return response;
+  }
   if (!session) {
     if (sessions.size >= MAX_SESSIONS) return result({ok:false,error:'demo_busy'},429);
     id=randomUUID(); session={expires:now+TTL,count:0}; sessions.set(id,session);
   }
-  if (session.count >= 8) return result({ok:false,error:'demo_limit'},429);
+  if (session.count >= 8) return result({ok:false,error:'demo_limit',retryAfterMs:Math.max(0,session.expires-Date.now())},429);
   if(isVoice&&publicVoiceBusy)return result({ok:false,error:'voice_demo_limit'},429);
   session.count++;
   let reservedVoice=false;
@@ -62,16 +68,16 @@ export async function POST(req: Request) {
       if (!stt?.text) return result({ok:false,error:'stt_unavailable'},503);
       const detected=resolveSupportedProductLanguage({text:stt.text,language:stt.language,unsupportedLanguage:stt.unsupportedLanguage});
       if(!detected){
-        const response=result({ok:true,reply:UNSUPPORTED_GUEST_LANGUAGE_REPLY,action:'needs_context',remaining:8-session.count,transcript:stt.text});
-        if(!provided)response.cookies.set(COOKIE,id!,{httpOnly:true,secure:process.env.NODE_ENV==='production',sameSite:'strict',path:'/api/communication-demo',maxAge:86400});
+        const response=result({ok:true,reply:UNSUPPORTED_GUEST_LANGUAGE_REPLY,action:'needs_context',remaining:8-session.count,retryAfterMs:Math.max(0,session.expires-Date.now()),transcript:stt.text});
+        if(!provided)response.cookies.set(COOKIE,id!,{httpOnly:true,secure:process.env.NODE_ENV==='production',sameSite:'strict',path:'/api/communication-demo',maxAge:Math.max(0,Math.ceil((session.expires-Date.now())/1000))});
         return response;
       }
       input={text:stt.text,lang:detected};
     }
     if(!input)return result({ok:false,error:'invalid_input'},400);
     if(!input.lang){
-      const response=result({ok:true,reply:UNSUPPORTED_GUEST_LANGUAGE_REPLY,action:'needs_context',remaining:8-session.count});
-      if(!provided)response.cookies.set(COOKIE,id!,{httpOnly:true,secure:process.env.NODE_ENV==='production',sameSite:'strict',path:'/api/communication-demo',maxAge:86400});
+      const response=result({ok:true,reply:UNSUPPORTED_GUEST_LANGUAGE_REPLY,action:'needs_context',remaining:8-session.count,retryAfterMs:Math.max(0,session.expires-Date.now())});
+      if(!provided)response.cookies.set(COOKIE,id!,{httpOnly:true,secure:process.env.NODE_ENV==='production',sameSite:'strict',path:'/api/communication-demo',maxAge:Math.max(0,Math.ceil((session.expires-Date.now())/1000))});
       return response;
     }
     const candidate=decideCommunicationAutopilotResponse({ channel:'telegram', messageText:input.text, context:{
@@ -86,8 +92,8 @@ export async function POST(req: Request) {
       : decision.action==='escalate'
         ? (input.lang==='ru'?'В рабочем режиме этот запрос требует участия оператора. В демо сообщения никому не отправляются.':'In the live product, this request requires an operator. The demo sends no messages.')
         : (input.lang==='ru'?'Для точного ответа нужны дополнительные сведения об объекте или брони. В демо не вводите личные данные.':'An exact answer requires additional property or booking information. Do not enter personal data in the demo.');
-    const response=result({ok:true,reply,action:decision.action,remaining:8-session.count,...(isVoice?{transcript:input.text}:{})});
-    if (!provided) response.cookies.set(COOKIE,id!,{httpOnly:true,secure:process.env.NODE_ENV==='production',sameSite:'strict',path:'/api/communication-demo',maxAge:86400});
+    const response=result({ok:true,reply,action:decision.action,remaining:8-session.count,retryAfterMs:Math.max(0,session.expires-Date.now()),...(isVoice?{transcript:input.text}:{})});
+    if (!provided) response.cookies.set(COOKIE,id!,{httpOnly:true,secure:process.env.NODE_ENV==='production',sameSite:'strict',path:'/api/communication-demo',maxAge:Math.max(0,Math.ceil((session.expires-Date.now())/1000))});
     return response;
   } catch { return result({ok:false,error:'demo_unavailable'},503); } finally {if(reservedVoice)publicVoiceBusy=false;}
 }

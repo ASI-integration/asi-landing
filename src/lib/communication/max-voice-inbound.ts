@@ -142,17 +142,18 @@ async function sendSttFallback(payload: MaxWebhookPayload): Promise<MaxVoiceInbo
     const envelope = await maxEnvelopeForVoice(payload, '[voice]');
     const target = String(envelope.chatId ?? envelope.externalUserId ?? '').trim();
     if (target) {
-      await new MaxAdapter().sendMessage(target, STT_FALLBACK_RU, {
+      const sent = await new MaxAdapter().sendMessage(target, STT_FALLBACK_RU, {
         chat_id: envelope.metadata?.chat_id,
         user_id: envelope.metadata?.user_id,
         max_chat_id: envelope.metadata?.chat_id,
         max_user_id: envelope.metadata?.user_id,
       });
+      if (sent) return { outcome: 'voice_fallback_sent', reason: 'stt_failed' };
     }
   } catch {
-    // Best-effort text fallback only.
+    // Includes the mandatory transport-level NO_SEND interlock.
   }
-  return { outcome: 'voice_fallback_sent', reason: 'stt_failed' };
+  return { outcome: 'ignored', reason: 'voice_fallback_not_sent' };
 }
 
 export async function processMaxVoiceUpdate(payload: MaxWebhookPayload, scope: VerifiedInboundScope): Promise<MaxVoiceInboundResult> {

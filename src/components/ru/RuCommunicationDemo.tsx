@@ -1,11 +1,24 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 export function RuCommunicationDemo({voiceEnabled=false}:{voiceEnabled?:boolean}) {
   const [text,setText]=useState('');
   const [messages,setMessages]=useState<Array<{question:string;answer:string}>>([]);
   const [remaining,setRemaining]=useState(8);
+  const [resetAt,setResetAt]=useState<number|null>(null);
+  useEffect(()=>{
+    if(remaining>0||resetAt===null)return;
+    const timer=setTimeout(()=>{setRemaining(8);setResetAt(null);setError('');},Math.max(0,resetAt-Date.now()));
+    return ()=>clearTimeout(timer);
+  },[remaining,resetAt]);
+  function updateQuota(next:unknown,retryAfter:unknown){
+    if(typeof next!=='number'||!Number.isInteger(next)||next<0||next>8)return;
+    setRemaining(next);
+    // The server supplies a relative duration, not a client-trusted quota.
+    // A missing hint permits a conservative server-checked retry after 8 min.
+    setResetAt(next===0?Date.now()+(typeof retryAfter==='number'&&Number.isFinite(retryAfter)?Math.min(480000,Math.max(0,retryAfter)):480000):null);
+  }
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
   const pending=useRef(false);
@@ -19,10 +32,11 @@ export function RuCommunicationDemo({voiceEnabled=false}:{voiceEnabled?:boolean}
       const response=await fetch('/api/communication-demo',{method:'POST',headers:{'Content-Type':file?'application/octet-stream':'application/json'},body:file??JSON.stringify({text:question,lang:'ru'})});
       const data=await response.json();
       if(!response.ok||data.ok!==true||typeof data.reply!=='string'){
-        if(response.status===429)setRemaining(0);
+        if(response.status===429&&data.error==='demo_limit')updateQuota(0,data.retryAfterMs);
+        else if(response.status===429&&data.error==='demo_session_expired')updateQuota(8,null);
         throw new Error('demo_unavailable');
       }
-      setMessages(previous=>[...previous,{question:file?String(data.transcript??'Голосовое сообщение'):question,answer:data.reply}]);setText('');setRemaining(data.remaining);
+      setMessages(previous=>[...previous,{question:file?String(data.transcript??'Голосовое сообщение'):question,answer:data.reply}]);setText('');updateQuota(data.remaining,data.retryAfterMs);
     } catch {setError('Демо недоступно или лимит сообщений исчерпан.');}
     finally {pending.current=false;setBusy(false);}
   }

@@ -283,8 +283,8 @@ export async function serializeSaluteSpeechWire(input:PreparedPaidAttempt){
 }
 
 /** Product-only allowlist. The shared codecs enforce exact payload and units. */
-export function prepareProductVoiceWire(a: PreparedPaidAttempt) {
-  if (a.purpose !== 'public_onboarding') return bad();
+export function prepareProductVoiceWire(a: PreparedPaidAttempt, purpose:'public_onboarding'|'regular'='public_onboarding') {
+  if (a.purpose !== purpose || !['public_onboarding','regular'].includes(purpose)) return bad();
   if (a.provider === 'cloudru' && a.operation === 'tts') {
     const plan = prepareSaluteSpeechAttempt(a);
     if (plan.voiceId !== SALUTESPEECH_VOICES.Elena) return bad();

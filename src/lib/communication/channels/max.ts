@@ -6,6 +6,7 @@
  */
 
 import { createHash } from 'node:crypto';
+import { guardExternalEffect } from '@/lib/safety/no-external-effects';
 import { ChannelAdapter } from './base';
 import { CommunicationChannel, InboundMessageEnvelope } from '../types';
 import type { VoiceResponseDecision } from '../voice-response-policy';
@@ -143,6 +144,7 @@ export class MaxAdapter implements ChannelAdapter {
   }
 
   async sendMessage(to: string, content: string, metadata?: Record<string, unknown>): Promise<boolean> {
+    guardExternalEffect('max.sendMessage');
     const token = getMaxBotToken();
     if (!token) {
       console.error('[MaxAdapter] MAX_BOT_TOKEN is not configured');

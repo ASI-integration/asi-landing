@@ -187,6 +187,37 @@ describe('Avito official offline Live Core adapter', () => {
     await expect(avito.writeAvailability()).rejects.toMatchObject({ code: CHANNEL_MANAGER_WRITES_DISABLED_CODE });
   });
 
+  it('reopens the simulated rate window without resetting the lifetime counter', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-09T12:00:00Z'));
+      const transport = new SimulatedAvitoTransport({asiAccountId:ACCOUNT,avitoUserId:USER,maxCallsPerWindow:1});
+      const req={method:'GET' as const,path:'/core/v1/items',asiAccountId:ACCOUNT,avitoUserId:USER};
+      expect(transport.request(req).status).toBe(200);
+      vi.advanceTimersByTime(600);
+      expect(transport.request(req)).toMatchObject({status:429,retryAfterMs:400});
+      vi.advanceTimersByTime(400);
+      expect(transport.request(req).status).toBe(200);
+      expect(transport.simulatedCallCount).toBe(3);
+    } finally {vi.useRealTimers();}
+  });
+  it('preserves disjoint and partially updated rate dates', async () => {
+    const avito=adapter();
+    avito.simulatePriceWrite(ITEM,{prices:[{date_from:'2026-12-20',date_to:'2026-12-22',night_price:5000,minimal_duration:2}]});
+    avito.simulatePriceWrite(ITEM,{prices:[{date_from:'2026-12-21',date_to:'2026-12-21',night_price:6000}]});
+    const days=await avito.fetchPricingSnapshot();
+    expect(days.filter(x=>x.externalObjectId===String(ITEM)).map(x=>[x.date,x.priceAmount,x.minStay])).toEqual([
+      ['2026-12-20',5000,2],['2026-12-21',6000,2],['2026-12-22',5000,2],
+    ]);
+  });
+  it('retains explicit occupied nights outside the simulated year-ahead closure', async () => {
+    const avito=adapter();
+    avito.simulateOccupiedNightsWrite(ITEM,['2028-01-03'],{source:'asi'});
+    avito.simulateIntervalWrite(ITEM,{intervals:[{date_start:'2026-12-22',date_end:'2026-12-23',open:1}],source:'asi'},{confirmYearAheadClose:true});
+    const days=await avito.fetchCalendarSnapshot();
+    expect(days).toContainEqual(expect.objectContaining({externalObjectId:String(ITEM),date:'2028-01-03',availabilityStatus:'blocked'}));
+  });
+
   it('maps official STR money fields and treats safe_deposit.tax as Avito commission on prepayment', () => {
     const facts = adapter().collectFinanceFacts([seedBooking('active')]);
     expect(facts[0]).toEqual(expect.objectContaining({
@@ -337,4 +368,82 @@ describe('Avito snapshot pagination',()=>{
       expect(rates.pricing.some(row => row.priceAmount === 5500)).toBe(true);
     } finally { rmSync(directory, { recursive: true, force: true }); }
   });
+});
+
+it('rejects a lifecycle bound to a different circuit before fetching avito',async()=>{
+ const a=adapter();const spy=vi.spyOn(a,'listExternalProperties');
+ const first=new AsiLiveCoreOfflineCircuit({accountId:ACCOUNT,propertyId:PROPERTY});
+ const other=new AsiLiveCoreOfflineCircuit({accountId:OTHER,propertyId:PROPERTY});
+ await expect(ingestAvitoSnapshotIntoCircuit({adapter:a,circuit:first,lifecycle:new AsiChannelLifecycleIntegration({circuit:other})})).rejects.toMatchObject({code:'account_scope_mismatch'});
+ expect(spy).not.toHaveBeenCalled();expect(other.getBookings()).toEqual([]);
+});
+
+it('denies pricing reads on a foreign injected transport',async()=>{
+ const foreign=new SimulatedAvitoTransport({asiAccountId:OTHER,avitoUserId:USER});
+ const a=new AvitoOfflineLiveCoreAdapter({asiAccountId:ACCOUNT,avitoUserId:USER,transport:foreign});
+ await expect(a.readRates()).rejects.toMatchObject({code:'account_scope_mismatch'});
+});
+it('allows an identical mapping but rejects remapping with a stable domain error',()=>{
+ const a=adapter();expect(()=>a.mapListing(ITEM,PROPERTY)).not.toThrow();
+ expect(()=>a.mapListing(ITEM,'other')).toThrow('listing_mapping_immutable');
+});
+
+it('captures each unique Avito listing once in a 20-listing initial snapshot',async()=>{
+ const items=Array.from({length:20},(_,i)=>({id:ITEM+i,title:'fixture',status:'active'}));
+ const a=new AvitoOfflineLiveCoreAdapter({asiAccountId:ACCOUNT,avitoUserId:USER,seed:{items:[...items,items[0]]}});
+ const snapshot=await a.loadInitialSnapshot();
+ expect(snapshot.properties).toHaveLength(20);expect(a.simulatedCallCount).toBe(21);
+});
+
+it('coalesces concurrent initial captures and batches 45 unique listings',async()=>{
+ const items=Array.from({length:45},(_,i)=>({id:ITEM+i,title:'fixture',status:'active'}));
+ const a=new AvitoOfflineLiveCoreAdapter({asiAccountId:ACCOUNT,avitoUserId:USER,seed:{items:[...items,items[0]]}});
+ const [first,second]=await Promise.all([a.loadInitialSnapshot(),a.loadInitialSnapshot()]);
+ expect(first.properties).toHaveLength(45);expect(second).toEqual(first);
+ expect(a.simulatedCallCount).toBe(46);
+ first.properties.length=0;expect(second.properties).toHaveLength(45);
+},10000);
+
+it('coalesces overlapping initial, incremental, booking, calendar and price reads',async()=>{
+ const items=Array.from({length:45},(_,i)=>({id:ITEM+i,title:'fixture',status:'active'}));
+ const a=new AvitoOfflineLiveCoreAdapter({asiAccountId:ACCOUNT,avitoUserId:USER,seed:{items:[...items,items[0]]}});
+ const [initial,bookings,calendar,pricing,delta]=await Promise.all([a.loadInitialSnapshot(),a.readBookings(),a.readCalendar(),a.readRates(),a.loadIncrementalBatch({cursor:null})]);
+ expect(initial.properties).toHaveLength(45);expect(bookings).toEqual(initial.bookings);expect(calendar).toEqual(initial.calendar);expect(pricing).toEqual(initial.pricing);expect(delta.bookings).toEqual(initial.bookings);
+ expect(a.simulatedCallCount).toBe(46);
+},10000);
+
+it('honors an already consumed low quota and fails a mixed-time capture before publication',async()=>{
+ const items=[{id:ITEM,title:'fixture',status:'active'},{id:ITEM+1,title:'fixture',status:'active'}];
+ const transport=new SimulatedAvitoTransport({asiAccountId:ACCOUNT,avitoUserId:USER,maxCallsPerWindow:2,seed:{items,bookingsByItemId:{[String(ITEM)]:[seedBooking('active')]}}});
+ const a=new AvitoOfflineLiveCoreAdapter({asiAccountId:ACCOUNT,avitoUserId:USER,transport});
+ await a.listExternalProperties();
+ const capture=a.readBookings();
+ setTimeout(()=>transport.seedBooking(ITEM,seedBooking('canceled')),100);
+ await expect(capture).rejects.toMatchObject({code:'avito_snapshot_changed_during_capture'});
+ expect(transport.getRequestJournal().filter(x=>x.method==='GET').length).toBeLessThan(4);
+ const valid=await a.readBookings();expect(valid[0].status).toBe('cancelled');
+},10000);
+
+it('discovers and queries every unique listing across multiple provider pages',async()=>{
+ const items=Array.from({length:51},(_,i)=>({id:ITEM+i,title:'fixture',status:'active'}));
+ const a=new AvitoOfflineLiveCoreAdapter({asiAccountId:ACCOUNT,avitoUserId:USER,seed:{items:[...items,items[0]]}});
+ const snapshot=await a.loadInitialSnapshot();expect(snapshot.properties).toHaveLength(51);
+ const journal=a.transport.getRequestJournal();expect(journal.filter(x=>x.path==='/core/v1/items').map(x=>x.query?.page)).toEqual([1,2]);
+ expect(journal.filter(x=>x.path.endsWith('/bookings'))).toHaveLength(51);expect(a.simulatedCallCount).toBe(53);
+},10000);
+it('rejects foreign requests before spending the home quota or consuming its injected failure',()=>{
+ const t=new SimulatedAvitoTransport({asiAccountId:ACCOUNT,avitoUserId:USER,maxCallsPerWindow:1});
+ const req={method:'GET' as const,path:'/core/v1/items',asiAccountId:ACCOUNT,avitoUserId:USER};
+ t.forceUpstreamStatus(500);expect(t.request({...req,asiAccountId:OTHER}).status).toBe(403);
+ expect(t.request(req).status).toBe(500);expect(t.request(req).status).toBe(429);
+});
+
+it('takes a durable account slot for every managed read and fails closed on quota errors',async()=>{
+ const take=vi.fn().mockResolvedValue({allowed:true,retryAfterMs:0});
+ const a=new AvitoOfflineLiveCoreAdapter({asiAccountId:ACCOUNT,avitoUserId:USER,seed:{items:[{id:ITEM,title:'fixture'}]},readQuota:{take}});
+ await Promise.all([a.readBookings(),a.readCalendar(),a.readRates()]);
+ expect(take).toHaveBeenCalledTimes(2);expect(take).toHaveBeenNthCalledWith(1,ACCOUNT);expect(a.simulatedCallCount).toBe(2);
+ expect(()=>a.readOfficialBookings(ITEM)).toThrow('avito_durable_quota_requires_async_read');
+ take.mockRejectedValueOnce(Error('quota store unavailable'));
+ await expect(a.listExternalProperties()).rejects.toThrow('quota store unavailable');expect(a.simulatedCallCount).toBe(2);
 });

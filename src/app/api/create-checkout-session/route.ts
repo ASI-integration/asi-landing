@@ -14,6 +14,7 @@ function hostnameFromHeaders(request: NextRequest): string {
 }
 
 export async function POST(request: NextRequest) {
+  if (process.env.NODE_ENV === 'production') return Response.json({ error: 'Stripe is disabled in this release' }, { status: 503 });
   // HOST_VARIANT=ru is the reliable signal when nginx does not forward Host correctly.
   const isRu =
     process.env.HOST_VARIANT === 'ru' || hostnameFromHeaders(request).endsWith('.ru');

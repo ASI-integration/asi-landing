@@ -13,6 +13,8 @@ import {
   findSecretPath,
   initializeChannelManagerConnection,
   listImportedChannelBookings,
+  mutateChannelImportEntitiesForConnection,
+  type ChannelImportEntityTable,
   listChannelImportRuns,
   markChannelManagerAccessReceived,
   type ManualChannelSnapshot,
@@ -1049,17 +1051,20 @@ async function deleteMarkedBookingOpsRecords(bookingOpsIds: string[]): Promise<M
   return { deleted: (data ?? []).length, error: null };
 }
 
-async function deleteHarnessImportedBookings(connectionIds: string[]): Promise<MutationResult> {
-  if (connectionIds.length === 0) return { deleted: 0, error: null };
-  const { data, error } = await supabase
-    .from('booking_channel_imported_bookings')
-    .delete()
-    .in('connection_id', connectionIds)
-    .eq('external_booking_id', LIVE_CORE_ACCEPTANCE_EXTERNAL_BOOKING_ID)
-    .select('id');
-  if (error) return { deleted: 0, error: `booking_channel_imported_bookings: ${error.message}` };
-  return { deleted: (data ?? []).length, error: null };
+async function deleteHarnessImportedEntities(connectionIds:string[],table:ChannelImportEntityTable,all=false):Promise<MutationResult>{
+ let deleted=0;
+ try{
+  for(const connectionId of connectionIds){
+   let query=supabase.from(table).select('id').eq('connection_id',connectionId);
+   if(!all&&table==='booking_channel_imported_bookings')query=query.eq('external_booking_id',LIVE_CORE_ACCEPTANCE_EXTERNAL_BOOKING_ID);
+   const {data,error}=await query;if(error)throw Error(error.message);
+   const values=(data??[]).map(row=>({id:row.id}));
+   deleted+=await mutateChannelImportEntitiesForConnection(connectionId,table,'delete',values);
+  }
+  return {deleted,error:null};
+ }catch(error){return {deleted,error:`${table}: ${error instanceof Error?error.message:'mutation failed'}`};}
 }
+async function deleteHarnessImportedBookings(connectionIds:string[]):Promise<MutationResult>{return deleteHarnessImportedEntities(connectionIds,'booking_channel_imported_bookings');}
 
 /**
  * Reset previous synthetic execution artifacts while preserving marked
@@ -1129,14 +1134,10 @@ export async function resetLiveCoreAcceptanceExecutionArtifacts(input: {
 
   // Clear FK from imported bookings before deleting booking ops (ON DELETE SET NULL, but be explicit).
   if (opsIds.length > 0) {
-    const clearMatch = await supabase
-      .from('booking_channel_imported_bookings')
-      .update({ matched_booking_id: null, match_status: 'unmatched', updated_at: new Date().toISOString() })
-      .in('matched_booking_id', opsIds)
-      .select('id');
-    if (clearMatch.error && !isMissingColumnError(clearMatch.error)) {
-      return { ok: false, stage: 'clear_imported_matches', blocker: clearMatch.error.message };
-    }
+    const clearMatch=await supabase.from('booking_channel_imported_bookings').select('id,connection_id').in('matched_booking_id',opsIds);
+    if(clearMatch.error)return {ok:false,stage:'clear_imported_matches',blocker:clearMatch.error.message};
+    if((clearMatch.data??[]).some(row=>row.connection_id!==input.connectionId))return {ok:false,stage:'clear_imported_matches',blocker:'foreign imported match'};
+    try{await mutateChannelImportEntitiesForConnection(input.connectionId,'booking_channel_imported_bookings','update',(clearMatch.data??[]).map(row=>({id:row.id,matched_booking_id:null,match_status:'unmatched',updated_at:new Date().toISOString()})));}catch(error){return {ok:false,stage:'clear_imported_matches',blocker:String(error)};}
   }
 
   const opsDelete = await deleteMarkedBookingOpsRecords(opsIds);
@@ -2000,6 +2001,11 @@ export async function cleanupLiveCoreAcceptanceHarness(): Promise<LiveCoreAccept
       });
     }
 
+    for(const table of ['booking_channel_imported_bookings','booking_channel_calendar_snapshots','booking_channel_imported_objects'] as const){
+      const removal=await deleteHarnessImportedEntities(connectionIds,table,true);
+      if(removal.error)return cleanupFailure(deleted,table,removal.error,{cascadeScopeVerified:true,ordinaryIdsVerifiedBefore});
+      if(table==='booking_channel_imported_bookings')deleted.importedBookings=removal.deleted;
+    }
     const opsDelete = await deleteMarkedBookingOpsRecords(verifiedOpsIds);
     if (opsDelete.error) {
       return cleanupFailure(deleted, 'booking_ops_records', opsDelete.error, {
@@ -2008,15 +2014,6 @@ export async function cleanupLiveCoreAcceptanceHarness(): Promise<LiveCoreAccept
       });
     }
     deleted.bookingOpsRecords = opsDelete.deleted;
-
-    const importedDelete = await deleteHarnessImportedBookings(connectionIds);
-    if (importedDelete.error) {
-      return cleanupFailure(deleted, 'imported_bookings', importedDelete.error, {
-        cascadeScopeVerified: true,
-        ordinaryIdsVerifiedBefore,
-      });
-    }
-    deleted.importedBookings = importedDelete.deleted;
 
     if (connectionIds.length) {
       const { data, error } = await supabase

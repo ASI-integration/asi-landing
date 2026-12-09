@@ -1,9 +1,10 @@
+import { fetchTelegramDraftStatusesForRecord } from './readiness-server';
 import { guardBookingCommunicationDraft } from '@/lib/communication/booking-knowledge-boundary';
 import { randomUUID } from 'node:crypto';
 import { supabase } from '@/lib/supabase';
 import { getBookingOpsActionTemplateById } from './action-templates';
 import { recordBookingOpsEvent } from './events';
-import { canCreateTelegramDraftForAction, fetchTelegramDraftStatusesForRecord } from './readiness';
+import { canCreateTelegramDraftForAction } from './readiness';
 import { syncBookingOpsTasksForRecordId, getBookingOpsRecord, requireBookingOpsRecordScope } from './repository';
 import {
   BOOKING_OPS_OPERATOR_ACTIONS,

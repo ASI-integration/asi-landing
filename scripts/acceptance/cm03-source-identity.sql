@@ -33,10 +33,10 @@ UPDATE public.booking_channel_manager_connections SET access_status='received' W
 DO $$
 BEGIN
  IF (SELECT count(*) FROM public.booking_channel_manager_connections)<>3 THEN RAISE EXCEPTION 'missing connections'; END IF;
- IF (SELECT source_id FROM public.booking_channel_manager_connections WHERE id='30000000-0000-4000-8000-000000000001')<>'avito' THEN RAISE EXCEPTION 'backfill failed'; END IF;
+ IF (SELECT source_id FROM public.booking_channel_manager_connections WHERE id='30000000-0000-4000-8000-000000000001') IS DISTINCT FROM 'avito' THEN RAISE EXCEPTION 'backfill failed'; END IF;
  IF (SELECT count(*) FROM public.booking_channel_imported_objects)<>3 OR (SELECT count(*) FROM public.booking_channel_imported_bookings)<>3 OR (SELECT count(*) FROM public.booking_channel_calendar_snapshots)<>3 THEN RAISE EXCEPTION 'lost children'; END IF;
  IF (SELECT count(*) FROM public.booking_channel_manager_connections WHERE access_status='received')<>1 THEN RAISE EXCEPTION 'status mixed'; END IF;
- IF (SELECT price_amount FROM public.booking_channel_calendar_snapshots WHERE connection_id='30000000-0000-4000-8000-000000000001')<>5000 THEN RAISE EXCEPTION 'rate mixed'; END IF;
+ IF (SELECT price_amount FROM public.booking_channel_calendar_snapshots WHERE connection_id='30000000-0000-4000-8000-000000000001') IS DISTINCT FROM 5000 THEN RAISE EXCEPTION 'rate mixed'; END IF;
  BEGIN
  INSERT INTO public.booking_channel_manager_connections(property_setup_id,provider,source_id,metadata)
  VALUES ('20000000-0000-4000-8000-000000000001','other','avito','{"cm02SourceId":"avito"}');
@@ -54,19 +54,19 @@ END $$;
 DO $$
 DECLARE p uuid:='20000000-0000-4000-8000-000000000001'; a text:='fixture-account'; d text:=repeat('a',64);
 BEGIN
- IF public.booking_cm_writer_handoff_cas(p,'foreign',-1,'external_only',NULL) THEN RAISE EXCEPTION 'foreign scope admitted'; END IF;
- IF NOT public.booking_cm_writer_handoff_cas(p,a,-1,'external_only',NULL) THEN RAISE EXCEPTION 'init rejected'; END IF;
- IF public.booking_cm_writer_handoff_cas(p,a,-1,'external_only',NULL) THEN RAISE EXCEPTION 'second init'; END IF;
- IF public.booking_cm_writer_handoff_cas(p,a,0,'asi_only',d) THEN RAISE EXCEPTION 'skip freeze'; END IF;
- IF NOT public.booking_cm_writer_handoff_cas(p,a,0,'external_only',d) THEN RAISE EXCEPTION 'accept rejected'; END IF;
- IF public.booking_cm_writer_handoff_cas(p,a,0,'frozen',d) THEN RAISE EXCEPTION 'stale revision accepted'; END IF;
- IF NOT public.booking_cm_writer_handoff_cas(p,a,1,'frozen',d) THEN RAISE EXCEPTION 'freeze rejected'; END IF;
- IF public.booking_cm_writer_handoff_cas(p,a,2,'asi_only',repeat('b',64)) THEN RAISE EXCEPTION 'changed digest admitted'; END IF;
- IF NOT public.booking_cm_writer_handoff_cas(p,a,2,'asi_only',d) THEN RAISE EXCEPTION 'asi transition rejected'; END IF;
- IF public.booking_cm_writer_handoff_cas(p,a,3,'external_only',NULL) THEN RAISE EXCEPTION 'rollback bypass'; END IF;
- IF NOT public.booking_cm_writer_handoff_cas(p,a,3,'rollback_frozen',d) THEN RAISE EXCEPTION 'rollback freeze rejected'; END IF;
- IF NOT public.booking_cm_writer_handoff_cas(p,a,4,'external_only',NULL) THEN RAISE EXCEPTION 'rollback rejected'; END IF;
- IF (SELECT revision FROM public.booking_cm_writer_handoff WHERE property_setup_id=p)<>5 THEN RAISE EXCEPTION 'revision incorrect'; END IF;
+ IF public.booking_cm_writer_handoff_cas(p,'foreign',-1,'external_only',NULL) IS DISTINCT FROM FALSE THEN RAISE EXCEPTION 'foreign scope admitted'; END IF;
+ IF public.booking_cm_writer_handoff_cas(p,a,-1,'external_only',NULL) IS DISTINCT FROM TRUE THEN RAISE EXCEPTION 'init rejected'; END IF;
+ IF public.booking_cm_writer_handoff_cas(p,a,-1,'external_only',NULL) IS DISTINCT FROM FALSE THEN RAISE EXCEPTION 'second init'; END IF;
+ IF public.booking_cm_writer_handoff_cas(p,a,0,'asi_only',d) IS DISTINCT FROM FALSE THEN RAISE EXCEPTION 'skip freeze'; END IF;
+ IF public.booking_cm_writer_handoff_cas(p,a,0,'external_only',d) IS DISTINCT FROM TRUE THEN RAISE EXCEPTION 'accept rejected'; END IF;
+ IF public.booking_cm_writer_handoff_cas(p,a,0,'frozen',d) IS DISTINCT FROM FALSE THEN RAISE EXCEPTION 'stale revision accepted'; END IF;
+ IF public.booking_cm_writer_handoff_cas(p,a,1,'frozen',d) IS DISTINCT FROM TRUE THEN RAISE EXCEPTION 'freeze rejected'; END IF;
+ IF public.booking_cm_writer_handoff_cas(p,a,2,'asi_only',repeat('b',64)) IS DISTINCT FROM FALSE THEN RAISE EXCEPTION 'changed digest admitted'; END IF;
+ IF public.booking_cm_writer_handoff_cas(p,a,2,'asi_only',d) IS DISTINCT FROM TRUE THEN RAISE EXCEPTION 'asi transition rejected'; END IF;
+ IF public.booking_cm_writer_handoff_cas(p,a,3,'external_only',NULL) IS DISTINCT FROM FALSE THEN RAISE EXCEPTION 'rollback bypass'; END IF;
+ IF public.booking_cm_writer_handoff_cas(p,a,3,'rollback_frozen',d) IS DISTINCT FROM TRUE THEN RAISE EXCEPTION 'rollback freeze rejected'; END IF;
+ IF public.booking_cm_writer_handoff_cas(p,a,4,'external_only',NULL) IS DISTINCT FROM TRUE THEN RAISE EXCEPTION 'rollback rejected'; END IF;
+ IF (SELECT revision FROM public.booking_cm_writer_handoff WHERE property_setup_id=p) IS DISTINCT FROM 5 THEN RAISE EXCEPTION 'revision incorrect'; END IF;
 END $$;
 RESET ROLE;
 DO $$ BEGIN

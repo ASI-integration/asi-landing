@@ -26,7 +26,7 @@ function toEvent(
   propertyId: string,
   channel = 'sutochno',
 ): CircuitBookingEvent {
-  const op = booking.changeKind === 'cancelled' ? 'cancelled'
+  const op = booking.status === 'cancelled' || booking.changeKind === 'cancelled' ? 'cancelled'
     : booking.changeKind === 'restored' ? 'restored'
       : booking.changeKind === 'created' ? 'created'
         : 'updated';
@@ -40,6 +40,8 @@ function toEvent(
     changeKind: booking.changeKind,
     guestSafeName: booking.guestSafeName,
     guestContactRef: booking.guestContactRef,
+    externalRevision: booking.externalRevision,
+    contactRevision: booking.contactRevision,
     channel,
   };
 }
@@ -51,7 +53,8 @@ export async function ingestSutochnoSnapshotIntoCircuit(input: {
   ownerMode?: OwnerAuthorityMode;
 }): Promise<SutochnoIngestResult> {
   void input.ownerMode;
-  if (input.adapter.asiAccountId !== input.circuit.accountId) {
+  if (input.adapter.asiAccountId !== input.circuit.accountId ||
+      (input.lifecycle && input.lifecycle.circuit !== input.circuit)) {
     throw Object.assign(
       new Error(
         `Несовпадение аккаунта адаптера (${input.adapter.asiAccountId}) и контура (${input.circuit.accountId}).`,
@@ -62,7 +65,7 @@ export async function ingestSutochnoSnapshotIntoCircuit(input: {
   const properties = await input.adapter.listExternalProperties();
   const unmatchedListings = input.adapter.unmatchedListings(properties).map((item) => item.externalObjectId);
   const bookings = await input.adapter.fetchInitialBookingSnapshot();
-  const accepted: ApplyResult[] = [];
+  const events: CircuitBookingEvent[] = [];
 
   for (const booking of bookings) {
     const propertyId = booking.externalObjectId
@@ -71,12 +74,10 @@ export async function ingestSutochnoSnapshotIntoCircuit(input: {
     if (!propertyId) {
       continue;
     }
-    const event = toEvent(booking, propertyId);
-    const result = input.lifecycle
-      ? input.lifecycle.applyChannelEvent(event)
-      : input.circuit.applyEvent(event);
-    accepted.push(result);
+    if(propertyId!==input.circuit.propertyId)throw Object.assign(Error('snapshot_property_scope_mismatch'),{code:'account_scope_mismatch'});
+    events.push(toEvent(booking, propertyId));
   }
+  const accepted = input.lifecycle ? input.lifecycle.applySnapshotAtomically(events) : input.circuit.applySnapshotAtomically(events);
 
   return {
     accepted,

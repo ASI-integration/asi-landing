@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { supabase } from '@/lib/supabase';
 
-type PaymentsSupabaseClient = Pick<SupabaseClient, 'from'>;
+type PaymentsSupabaseClient = Pick<SupabaseClient, 'from'> & Partial<Pick<SupabaseClient, 'rpc'>>;
 
 let testClient: PaymentsSupabaseClient | null | undefined;
 

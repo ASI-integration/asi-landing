@@ -560,7 +560,7 @@ export async function resolveTelegramGuestBookingObjectContext(params: {
     return unavailableBookingObjectContext('verified_reservation_required');
   }
   const identity = await resolveTelegramGuestIdentityV1({
-    ...(trusted ? { accountId: trusted.accountId } : {}),
+    ...(trusted ? { accountId: trusted.accountId, verifiedReservation:{reservationId:trusted.reservationId!,guestId:trusted.guestId!,propertyId:trusted.propertyId!} } : {}),
     telegram_chat_id: chatId,
     text: params.text,
     phone: params.phone,
@@ -667,6 +667,10 @@ export async function resolveEmailGuestBookingObjectContext(params: {
   // A candidate email/reference match alone cannot authorize an object's data.
   if (!booking?.reservation_id || !booking.object_id) {
     return unavailableBookingObjectContext('verified_email_reservation_required');
+  }
+  if ((trusted.reservationId && booking.reservation_id !== trusted.reservationId) ||
+      (trusted.propertyId && booking.object_id !== trusted.propertyId)) {
+    return unavailableBookingObjectContext('verified_email_scope_conflict');
   }
   const owner = await resolveGuestMemoryAccountId({ propertyId: booking.object_id, db });
   const row = await maybeOne(db.from('tg_guest_reservations').select('id,guest_id,property_id')

@@ -38,7 +38,7 @@ export type Cm02Export = {
   source: Cm02Source;
   providerAccountRef: string;
   objects: {externalObjectId:string; title?:string; city?:string; capacity?:number; status:'active'|'inactive'|'draft'|'blocked'}[];
-  bookings: {externalBookingId:string; externalObjectId:string; checkInDate:string; checkOutDate:string; guestCount?:number; status:'new'|'confirmed'|'modified'|'cancelled'|'restored'}[];
+  bookings: {externalBookingId:string; externalObjectId:string; checkInDate:string; checkOutDate:string; guestCount?:number; guestSafeName?:string; guestContactRef?:string; externalRevision?:number; contactRevision?:number; status:'new'|'confirmed'|'modified'|'cancelled'|'restored'}[];
   calendar: {externalObjectId:string; date:string; availabilityStatus:'available'|'blocked'|'booked'|'unknown'; minStay?:number}[];
   // Explicit RUB minor units, no guessed conversions or rates.
   pricing: {externalObjectId:string; date:string; priceMinor:number; currency:'RUB'; minStay?:number}[];
@@ -159,13 +159,22 @@ export function normalizeCm02Export(config:Cm02ConnectionConfig,raw:unknown):Cha
     return k;
   }
   const bookings=unique(rows(o.bookings,c).map(v=>{
-    const r=plain(v,['externalBookingId','externalObjectId','checkInDate','checkOutDate','guestCount','status'],c);
+    const r=plain(v,['externalBookingId','externalObjectId','checkInDate','checkOutDate','guestCount','status','guestSafeName','guestContactRef','externalRevision','contactRevision'],c);
     const start=date(r.checkInDate,c),end=date(r.checkOutDate,c);
     if(start>=end)reject(c);
     const status=choice(r.status,['new','confirmed','modified','cancelled','restored'] as const,c);
+    const externalRevision=r.externalRevision===undefined?undefined:integer(r.externalRevision,1,Number.MAX_SAFE_INTEGER,c);
+    const contactRevision=r.contactRevision===undefined?undefined:integer(r.contactRevision,1,Number.MAX_SAFE_INTEGER,c);
+    if((r.guestSafeName!==undefined||r.guestContactRef!==undefined)&&contactRevision===undefined)reject(c);
+    const contactRef=r.guestContactRef===undefined?undefined:id(r.guestContactRef,c);
+    if(contactRef!==undefined&&!/^contact:[A-Za-z0-9_-]{1,100}$/.test(contactRef))reject(c);
     const changeKind:ChannelLiveBookingChangeKind=status==='cancelled'?'cancelled':status==='restored'?'restored':status==='modified'?'updated':'created';
     return {externalBookingId:sourceId(id(r.externalBookingId,c)),externalObjectId:objectRef(r.externalObjectId),
-      checkInDate:start,checkOutDate:end,guestCount:optionalInt(r.guestCount,1,1000,c),status,changeKind};
+      checkInDate:start,checkOutDate:end,guestCount:optionalInt(r.guestCount,1,1000,c),status,changeKind,
+      ...(externalRevision!==undefined?{externalRevision}:{}),
+      ...(contactRevision!==undefined?{contactRevision}:{}),
+      ...(r.guestSafeName!==undefined?{guestSafeName:label(r.guestSafeName,c)}:{}),
+      ...(contactRef!==undefined?{guestContactRef:contactRef}:{})};
   }),b=>b.externalBookingId,c);
   const calendar=unique(rows(o.calendar,c).map(v=>{
     const r=plain(v,['externalObjectId','date','availabilityStatus','minStay'],c);
@@ -186,7 +195,7 @@ export function normalizeCm02Export(config:Cm02ConnectionConfig,raw:unknown):Cha
 export function cm02ManualRows(s:ChannelLiveInitialSnapshot):ManualChannelSnapshot {
   return {
     objects:s.properties.map(x=>({external_object_id:x.externalObjectId,property_setup_id:x.propertySetupId,title:x.title,city:x.city,capacity:x.capacity,status:x.status})),
-    bookings:s.bookings.map(x=>({external_booking_id:x.externalBookingId,external_object_id:x.externalObjectId,checkin_date:x.checkInDate,checkout_date:x.checkOutDate,guest_count:x.guestCount,status:x.status==='restored'?'confirmed':x.status})),
+    bookings:s.bookings.map(x=>({external_booking_id:x.externalBookingId,external_object_id:x.externalObjectId,checkin_date:x.checkInDate,checkout_date:x.checkOutDate,guest_count:x.guestCount,status:x.status==='restored'?'confirmed':x.status,source_status:x.status,...(x.externalRevision!==undefined?{external_revision:x.externalRevision}:{}),...(x.contactRevision!==undefined?{contact_revision:x.contactRevision}:{}),...(x.guestSafeName!==undefined?{guest_safe_name:x.guestSafeName}:{}),...(x.guestContactRef!==undefined?{guest_contact_ref:x.guestContactRef}:{})})),
     calendar:s.calendar.map(x=>({external_object_id:x.externalObjectId,date:x.date,availability_status:x.availabilityStatus,min_stay:x.minStay})),
     pricing:s.pricing.map(x=>({external_object_id:x.externalObjectId,date:x.date,price_amount:x.priceAmount,currency:x.currency,min_stay:x.minStay})),
   };

@@ -1,9 +1,11 @@
+import { requireImportStep } from './channel-import-transaction-access';
+import { fetchTelegramDraftStatusesForRecord } from './readiness-server';
 import { randomUUID } from 'node:crypto';
 import { requireBookingOpsRecordScope } from './repository';
 import { supabase } from '@/lib/supabase';
 import { planBookingOpsPreparation } from './automation-engine';
 import { syncBookingOpsCommunications } from './communication-orchestrator';
-import { computeBookingReadiness, fetchTelegramDraftStatusesForRecord } from './readiness';
+import { computeBookingReadiness } from './readiness';
 import { recordBookingOpsEvent, recordBookingOpsReadinessEvent } from './events';
 import { computePropertyReadinessGate } from './readiness-gate';
 import { syncLifecycleFromTask } from './lifecycle';
@@ -393,6 +395,7 @@ async function upsertPlannedTask(
       readinessStatus: item.metadata?.readinessStatus,
     },
   }, { expectedScope });
+  requireImportStep(created,'task_create');
   return {
     created: created.ok ? created.created : false,
     taskType: item.taskType,
@@ -423,7 +426,7 @@ export async function applyBookingOpsTaskSync(
     await upsertPlannedTask(record, item, 'readiness_gate', expectedScope);
   }
 
-  const listedBeforeTurnover = await listBookingOpsTasksForRecord(record.id, { expectedScope });
+  const listedBeforeTurnover = requireImportStep(await listBookingOpsTasksForRecord(record.id, { expectedScope }),'task_list_before_turnover');
   const tasksBeforeTurnover = listedBeforeTurnover.ok ? listedBeforeTurnover.tasks : [];
   const preparation = planBookingOpsPreparation(record, tasksBeforeTurnover);
   const preparationTypes = new Set<BookingOpsTaskType>(preparation.requiredTaskTypes);
@@ -448,7 +451,7 @@ export async function applyBookingOpsTaskSync(
     });
   }
 
-  const listed = await listBookingOpsTasksForRecord(record.id, { expectedScope });
+  const listed = requireImportStep(await listBookingOpsTasksForRecord(record.id, { expectedScope }),'task_list');
   const allTasks = listed.ok ? listed.tasks : [];
   const finalPreparation = planBookingOpsPreparation(record, allTasks);
   const readinessGate = computePropertyReadinessGate(record, allTasks);
@@ -496,11 +499,11 @@ export async function applyBookingOpsTaskSync(
     sourceVersion: record.updatedAt,
   });
 
-  await syncBookingOpsCommunications({
+  requireImportStep(await syncBookingOpsCommunications({
     record: { ...record, readiness },
     tasks: allTasks,
     expectedScope,
-  });
+  }),'communication_intents');
 
   if (!listed.ok) {
     return { ok: false, plan, preparation: finalPreparation, tasks: [], error: listed.error };

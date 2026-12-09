@@ -7,9 +7,9 @@ import { createHash } from 'node:crypto';
  * A model-produced decision is not a trusted request or financial permit.
  */
 import { guardExternalEffect } from '@/lib/safety/no-external-effects';
-import { createPostgresAuthorizeOnce, type AcquireFinanceConnection } from './comm-finance-postgres';
-import { createPostgresClaimedExecutor, createPostgresDispatchClaim } from './comm-finance-dispatch-claim';
-import { reservePublicSttAttempt } from './public-stt-budget';
+import { createPostgresAuthorizeOnce, createPostgresVerifyGuestScope, type GuestFinanceScope, type AcquireFinanceConnection } from './comm-finance-postgres';
+import { createPostgresClaimedExecutor, withPostgresProductDispatchLock } from './comm-finance-dispatch-claim';
+import { reservePublicSttAttempt, reserveProductVoiceIntent } from './public-stt-budget';
 import { prepareProductVoiceWire, decodeProviderWire, createSaluteSpeechAudioCollector, decodeSaluteSpeechPcm } from './provider-wire-contract';
 import { createGlobalFencedDispatch, validateFencedWire, type AuthoritativeExecutor } from './global-fenced-dispatch';
 
@@ -193,14 +193,16 @@ export type ProductVoiceTransports = Readonly<{
 
 type ProductOnlyAuthority = Readonly<{
   /** Both roles must connect to the same provisioned product finance ledger.
-   * Its gate, approved rates and caps govern public_onboarding only here. */
+   * Its gate, approved rates and caps govern the exact bound purpose. */
   acquireAuthorizer: AcquireFinanceConnection;
   acquireExecutor: AcquireFinanceConnection;
   quotaRoot: string;
+  signal?: AbortSignal;
   transports: ProductVoiceTransports;
 }>;
 type ProductIdentity = Readonly<{ requestId: string; sessionId: string; rateId: string }>;
-const productBindings = new WeakMap<ProductOnlyVoiceFinance, ProductOnlyAuthority & ProductIdentity>();
+type ProductGuestProof = Readonly<{scope:GuestFinanceScope;verifyContext:(scope:GuestFinanceScope)=>Promise<boolean>}>;
+const productBindings = new WeakMap<ProductOnlyVoiceFinance, ProductOnlyAuthority & ProductIdentity & {guestProof?:ProductGuestProof}>();
 
 /** Trusted server composition only. Resolve the persisted public_onboarding
  * session, approved rate ID and stable logical request UUID server-side.
@@ -220,27 +222,67 @@ export function bindProductOnlyVoiceFinance(authority: ProductOnlyAuthority, ide
   return binding;
 }
 
+/** Separate, regular-purpose product guest admission. A trusted server must
+ * resolve a persisted session, stable request ID, and independently verify
+ * owner/guest/booking plus consent for this exact attempt. No onboarding
+ * impersonation, Engine grant, or browser-derived financial identity.
+ * Requires the reviewed guest binding SQL to be deployed on the product DB.
+ * Until provisioned this is a composition candidate, not an enabled route. */
+export function bindGuestProductVoiceFinance(authority:ProductOnlyAuthority, identity:ProductIdentity,
+ proof:ProductGuestProof):ProductVoiceRuntime {
+  if(!proof||!proof.scope||proof.scope.sessionId!==identity.sessionId||typeof proof.verifyContext!=='function')
+    throw Error('PRODUCT_GUEST_FINANCE_UNAVAILABLE');
+  const binding=bindProductOnlyVoiceFinance(authority,identity) as ProductOnlyVoiceFinance;
+  const previous=productBindings.get(binding)!;
+  productBindings.set(binding,Object.freeze({...previous,guestProof:Object.freeze({
+    scope:Object.freeze({...proof.scope}),verifyContext:proof.verifyContext,
+  })}));
+  return binding;
+}
+
+export function isGuestProductVoiceFinance(finance:ProductVoiceRuntime):boolean {
+  return !!productBindings.get(finance as ProductOnlyVoiceFinance)?.guestProof;
+}
+
 export function isProductOnlyVoiceFinance(finance: ProductVoiceRuntime): finance is ProductOnlyVoiceFinance {
   return productBindings.has(finance as ProductOnlyVoiceFinance);
 }
 
 async function dispatchProductOnly(effect: string, binding: ProductOnlyVoiceFinance,
   request: Omit<PreparedPaidAttempt, 'requestId' | 'sessionId' | 'rateId' | 'purpose'>): Promise<unknown> {
-  const { requestId, sessionId, rateId, acquireAuthorizer, acquireExecutor, quotaRoot, transports } = productBindings.get(binding)!;
-  const attempt = Object.freeze({ ...request, requestId, sessionId, rateId, purpose: 'public_onboarding' as const });
-  const wire = prepareProductVoiceWire(attempt);
-  const claim = createPostgresDispatchClaim(acquireExecutor);
+  const { requestId, sessionId, rateId, acquireAuthorizer, acquireExecutor, quotaRoot, transports, guestProof, signal:clientSignal } = productBindings.get(binding)!;
+  const verifyGuest=async()=>{
+    if(!guestProof)return;
+    if(await guestProof.verifyContext(guestProof.scope)!==true||
+       await createPostgresVerifyGuestScope(acquireAuthorizer)(guestProof.scope)!==true)
+      throw Error('PRODUCT_GUEST_SCOPE_DENIED');
+  };
+  clientSignal?.throwIfAborted();
+  await verifyGuest();
+  clientSignal?.throwIfAborted();
+  const attempt = Object.freeze({ ...request, requestId, sessionId, rateId, purpose: guestProof?'regular' as const:'public_onboarding' as const });
+  const wire = prepareProductVoiceWire(attempt,guestProof?'regular':'public_onboarding');
   const result = await authorizeAndDispatch(attempt, {
-    authorizeOnce: createPostgresAuthorizeOnce(acquireAuthorizer),
+    async authorizeOnce(request) {
+      // Count admission precedes any financial reservation. A rejected or
+      // unknown reservation may conservatively consume a slot, never money
+      // solely because quota was already exhausted.
+      clientSignal?.throwIfAborted();
+      if(reservePublicSttAttempt(quotaRoot,new Date(),wire.route==='saluteTts'?'tts':'stt')!=='allowed')
+        return {allowed:false};
+      if(!reserveProductVoiceIntent(quotaRoot,requestId))return {allowed:false};
+      clientSignal?.throwIfAborted();
+      return createPostgresAuthorizeOnce(acquireAuthorizer)(request);
+    },
     async dispatchOnce(a, grant) {
-      // Keep the reservation on quota/claim failure. Replays are rejected by
-      // authorize_once before they can consume another slot.
-      if (reservePublicSttAttempt(quotaRoot) !== 'allowed') throw new Error('PRODUCT_VOICE_QUOTA_DENIED');
-      // The product ledger serializes claim against HOLD, rate/cap changes and
-      // prior claims. This is the dispatch boundary for the one in-flight attempt.
-      await claim(grant);
+      await verifyGuest();
+      // Commit the irreversible claim before a possible provider effect.
+      // Keep product gate and reservation rows locked during quota and transport.
+      clientSignal?.throwIfAborted();
+      return withPostgresProductDispatchLock(acquireExecutor,grant,async signal=>{
+      signal.throwIfAborted();
       guardExternalEffect(effect);
-      const signal = AbortSignal.timeout(90_000);
+      signal.throwIfAborted();
       if (wire.route === 'saluteTts') {
         const collector = createSaluteSpeechAudioCollector();
         for await (const event of transports.saluteTts(wire, signal)) {
@@ -255,8 +297,10 @@ async function dispatchProductOnly(effect: string, binding: ProductOnlyVoiceFina
         : transports.cloudWhisper(wire, signal));
       signal.throwIfAborted();
       return decodeProviderWire(a, response.status, response.contentType, response.bytes).value;
+      },clientSignal);
     },
   });
   if (result.status !== 'completed') throw new Error(result.reason);
+  await verifyGuest();
   return result.value;
 }

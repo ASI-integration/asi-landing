@@ -163,6 +163,9 @@ export class SimulatedAvitoTransport {
   private readonly maxCallsPerWindow: number;
   private readonly nowDate: string;
   private callCount = 0;
+  private revision=0;
+  private windowStartMs = 0;
+  private windowCallCount = 0;
   private disconnected = false;
   private forceNextStatus: number | null = null;
   private readonly journal: SimulatedAvitoRequest[] = [];
@@ -184,6 +187,12 @@ export class SimulatedAvitoTransport {
     });
   }
 
+  get snapshotRevision():number{return this.revision;}
+  /** Wait before a new read rather than counting a rejected HTTP-like call. */
+  readSlotWaitMs():number{
+    const elapsed=Date.now()-this.windowStartMs;
+    return this.windowCallCount>=this.maxCallsPerWindow&&elapsed>=0&&elapsed<1000?1000-elapsed:0;
+  }
   get simulatedCallCount(): number {
     return this.callCount;
   }
@@ -194,10 +203,12 @@ export class SimulatedAvitoTransport {
 
   disconnect(): void {
     this.disconnected = true;
+    this.revision++;
   }
 
   reconnect(): void {
     this.disconnected = false;
+    this.revision++;
   }
 
   forceUpstreamStatus(status: number | null): void {
@@ -209,6 +220,7 @@ export class SimulatedAvitoTransport {
     const key = String(itemId);
     const current = state.bookingsByItemId[key] ?? [];
     state.bookingsByItemId[key] = [...current.filter((row) => row.avito_booking_id !== booking.avito_booking_id), clone(booking)];
+    this.revision++;
   }
 
   request(input: SimulatedAvitoRequest): SimulatedAvitoResponse {
@@ -223,16 +235,33 @@ export class SimulatedAvitoTransport {
         code: AVITO_DISCONNECTED_CODE,
       };
     }
-    if (this.callCount > this.maxCallsPerWindow) {
+    if (input.asiAccountId !== this.requireHome().asiAccountId || input.avitoUserId !== this.requireHome().avitoUserId) {
+      return {
+        status: 403,
+        body: { error: { code: AVITO_ACCOUNT_SCOPE_MISMATCH_CODE, message: 'Avito account isolation violation.' } },
+        retryable: false,
+        officialMethod: 'rejected_not_in_contract',
+        code: AVITO_ACCOUNT_SCOPE_MISMATCH_CODE,
+      };
+    }
+    const routeScope=matchRoute(input.method,input.path);
+    if(routeScope?.params.user_id&&Number(routeScope.params.user_id)!==this.requireHome().avitoUserId)return this.scopeError();
+    const now = Date.now();
+    if (this.windowCallCount === 0 || now - this.windowStartMs >= 1000 || now < this.windowStartMs) {
+      this.windowStartMs = now;
+      this.windowCallCount = 0;
+    }
+    if (this.windowCallCount >= this.maxCallsPerWindow) {
       return {
         status: 429,
         body: { error: { code: AVITO_RATE_LIMIT_CODE, message: 'Simulated Avito rate limit.' } },
         retryable: true,
-        retryAfterMs: 1000,
+        retryAfterMs: Math.max(1, 1000 - (now - this.windowStartMs)),
         officialMethod: 'rejected_not_in_contract',
         code: AVITO_RATE_LIMIT_CODE,
       };
     }
+    this.windowCallCount += 1;
     if (this.forceNextStatus === 500) {
       this.forceNextStatus = null;
       return {
@@ -243,15 +272,7 @@ export class SimulatedAvitoTransport {
         code: AVITO_RETRYABLE_UPSTREAM_CODE,
       };
     }
-    if (input.asiAccountId !== this.requireHome().asiAccountId || input.avitoUserId !== this.requireHome().avitoUserId) {
-      return {
-        status: 403,
-        body: { error: { code: AVITO_ACCOUNT_SCOPE_MISMATCH_CODE, message: 'Avito account isolation violation.' } },
-        retryable: false,
-        officialMethod: 'rejected_not_in_contract',
-        code: AVITO_ACCOUNT_SCOPE_MISMATCH_CODE,
-      };
-    }
+
 
     const route = matchRoute(input.method, input.path);
     if (!route) {
@@ -267,7 +288,9 @@ export class SimulatedAvitoTransport {
     if (!spec || spec.schemaCompleteness === 'method_confirmed_payload_incomplete' && !spec.usedByOfflineAdapter) {
       rejectUnofficialAvitoMethod(route.id);
     }
-    return this.dispatch(route, input);
+    const result=this.dispatch(route, input);
+    if(input.method!=='GET'&&result.status>=200&&result.status<300)this.revision++;
+    return result;
   }
 
   private dispatch(route: RouteMatch, input: SimulatedAvitoRequest): SimulatedAvitoResponse {
@@ -288,11 +311,11 @@ export class SimulatedAvitoTransport {
         return this.ok(route.id, { id: state.avitoUserId });
       case 'get_account_balance':
         return this.ok(route.id, { balance: state.balancePenny });
-      case 'get_items':
-        return this.ok(route.id, {
-          meta: { page: Number(input.query?.page ?? 1), per_page: Number(input.query?.per_page ?? 50) },
-          resources: clone(state.items),
-        });
+      case 'get_items': {
+        const page=Number(input.query?.page??1),perPage=Number(input.query?.per_page??50);
+        if(!Number.isSafeInteger(page)||page<1||!Number.isSafeInteger(perPage)||perPage<1||perPage>100)return {status:400,body:{error:'invalid_pagination'},retryable:false,officialMethod:route.id};
+        return this.ok(route.id,{meta:{page,per_page:perPage},resources:clone(state.items.slice((page-1)*perPage,page*perPage))});
+      }
       case 'get_item': {
         const item = state.items.find((row) => String(row.id) === route.params.item_id);
         if (!item) return { status: 404, body: { error: { code: 'item_not_found' } }, retryable: false, officialMethod: route.id };
@@ -362,7 +385,18 @@ export class SimulatedAvitoTransport {
     if (invalid) return invalid;
     const payload = body as AvitoOfficialPricesBody;
     const itemId = route.params.item_id;
-    this.requireHome().pricesByItemId[itemId] = clone(payload.prices ?? []);
+    const pricesByDay = new Map<string, AvitoOfficialPriceItem>();
+    for (const row of this.requireHome().pricesByItemId[itemId] ?? []) {
+      for (const date of avitoInclusiveEndDays(row.date_from, row.date_to)) {
+        pricesByDay.set(date, {...row, date_from: date, date_to: date});
+      }
+    }
+    for (const row of payload.prices ?? []) {
+      for (const date of avitoInclusiveEndDays(row.date_from, row.date_to)) {
+        pricesByDay.set(date, {...pricesByDay.get(date), ...row, date_from: date, date_to: date});
+      }
+    }
+    this.requireHome().pricesByItemId[itemId] = clone([...pricesByDay.entries()].sort(([a],[b]) => a.localeCompare(b)).map(([,row]) => row));
     const priceDays = new Set((payload.prices ?? []).flatMap((row) => avitoInclusiveEndDays(row.date_from, row.date_to)));
     const bookings = this.requireHome().bookingsByItemId[itemId] ?? [];
     this.requireHome().bookingsByItemId[itemId] = bookings.map((booking) => {

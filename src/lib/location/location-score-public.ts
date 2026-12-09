@@ -22,7 +22,7 @@ export function unavailableVziV2Public(): VziV2PublicPresentation {
     status: 'insufficient_data',
     score: null,
     interval: null,
-    labelRu: 'ВЗИ: недостаточно данных',
+    labelRu: 'Устойчивый спрос: недостаточно данных',
     explanationRu: 'Недостаточно подтверждённых данных о спросе на ночёвки. Это не означает, что спрос отсутствует.',
   };
 }
@@ -35,10 +35,10 @@ export function projectVziV2Public(result: VziV2Result, incomplete = false): Vzi
     || (result.status === 'interval' && (!interval || !valid(interval.low) || !valid(interval.high) || interval.low > interval.high));
   if (insufficient) return unavailableVziV2Public();
   const ranged = result.status === 'interval';
-  const labelRu = ranged ? `ВЗИ: ${interval!.low}–${interval!.high} из 100 (предварительно)` : `ВЗИ: ${result.vzi} из 100 (предварительно)`;
+  const labelRu = ranged ? `Устойчивый спрос: ${interval!.low}–${interval!.high}% (предварительно)` : `Устойчивый спрос: ${result.vzi}% (предварительно)`;
   const explanationRu = [
-    'Индекс устойчивого спроса на ночёвки учитывает деловые, регулярные и необходимые поездки; метро не повышает ВЗИ.',
-    `Модельный вклад сезонности: ${result.seasonal.index} из 100, отдельно от ВЗИ.`,
+    'Оценка устойчивого спроса на ночёвки учитывает деловые, регулярные и необходимые поездки.',
+    `Модельный вклад сезонности: ${result.seasonal.index} из 100, отдельно от устойчивого спроса.`,
     'Это оценка по геоданным, а не измеренная загрузка или гарантированный доход.',
   ].join(' ');
   return {
@@ -63,8 +63,10 @@ export function vziV2MapCompleteness(args: {
 
 /** Remove raw research diagnostics from public responses and keep only the canonical projection. */
 export function withPublicVziV2(analysis: LocationAnalysis): LocationAnalysis {
-  const { vziV2, ...safe } = analysis;
-  return { ...safe, vziV2Public: vziV2 ? projectVziV2Public(vziV2) : unavailableVziV2Public() };
+  const { vziV2, seasonalBeachCandidate: _oldBeach, ...safe } = analysis;
+  const incomplete=Boolean(analysis.analysisIntegrity?.analysisIncomplete||analysis.analysisIntegrity?.scoreBlockedDueToIncompleteData);
+  const beach=!incomplete&&vziV2?.status!=='insufficient_data'?vziV2?.objects.filter(o=>o.category==='beach_coast'&&Number.isFinite(o.d_geo)&&o.d_geo>=0).sort((a,b)=>a.d_geo-b.d_geo)[0]:undefined;
+  return { ...safe, ...(beach?{seasonalBeachCandidate:{source:'osm_natural_beach' as const,distanceM:Math.round(beach.d_geo)}}:{}), vziV2Public: vziV2 ? projectVziV2Public(vziV2,incomplete) : unavailableVziV2Public() };
 }
 
 export function resolveVziV2Public(
@@ -78,8 +80,20 @@ export function resolveVziV2Public(
   const projected = decision?.vziV2Public ?? analysis?.vziV2Public
     ?? (analysis?.vziV2 ? projectVziV2Public(analysis.vziV2, incomplete) : null);
   if (!projected) return null;
-  if (incomplete && projected.status !== 'insufficient_data') return unavailableVziV2Public();
-  return projected;
+  if (incomplete || projected.status === 'insufficient_data') return unavailableVziV2Public();
+  // Cached pre-change responses may still carry the retired public label.
+  // Never publish the internal acronym again through the web score resolver.
+  const valid = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 100;
+  const interval = projected.interval;
+  const ranged = projected.status === 'interval';
+  if (ranged ? !interval || !valid(interval.low) || !valid(interval.high) || interval.low > interval.high : projected.status !== 'published' || !valid(projected.score)) return unavailableVziV2Public();
+  return {
+    ...projected,
+    labelRu: ranged ? `Устойчивый спрос: ${interval!.low}–${interval!.high}% (предварительно)` : `Устойчивый спрос: ${projected.score}% (предварительно)`,
+    explanationRu: projected.explanationRu.includes('ВЗИ')
+      ? 'Оценка устойчивого спроса на ночёвки по имеющимся геоданным. Это не измеренная загрузка и не гарантированный доход.'
+      : projected.explanationRu,
+  };
 }
 
 /** Single public headline number: frozen trace outcome wired to `locationScore.location_score` when trace exists. */

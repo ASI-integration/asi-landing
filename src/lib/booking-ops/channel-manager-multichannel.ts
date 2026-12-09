@@ -45,14 +45,18 @@ export function compareMultichannel(input:{
    const active:string[]=[];
    for(const source of sources){
      const s=map.get(source)?.snapshot;
-     const day=s?.calendar.find(d=>d.date===date);
+     const calendarRows=s?.calendar.filter(d=>d.date===date)??[];
+     if(calendarRows.length>1)blockers.push('duplicate_calendar:'+source+':'+date);
+     const day=calendarRows.length===1?calendarRows[0]:undefined;
      const booked=s?.bookings.filter(b=>b.status!=='cancelled'&&b.checkInDate&&b.checkOutDate&&b.checkInDate<=date&&date<b.checkOutDate)??[];
      if(booked.length)active.push(...booked.map(b=>b.externalBookingId));
      const state=booked.length?'booked':day?.availabilityStatus??'unknown';
      states.push(state);
-     if(!day||state==='unknown')blockers.push('unknown_availability:'+source+':'+date);
+     if(!day||day.availabilityStatus==='unknown'||state==='unknown')blockers.push('unknown_availability:'+source+':'+date);
      if(booked.length&&day?.availabilityStatus==='available')blockers.push('booking_calendar_drift:'+source+':'+date);
-     const rate=s?.pricing.find(p=>p.date===date);
+     const priceRows=s?.pricing.filter(p=>p.date===date)??[];
+     if(priceRows.length>1)blockers.push('duplicate_rate:'+source+':'+date);
+     const rate=priceRows.length===1?priceRows[0]:undefined;
      rates[source]=rate?.currency==='RUB'&&typeof rate.priceAmount==='number'&&Number.isFinite(rate.priceAmount)?rate.priceAmount:null;
      const expected=input.expectedRates[source]?.[date];
      if(rates[source]===null||typeof expected!=='number'||rates[source]!==expected)blockers.push('rate_drift:'+source+':'+date);

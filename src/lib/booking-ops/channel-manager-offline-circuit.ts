@@ -93,6 +93,9 @@ export type CircuitBooking = {
   commissionMinor?: number;
   payoutMinor?: number;
   guestId?: string | null;
+  externalRevision?: number;
+  contactRevision?: number;
+  contactPayloadHash?: string;
 };
 
 export type GuestMemoryRecord = {
@@ -131,6 +134,7 @@ export type CircuitSnapshot = {
   guestMemory: GuestMemoryRecord[];
   identity: ReturnType<typeof serializeIdentityStore>;
   payouts: ChannelPayoutRecord[];
+  appliedEventKeys?: Array<[string,string]>;
 };
 
 export type CircuitBookingEvent = CircuitBooking & {
@@ -162,7 +166,8 @@ const STALE_SYNC_MS = 30 * 60 * 1000;
 function datesExclusive(checkIn: string, checkOut: string): string[] {
   const start = Date.parse(`${checkIn}T00:00:00Z`);
   const end = Date.parse(`${checkOut}T00:00:00Z`);
-  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return [];
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start ||
+      new Date(start).toISOString().slice(0,10)!==checkIn || new Date(end).toISOString().slice(0,10)!==checkOut) return [];
   const days: string[] = [];
   for (let ts = start; ts < end; ts += 24 * 60 * 60 * 1000) {
     days.push(new Date(ts).toISOString().slice(0, 10));
@@ -217,6 +222,7 @@ export class AsiLiveCoreOfflineCircuit {
   readonly accountId: string;
   readonly propertyId: string;
   private bookings = new Map<string, CircuitBooking>();
+  private appliedEventKeys = new Map<string,string>();
   private availability = new Map<string, { status: AvailabilityStatus; bookingId: string | null }>();
   private rates: ChannelLiveCalendarDay[] = [];
   private journal: CircuitJournalEntry[] = [];
@@ -386,15 +392,80 @@ export class AsiLiveCoreOfflineCircuit {
 
     const key = event.idempotencyKey ?? `${event.channel}:${event.externalBookingId}:${event.op}:${event.checkInDate}:${event.checkOutDate}:${event.status}`;
     const existing = this.bookings.get(event.externalBookingId);
+    // Existing legacy IDs are not globally source-qualified. Reject a
+    // conflicting channel rather than overwrite or cancel its booking.
+    if(existing && existing.channel!==event.channel)return {accepted:false,replayed:false,conflict:true,skipped:true,decision:'escalate',message:'booking_channel_scope_conflict'};
+    if(existing && event.propertyId!==existing.propertyId)
+      return {accepted:false,replayed:false,conflict:true,skipped:true,decision:'escalate',message:'booking_property_scope_conflict'};
+    const replay=():ApplyResult=>({accepted:true,replayed:true,conflict:false,skipped:true,decision:'auto',booking:existing,message:'stale_event_no_replay'});
+    const reject=(message:string):ApplyResult=>({accepted:false,replayed:false,conflict:false,skipped:true,decision:'review',message});
+    if((event.op==='cancelled')!==(event.status==='cancelled')||(event.status==='restored'&&event.op!=='restored'))return reject('booking_status_operation_conflict');
+    if(event.externalRevision!==undefined&&(!Number.isSafeInteger(event.externalRevision)||event.externalRevision<0))return reject('invalid_external_revision');
+    if(event.contactRevision!==undefined&&(!Number.isSafeInteger(event.contactRevision)||event.contactRevision<0))return reject('invalid_contact_revision');
+    const digest=(v:unknown)=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
+    const stateDigest=(v:CircuitBooking)=>digest([v.channel,v.externalBookingId,v.propertyId,v.status,v.checkInDate,v.checkOutDate,v.corporate??false,v.grossMinor??null,v.commissionMinor??null,v.payoutMinor??null]);
+    const contactDigest=(v:CircuitBooking)=>digest([v.channel,v.externalBookingId,v.propertyId,v.guestSafeName??null,v.guestContactRef??null]);
+    // Missing contact fields mean no observation, not an instruction to erase
+    // a known contact. An independent revision is never inferred from delivery order.
+    event={...event,guestSafeName:event.guestSafeName??existing?.guestSafeName,guestContactRef:event.guestContactRef??existing?.guestContactRef};
+    const priorStateHash=existing?stateDigest(existing):null;
+    const priorContactHash=existing?contactDigest(existing):null;
+    const incomingContactRevision=event.contactRevision;
+    const priorContactRevision=existing?.contactRevision;
+    const freshContactRevision=incomingContactRevision!==undefined&&(priorContactRevision===undefined||incomingContactRevision>priorContactRevision);
+    const staleBooking=existing?.externalRevision!==undefined&&(event.externalRevision===undefined||event.externalRevision<=existing.externalRevision);
+    const historicalBooking=Boolean(existing&&event.externalRevision===undefined&&stateDigest(event)!==priorStateHash&&this.appliedEventKeys.has('booking-state:'+stateDigest(event)));
+    // A newer contact observation is independent of the booking watermark.
+    // Retain every booking field, including terminal status and financial data.
+    const contactOnly=Boolean(existing&&(staleBooking||historicalBooking)&&freshContactRevision);
+    if(existing&&(staleBooking||historicalBooking)){
+      if(!freshContactRevision)return replay();
+      event={...existing,op:'updated',idempotencyKey:event.idempotencyKey,guestSafeName:event.guestSafeName,guestContactRef:event.guestContactRef,contactRevision:incomingContactRevision};
+    }
+    if(!contactOnly){
+    if(existing?.status==='cancelled'&&event.status!=='cancelled'){
+      // A routine, late observation is not permission to reopen a terminal stay.
+      // A source revision, explicit restored status, or owner-confirmed/manual
+      // restore is required; inferred restored labels alone are insufficient.
+      if(event.op!=='restored'||(event.status!=='restored'&&event.externalRevision===undefined&&event.channel!=='manual'&&!this.confirmedActions.has(key)))return replay();
+    }
+    if(existing&&existing.status!=='new'&&existing.status!=='unknown'&&event.status==='new')return replay();
+    if(existing&&existing.status!=='unknown'&&event.status==='unknown')return reject('booking_status_unknown_transition');
+    }
+    const stateHash=stateDigest(event);
+    const newContactHash=contactDigest(event);
+    const contactChanged=priorContactHash!==newContactHash;
+    // Even a fresh booking revision cannot overwrite an equal, older or
+    // absent contact revision once a contact watermark is established.
+    if(existing&&!freshContactRevision&&(priorContactRevision!==undefined||(contactChanged&&this.appliedEventKeys.has('contact-state:'+newContactHash)))){
+      if(contactChanged&&stateHash===priorStateHash&&event.externalRevision===existing.externalRevision)return replay();
+      event={...event,guestSafeName:existing.guestSafeName,guestContactRef:existing.guestContactRef,contactRevision:priorContactRevision};
+    }else event={...event,contactRevision:freshContactRevision?incomingContactRevision:priorContactRevision??incomingContactRevision};
+    event.contactPayloadHash=contactDigest(event);
+    const eventDigest=digest([stateHash,event.contactPayloadHash,event.externalRevision??null,event.contactRevision??null]);
+    const explicitKey=event.idempotencyKey?JSON.stringify([event.channel,event.externalBookingId,event.idempotencyKey]):null;
+    if(explicitKey&&this.appliedEventKeys.has(explicitKey)){
+      if(this.appliedEventKeys.get(explicitKey)!==eventDigest)return {...reject('event_key_payload_conflict'),conflict:true};
+      return replay();
+    }
+    const remember=()=>{
+      if(explicitKey)this.appliedEventKeys.set(explicitKey,eventDigest);
+      if(priorStateHash)this.appliedEventKeys.set('booking-state:'+priorStateHash,priorStateHash);
+      if(priorContactHash)this.appliedEventKeys.set('contact-state:'+priorContactHash,priorContactHash);
+      this.appliedEventKeys.set('booking-state:'+stateHash,stateHash);
+      this.appliedEventKeys.set('contact-state:'+event.contactPayloadHash!,event.contactPayloadHash!);
+    };
+    if(event.status!=='cancelled'&&datesExclusive(event.checkInDate,event.checkOutDate).length===0)return reject('invalid_booking_dates');
     const changeKind = classifyBookingChange(existing?.status, event.status);
     const decision = decideOwnerAction(
       this.ownerMode,
-      event.op === 'created' ? 'create' : event.op === 'cancelled' ? 'cancel' : event.op === 'restored' ? 'restore' : 'update',
+      contactOnly ? 'update' : event.op === 'cancelled' || event.status === 'cancelled' ? 'cancel' : event.op === 'created' ? 'create' : event.op === 'restored' ? 'restore' : 'update',
     );
-    if (decision === 'confirm_required' && !this.confirmedActions.has(key)) {
+    if ((decision === 'confirm_required'||decision==='review') && !this.confirmedActions.has(key)) {
       this.note('owner_confirm_required', `Нужно подтверждение владельца для ${event.op}.`, undefined, event.externalBookingId);
       return { accepted: false, replayed: false, conflict: false, skipped: true, decision, message: 'confirm_required' };
     }
+    if(decision==='confirm_required'||decision==='review')this.confirmedActions.delete(key);
     if (decision === 'blocked') {
       return { accepted: false, replayed: false, conflict: false, skipped: true, decision, message: 'blocked_by_policy' };
     }
@@ -413,9 +484,22 @@ export class AsiLiveCoreOfflineCircuit {
 
     if (existing && existing.status === event.status
       && existing.checkInDate === event.checkInDate
-      && existing.checkOutDate === event.checkOutDate) {
+      && existing.checkOutDate === event.checkOutDate
+      && existing.externalRevision === event.externalRevision
+      && existing.guestSafeName===event.guestSafeName && existing.guestContactRef===event.guestContactRef
+      && existing.corporate===event.corporate && existing.contactRevision===event.contactRevision
+      && existing.grossMinor===event.grossMinor && existing.commissionMinor===event.commissionMinor && existing.payoutMinor===event.payoutMinor) {
+      remember();
       this.note('idempotent_replay', `Повтор ${event.externalBookingId} без побочного эффекта.`, undefined, event.externalBookingId);
       return { accepted: true, replayed: true, conflict: false, skipped: false, decision, booking: existing, message: 'replay' };
+    }
+
+    if(contactOnly&&existing){
+      const next={...existing,guestSafeName:event.guestSafeName,guestContactRef:event.guestContactRef,contactRevision:event.contactRevision,contactPayloadHash:event.contactPayloadHash};
+      this.bookings.set(existing.externalBookingId,next);
+      remember();
+      this.note('contact_updated',`Обновлены контактные данные ${existing.externalBookingId}.`,undefined,existing.externalBookingId);
+      return {accepted:true,replayed:false,conflict:false,skipped:false,decision,booking:next,message:'contact_updated'};
     }
 
     if (event.op === 'cancelled' || event.status === 'cancelled') {
@@ -423,14 +507,16 @@ export class AsiLiveCoreOfflineCircuit {
         return { accepted: false, replayed: false, conflict: false, skipped: true, decision, message: 'cancel_missing' };
       }
       this.releaseOccupancy(existing);
-      const cancelled = { ...existing, status: 'cancelled' as const, changeKind: 'cancelled' as const };
+      const cancelled = { ...existing, externalRevision:event.externalRevision??existing.externalRevision, guestSafeName:event.guestSafeName,guestContactRef:event.guestContactRef,contactRevision:event.contactRevision,contactPayloadHash:event.contactPayloadHash,status: 'cancelled' as const, changeKind: 'cancelled' as const };
       this.bookings.set(existing.externalBookingId, cancelled);
+      remember();
       this.note('cancelled', `Отмена ${existing.externalBookingId}.`, undefined, existing.externalBookingId);
       return { accepted: true, replayed: false, conflict: false, skipped: false, decision, booking: cancelled, message: 'cancelled' };
     }
 
     const next: CircuitBooking = {
       ...event,
+      guestId:existing?.guestId??null,
       propertyId: event.propertyId || this.propertyId,
       changeKind,
     };
@@ -450,8 +536,28 @@ export class AsiLiveCoreOfflineCircuit {
     if (existing) this.releaseOccupancy(existing);
     this.holdOccupancy(next);
     this.bookings.set(next.externalBookingId, next);
+    remember();
     this.note(event.op, `Принято ${event.op} ${next.externalBookingId}.`, undefined, next.externalBookingId);
     return { accepted: true, replayed: false, conflict: false, skipped: false, decision, booking: next, message: event.op };
+  }
+
+  /** Synchronous in-memory transaction for the offline circuit only. No DB or external I/O. */
+  applySnapshotAtomically(events: CircuitBookingEvent[], apply: (event:CircuitBookingEvent)=>ApplyResult = event=>this.applyEvent(event)): ApplyResult[] {
+    const prior=structuredClone(this.snapshot());
+    const confirmed=new Set(this.confirmedActions);
+    const lastBatch=this.lastBatch, comparison=this.cleanBookingComparison;
+    const rollback=()=>{this.hydrate(prior);this.confirmedActions=confirmed;this.lastBatch=lastBatch;this.cleanBookingComparison=comparison;};
+    try {
+      const indexed=events.map((event,index)=>({event,index}));
+      if(new Set(events.map(e=>e.externalBookingId)).size===events.length)indexed.sort((a,b)=>Number(b.event.status==='cancelled')-Number(a.event.status==='cancelled'));
+      const results:ApplyResult[]=Array(events.length);
+      for(const {event,index} of indexed)results[index]=apply(event);
+      if(results.some(r=>!r.accepted||r.conflict)){
+        rollback();
+        return results.map(r=>r.accepted?{...r,accepted:false,skipped:true,booking:undefined,message:'snapshot_rolled_back'}:r);
+      }
+      return results;
+    } catch(error){rollback();throw error;}
   }
 
   applyIncrementalBatch(batch: ChannelLiveIncrementalBatch, channel = 'manual'): ApplyResult[] {
@@ -460,8 +566,15 @@ export class AsiLiveCoreOfflineCircuit {
       this.note('cursor_replay', 'Повтор cursor без побочных эффектов.');
       return [{ accepted: true, replayed: true, conflict: false, skipped: false, decision: 'auto', message: 'replay' }];
     }
+    const prior={bookings:new Map(this.bookings),availability:new Map(this.availability),rates:this.rates,queuedEvents:[...this.queuedEvents],confirmedActions:new Set(this.confirmedActions),journalLength:this.journal.length,appliedEventKeys:new Map(this.appliedEventKeys)};
     this.ingestRates(batch.pricing);
-    const results = batch.bookings.map((booking) => this.applyEvent({
+    const indexed=batch.bookings.map((booking,index)=>({booking,index}));
+    // Free cancelled inventory first only for distinct booking IDs; preserve
+    // the provider's original event ordering when one ID appears repeatedly.
+    if(new Set(indexed.map(x=>x.booking.externalBookingId)).size===indexed.length)
+      indexed.sort((a,b)=>Number(b.booking.status==='cancelled'||b.booking.changeKind==='cancelled')-Number(a.booking.status==='cancelled'||a.booking.changeKind==='cancelled'));
+    const results:ApplyResult[]=Array(indexed.length);
+    for(const {booking,index} of indexed) results[index]=this.applyEvent({
       op: booking.changeKind === 'cancelled' ? 'cancelled'
         : booking.changeKind === 'restored' ? 'restored'
           : booking.changeKind === 'created' ? 'created'
@@ -474,10 +587,16 @@ export class AsiLiveCoreOfflineCircuit {
       changeKind: booking.changeKind,
       guestSafeName: booking.guestSafeName,
       guestContactRef: booking.guestContactRef,
+      externalRevision: booking.externalRevision,
+      contactRevision: booking.contactRevision,
       channel,
-    }));
-    if (results.some((item) => item.conflict || (!item.accepted && !item.replayed && !item.skipped))) {
-      return results;
+    });
+    if (results.some((item) => item.conflict || !item.accepted)) {
+      this.bookings=prior.bookings;this.availability=prior.availability;this.rates=prior.rates;
+      this.queuedEvents=prior.queuedEvents;this.confirmedActions=prior.confirmedActions;
+      this.journal.length=prior.journalLength;this.appliedEventKeys=prior.appliedEventKeys;
+      this.note('batch_rolled_back','Rejected incremental batch; no booking or rate committed.');
+      return results.map(item=>item.accepted?{...item,accepted:false,booking:undefined,skipped:true,message:'batch_rolled_back'}:item);
     }
     this.lastBatch = batch;
     this.lastBatchHash = computeIncrementalBatchHash(batch);
@@ -514,7 +633,7 @@ export class AsiLiveCoreOfflineCircuit {
         });
         continue;
       }
-      for (const field of ['status', 'checkInDate', 'checkOutDate'] as const) {
+      for (const field of ['status', 'checkInDate', 'checkOutDate', 'propertyId', 'channel'] as const) {
         if (String(local[field] ?? '') !== String(row[field] ?? '')) {
           diffs.push({
             externalBookingId: row.externalBookingId,
@@ -579,7 +698,7 @@ export class AsiLiveCoreOfflineCircuit {
       this.note('cutover_blocked', 'Отключение внешнего МК до приёмки запрещено.');
       return { ok: false, code: 'acceptance_required' };
     }
-    if (decision === 'confirm_required') {
+    if (decision === 'confirm_required'||decision==='review') {
       return { ok: false, code: 'confirm_required' };
     }
     this.cutover = 'external_disabled';
@@ -646,13 +765,15 @@ export class AsiLiveCoreOfflineCircuit {
       this.note('forbidden_memory', 'Память не обновлена: запрещённое содержимое.', 'forbidden_memory', input.bookingId);
       return { status: 'forbidden' };
     }
-    const bound = bindVerifiedChannelIdentity(this.identity, {
+    const candidateIdentity=structuredClone(this.identity);
+    const bound = bindVerifiedChannelIdentity(candidateIdentity, {
       ...input.evidence,
       channel: input.evidence.channel ?? booking.channel,
       externalRef: input.evidence.externalRef ?? booking.guestContactRef ?? booking.externalBookingId,
       guestSafeName: input.evidence.guestSafeName ?? booking.guestSafeName,
     });
     if (bound.status === 'conflict') {
+      this.identity=candidateIdentity;
       this.note('identity_conflict', 'Профили не объединены.', 'identity_conflict', input.bookingId);
       return bound;
     }
@@ -661,6 +782,13 @@ export class AsiLiveCoreOfflineCircuit {
       return bound;
     }
     const guestId = bound.guestId!;
+    if(booking.guestId&&booking.guestId!==guestId){
+      const conflict:IdentityConflictRecord={at:this.clock(),reason:'ambiguous_contact',existingGuestId:booking.guestId,candidateGuestId:guestId,channel:input.evidence.channel??booking.channel,externalRef:input.evidence.externalRef??undefined};
+      this.identity.conflicts.push(conflict);
+      this.note('identity_conflict','Повторная привязка требует ручной сверки.','identity_conflict',input.bookingId);
+      return {status:'conflict',conflict};
+    }
+    this.identity=candidateIdentity;
     const memory = this.guestMemory.get(guestId) ?? {
       guestId,
       accountId: this.accountId,
@@ -668,9 +796,9 @@ export class AsiLiveCoreOfflineCircuit {
       lastStayAt: null,
       events: [],
     };
-    if (booking.status !== 'cancelled') {
+    if (booking.status !== 'cancelled'&&!memory.events.some(e=>e.type==='booking_verified'&&e.bookingReference===booking.externalBookingId)) {
       memory.stayCount += 1;
-      memory.lastStayAt = booking.checkInDate;
+      if(!memory.lastStayAt||booking.checkInDate>memory.lastStayAt)memory.lastStayAt = booking.checkInDate;
       memory.events.push({ type: 'booking_verified', bookingReference: booking.externalBookingId });
     }
     this.guestMemory.set(guestId, memory);
@@ -705,6 +833,7 @@ export class AsiLiveCoreOfflineCircuit {
       guestMemory: [...this.guestMemory.values()],
       identity: serializeIdentityStore(this.identity),
       payouts: [...this.payouts],
+      appliedEventKeys:[...this.appliedEventKeys],
     };
   }
 
@@ -740,6 +869,7 @@ export class AsiLiveCoreOfflineCircuit {
     this.guestMemory = new Map(snapshot.guestMemory.map((item) => [item.guestId, item]));
     this.identity = restoreIdentityStore(snapshot.identity);
     this.payouts = [...snapshot.payouts];
+    this.appliedEventKeys=new Map(snapshot.appliedEventKeys??[]);
   }
 
   private assertCursor(batch: ChannelLiveIncrementalBatch): 'advance' | 'replay' {

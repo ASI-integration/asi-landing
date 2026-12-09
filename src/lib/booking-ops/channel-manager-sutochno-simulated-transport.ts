@@ -84,8 +84,8 @@ export class SimulatedSutochnoTransport {
     this.state = {
       asiAccountId: options.asiAccountId,
       sutochnoOwnerId: options.sutochnoOwnerId,
-      listings: [...(options.seed?.listings ?? [])],
-      bindingsByObjectId: { ...(options.seed?.bindingsByObjectId ?? {}) },
+      listings: structuredClone(options.seed?.listings ?? []),
+      bindingsByObjectId: structuredClone(options.seed?.bindingsByObjectId ?? {}),
       occupancyByObjectId: structuredClone(options.seed?.occupancyByObjectId ?? {}),
     };
   }
@@ -111,7 +111,7 @@ export class SimulatedSutochnoTransport {
   }
 
   seedOccupancy(objectId: string, document: SutochnoIcalOccupancyDocument): void {
-    this.state.occupancyByObjectId[objectId] = assertSutochnoOccupancyDocument(document);
+    this.state.occupancyByObjectId[objectId] = structuredClone(assertSutochnoOccupancyDocument(document));
   }
 
   request(input: SimulatedSutochnoRequest): SimulatedSutochnoResponse {
@@ -175,7 +175,7 @@ export class SimulatedSutochnoTransport {
       };
       return {
         status: 200,
-        body: { ics: serializeSutochnoIcal(document), document },
+        body: { ics: serializeSutochnoIcal(document), document: structuredClone(document) },
         retryable: false,
         officialMethod: 'get_ical_export',
       };
@@ -250,7 +250,8 @@ export class SimulatedSutochnoTransport {
       uids.add(event.uid);
     }
     const listing = this.state.listings.find((item) => item.objectId === objectId);
-    if (listing?.objectKind === 'apartment') {
+    if (!listing || !listing.publishedOnSutochno) return {status:409,body:{error:'object_not_published'},retryable:false,officialMethod:'publish_ical_import_feed',code:SUTOCHNO_UNPUBLISHED_OBJECT_CODE};
+    if (listing.objectKind === 'apartment') {
       for (let i = 0; i < active.length; i += 1) {
         for (let j = i + 1; j < active.length; j += 1) {
           if (sutochnoHalfOpenRangesOverlap(
@@ -271,17 +272,18 @@ export class SimulatedSutochnoTransport {
       }
     }
 
-    this.state.occupancyByObjectId[objectId] = document;
+    this.state.occupancyByObjectId[objectId] = structuredClone(document);
     return {
       status: 200,
-      body: { ics: serializeSutochnoIcal(document), document, wroteReal: false },
+      body: { ics: serializeSutochnoIcal(document), document: structuredClone(document), wroteReal: false },
       retryable: false,
       officialMethod: 'publish_ical_import_feed',
     };
   }
 
   private bindSyncKey(body: unknown): SimulatedSutochnoResponse {
-    const binding = body as SutochnoSyncKeyBinding;
+    const binding = asRecord(body) as SutochnoSyncKeyBinding;
+    if(typeof binding.objectId!=='string'||!binding.objectId||typeof binding.propertyId!=='string'||!binding.propertyId||typeof binding.syncKey!=='string'||!binding.syncKey)return {status:400,body:{error:'invalid_binding'},retryable:false,officialMethod:'bind_sync_key',code:'sutochno_schema_invalid'};
     const listing = this.state.listings.find((item) => item.objectId === binding.objectId);
     if (!listing || listing.publishedOnSutochno !== true) {
       return {
@@ -302,7 +304,7 @@ export class SimulatedSutochnoTransport {
       };
     }
     const existing = this.state.bindingsByObjectId[binding.objectId];
-    if (existing && existing.syncKey !== binding.syncKey) {
+    if (existing && (existing.syncKey !== binding.syncKey || existing.propertyId !== binding.propertyId)) {
       return {
         status: 409,
         body: { error: 'one_channel_manager_only' },
@@ -311,9 +313,11 @@ export class SimulatedSutochnoTransport {
         code: SUTOCHNO_ONE_CM_CODE,
       };
     }
-    if (binding.objectKind === 'hotel_category' && binding.hotelId) {
+    const hotelId=listing.hotelId??null;
+    if ((binding.hotelId!=null&&binding.hotelId!==hotelId)||(listing.objectKind==='hotel_category'&&!hotelId))return {status:409,body:{error:'hotel_scope_conflict'},retryable:false,officialMethod:'bind_sync_key',code:SUTOCHNO_ONE_CM_CODE};
+    if (listing.objectKind === 'hotel_category' && hotelId) {
       const hotelKeys = Object.values(this.state.bindingsByObjectId)
-        .filter((item) => item.hotelId === binding.hotelId)
+        .filter((item) => this.state.listings.some(l=>l.objectId===item.objectId&&l.hotelId===hotelId))
         .map((item) => item.syncKey);
       if (hotelKeys.length > 0 && hotelKeys.some((key) => key !== binding.syncKey)) {
         return {
@@ -325,15 +329,11 @@ export class SimulatedSutochnoTransport {
         };
       }
     }
-    this.state.bindingsByObjectId[binding.objectId] = binding;
-    this.state.listings = this.state.listings.map((item) => (
-      item.objectId === binding.objectId
-        ? { ...item, objectKind: binding.objectKind, hotelId: binding.hotelId ?? item.hotelId }
-        : item
-    ));
+    const stored={...binding,hotelId};
+    this.state.bindingsByObjectId[binding.objectId] = structuredClone(stored);
     return {
       status: 200,
-      body: { binding, wroteReal: false },
+      body: { binding: structuredClone(stored), wroteReal: false },
       retryable: false,
       officialMethod: 'bind_sync_key',
     };

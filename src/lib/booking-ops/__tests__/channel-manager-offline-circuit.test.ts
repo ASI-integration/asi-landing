@@ -390,9 +390,11 @@ describe('ASI Channel Manager Live Core offline circuit', () => {
       channel: 'corporate',
       externalRef: 'emp-b',
     });
-    expect(a.status).toBe('created');
-    expect(b.status).toBe('conflict');
-    expect(b.conflict?.reason).toBe('corporate_phone');
+    // Corporate phone evidence alone is not personal identity proof.
+    expect(a.status).toBe('unverified');
+    expect(b.status).toBe('unverified');
+    expect(store.byVerifiedPhone.size).toBe(0);
+    expect(store.guests.size).toBe(0);
   });
 
   it('rejects lock-code payloads before they reach guest memory', () => {
@@ -484,4 +486,143 @@ describe('ASI Channel Manager Live Core offline circuit', () => {
     await expect(prep.adapter.writePrices()).rejects.toMatchObject({ code: CHANNEL_MANAGER_WRITES_DISABLED_CODE });
     await expect(prep.adapter.readBookings()).rejects.toMatchObject({ code: REAL_API_NOT_CONNECTED_CODE });
   });
+});
+
+it.each(['corporate','direct_corporate'])('does not index corporate phone as personal identity: %s',channel=>{
+ const store=createChannelIdentityStore();
+ const corporate=bindVerifiedChannelIdentity(store,{channel,externalRef:'corporate-ref',operatorConfirm:true,verifiedPhone:'+79991234567',bookingDocumentMatch:true});
+ expect(corporate.status).toBe('created');expect(store.byVerifiedPhone.size).toBe(0);
+ const guest=bindVerifiedChannelIdentity(store,{channel:'telegram',externalRef:'personal-ref',verifiedPhone:'+79991234567',bookingDocumentMatch:true});
+ expect(guest.status).toBe('created');expect(guest.guestId).not.toBe(corporate.guestId);
+});
+
+it('does not let another OTA cancel a booking with the same external ID',()=>{
+ const cm=circuit();expect(cm.applyEvent(booking({externalBookingId:'same',op:'created',channel:'avito'})).accepted).toBe(true);
+ expect(cm.applyEvent(booking({externalBookingId:'same',op:'cancelled',status:'cancelled',channel:'sutochno'}))).toMatchObject({accepted:false,conflict:true});
+ expect(cm.getBookings()[0]).toMatchObject({channel:'avito',status:'confirmed'});
+});
+it('detects channel and property disagreement before accepting a handoff',()=>{
+ const cm=circuit();cm.applyEvent(booking({externalBookingId:'same',op:'created',channel:'avito'}));
+ const row=cm.getBookings()[0];const diff=cm.dualRunCompare([{...row,channel:'sutochno',propertyId:'other'}]).diffs;
+ expect(diff.map(x=>x.field)).toEqual(expect.arrayContaining(['channel','propertyId']));
+});
+
+it('rejects a foreign-property cancellation and preserves occupancy',()=>{
+ const cm=circuit();cm.applyEvent(booking({externalBookingId:'a',op:'created'}));
+ expect(cm.applyEvent(booking({externalBookingId:'a',op:'cancelled',status:'cancelled',propertyId:'other'}))).toMatchObject({accepted:false,conflict:true});
+ expect(cm.getAvailability(PROPERTY,'2026-12-10')).toBe('booked');
+});
+it('does not treat yellow policy review as cancellation permission',()=>{
+ const cm=circuit();cm.applyEvent(booking({externalBookingId:'a',op:'created'}));cm.setOwnerMode('yellow');
+ expect(cm.applyEvent(booking({externalBookingId:'a',op:'updated',status:'cancelled'}))).toMatchObject({accepted:false,decision:'review'});
+ expect(cm.getAvailability(PROPERTY,'2026-12-10')).toBe('booked');
+});
+it('rolls back accepted rows and rates when any incremental row is rejected',()=>{
+ const cm=circuit();
+ const before=cm.snapshot();
+ const result=cm.applyIncrementalBatch(delta('c1',[
+ {externalBookingId:'first',changeKind:'created',status:'confirmed',checkInDate:'2026-12-20',checkOutDate:'2026-12-22'},
+ {externalBookingId:'second',changeKind:'created',status:'confirmed',checkInDate:'2026-12-20',checkOutDate:'2026-12-22'}]));
+ expect(result).toHaveLength(2);
+ expect(result.every(x=>!x.accepted)).toBe(true);
+ expect(cm.getBookings()).toEqual(before.bookings);expect(cm.getRates()).toEqual(before.rates);
+ expect(cm.snapshot().cursor).toEqual(before.cursor);
+});
+
+it('rejects cross-property updates and invalid dates without releasing nights',()=>{
+ const cm=circuit();cm.applyEvent(booking({externalBookingId:'a',op:'created'}));
+ for(const row of [booking({externalBookingId:'a',op:'updated',propertyId:'other'}),booking({externalBookingId:'a',op:'updated',checkInDate:'2026-02-30'}),booking({externalBookingId:'a',op:'updated',checkOutDate:'2026-12-09'})])expect(cm.applyEvent(row).accepted).toBe(false);
+ expect(cm.getAvailability(PROPERTY,'2026-12-10')).toBe('booked');
+ expect(cm.getBookings()[0]).toMatchObject({propertyId:PROPERTY,checkInDate:'2026-12-10'});
+});
+it('applies distinct cancellations before replacements in one incremental batch',()=>{
+ const cm=circuit();cm.applyEvent(booking({externalBookingId:'old',op:'created'}));
+ const result=cm.applyIncrementalBatch(delta('c1',[{externalBookingId:'new',changeKind:'created'},{externalBookingId:'old',changeKind:'cancelled',status:'cancelled'}]));
+ expect(result.map(r=>r.accepted)).toEqual([true,true]);
+ expect(cm.getBookings()).toEqual(expect.arrayContaining([expect.objectContaining({externalBookingId:'old',status:'cancelled'}),expect.objectContaining({externalBookingId:'new',status:'confirmed'})]));
+ expect(cm.getAvailability(PROPERTY,'2026-12-10')).toBe('booked');
+});
+
+it('does not reassign an already verified booking to a different guest or duplicate stay credit',()=>{
+ const cm=circuit();cm.applyEvent(booking({externalBookingId:'linked',op:'created'}));
+ const first=cm.linkImportedBookingToGuest({bookingId:'linked',evidence:{telegramId:'tg-one',externalRef:'first',channel:'telegram'}});
+ cm.applyEvent(booking({externalBookingId:'linked',op:'updated',checkOutDate:'2026-12-13'}));
+ const second=cm.linkImportedBookingToGuest({bookingId:'linked',evidence:{telegramId:'tg-two',externalRef:'second',channel:'telegram'}});
+ expect(second.status).toBe('conflict');expect(cm.getBookings()[0].guestId).toBe(first.guestId);
+ expect(cm.getGuestMemory(ACCOUNT,first.guestId!)?.stayCount).toBe(1);expect(cm.snapshot().guestMemory).toHaveLength(1);
+});
+
+it('rejects stale revisions and replayed explicit keys after snapshot restore',()=>{
+ const cm=circuit();const first=booking({externalBookingId:'rev',op:'created',externalRevision:1,idempotencyKey:'k1'});
+ expect(cm.applyEvent(first).accepted).toBe(true);
+ expect(cm.applyEvent({...first,op:'updated',externalRevision:2,idempotencyKey:'k2',checkInDate:'2026-12-15',checkOutDate:'2026-12-17'}).accepted).toBe(true);
+ const restored=AsiLiveCoreOfflineCircuit.restore(cm.snapshot());
+ expect(restored.applyEvent(first)).toMatchObject({replayed:true,skipped:true});
+ expect(restored.applyEvent({...first,externalRevision:2,idempotencyKey:'other'}).replayed).toBe(true);
+ expect(restored.getAvailability(PROPERTY,'2026-12-15')).toBe('booked');
+ expect(restored.getAvailability(PROPERTY,'2026-12-10')).toBe('open');
+ const a=booking({externalBookingId:'legacy',op:'created',idempotencyKey:'old',checkInDate:'2026-12-20',checkOutDate:'2026-12-22'});
+ restored.applyEvent(a);restored.applyEvent({...a,op:'updated',idempotencyKey:'new',checkInDate:'2026-12-23',checkOutDate:'2026-12-25'});
+ expect(restored.applyEvent(a).replayed).toBe(true);expect(restored.getAvailability(PROPERTY,'2026-12-23')).toBe('booked');
+});
+
+it('retains the canonical fingerprint of an unversioned event across restart and a later modification',()=>{
+ const cm=circuit();const old=booking({externalBookingId:'unversioned',op:'created'});
+ expect(cm.applyEvent(old).accepted).toBe(true);
+ expect(cm.applyEvent({...old,op:'updated',checkInDate:'2026-12-15',checkOutDate:'2026-12-17'}).accepted).toBe(true);
+ const restored=AsiLiveCoreOfflineCircuit.restore(cm.snapshot());
+ expect(restored.applyEvent({...old,op:'updated',idempotencyKey:'different-delivery-key'})).toMatchObject({replayed:true,skipped:true});
+ expect(restored.getAvailability(PROPERTY,'2026-12-15')).toBe('booked');
+ expect(restored.getAvailability(PROPERTY,'2026-12-10')).toBe('open');
+});
+
+it('rejects contradictory cancellation and late terminal reopening without touching occupancy',()=>{
+ const cm=circuit();const first=booking({externalBookingId:'strict-status',op:'created',externalRevision:1});
+ expect(cm.applyEvent(first).accepted).toBe(true);
+ expect(cm.applyEvent({...first,op:'cancelled',externalRevision:2})).toMatchObject({accepted:false,message:'booking_status_operation_conflict'});
+ expect(cm.getAvailability(PROPERTY,'2026-12-10')).toBe('booked');
+ expect(cm.applyEvent({...first,op:'cancelled',status:'cancelled',externalRevision:2}).accepted).toBe(true);
+ expect(cm.applyEvent({...first,op:'updated',externalRevision:3}).replayed).toBe(true);
+ expect(cm.getAvailability(PROPERTY,'2026-12-10')).toBe('open');
+});
+it('accepts a contact-only revision, and does not restore an older contact after restart',()=>{
+ const cm=circuit();const first=booking({externalBookingId:'contact-v',op:'created',externalRevision:1,contactRevision:1,guestSafeName:'Initial',guestContactRef:'ref-old'});
+ expect(cm.applyEvent(first).accepted).toBe(true);
+ const correction={...first,op:'updated' as const,contactRevision:2,guestSafeName:'Corrected',guestContactRef:'ref-new'};
+ expect(cm.applyEvent(correction)).toMatchObject({accepted:true,replayed:false,booking:{guestSafeName:'Corrected',guestContactRef:'ref-new',contactRevision:2}});
+ const restored=AsiLiveCoreOfflineCircuit.restore(cm.snapshot());
+ expect(restored.applyEvent(first).replayed).toBe(true);
+ expect(restored.applyEvent({...first,op:'updated',externalRevision:2,checkOutDate:'2026-12-13'})).toMatchObject({accepted:true,booking:{guestContactRef:'ref-new',contactRevision:2,checkOutDate:'2026-12-13'}});
+});
+it('rejects an old unversioned contact state independently of the booking state',()=>{
+ const cm=circuit();const first=booking({externalBookingId:'contact-no-v',op:'created',guestSafeName:'Old',guestContactRef:'old'});
+ expect(cm.applyEvent(first).accepted).toBe(true);
+ expect(cm.applyEvent({...first,op:'updated',guestSafeName:'New',guestContactRef:'new'})).toMatchObject({accepted:true,replayed:false});
+ const restored=AsiLiveCoreOfflineCircuit.restore(cm.snapshot());expect(restored.applyEvent({...first,op:'updated'}).replayed).toBe(true);
+ expect(restored.getBookings()[0].guestContactRef).toBe('new');
+});
+
+it('advances identical contact watermark and rejects the intermediate stale revision after restart',()=>{
+ const cm=circuit();const first=booking({externalBookingId:'contact-watermark',op:'created',externalRevision:1,contactRevision:5,guestSafeName:'Same',guestContactRef:'same'});
+ expect(cm.applyEvent(first).accepted).toBe(true);
+ expect(cm.applyEvent({...first,op:'updated',contactRevision:7}).booking?.contactRevision).toBe(7);
+ const restored=AsiLiveCoreOfflineCircuit.restore(cm.snapshot());
+ expect(restored.applyEvent({...first,op:'updated',contactRevision:6,guestSafeName:'Old',guestContactRef:'old'}).replayed).toBe(true);
+ expect(restored.getBookings()[0]).toMatchObject({contactRevision:7,guestContactRef:'same'});
+});
+
+
+it('separates contact and booking watermarks even when stale booking payload changes status or dates',()=>{
+ const cm=circuit();const first=booking({externalBookingId:'independent-contact',op:'created',externalRevision:10,contactRevision:5,guestSafeName:'Initial',guestContactRef:'ref-five'});
+ expect(cm.applyEvent(first).accepted).toBe(true);
+ expect(cm.applyEvent({...first,op:'cancelled',status:'cancelled',externalRevision:9,contactRevision:6,guestSafeName:'New',guestContactRef:'ref-six'})).toMatchObject({accepted:true,replayed:false,message:'contact_updated',booking:{status:first.status,externalRevision:10,contactRevision:6,guestContactRef:'ref-six'}});
+ expect(cm.getAvailability(PROPERTY,'2026-12-10')).toBe('booked');
+ const restored=AsiLiveCoreOfflineCircuit.restore(cm.snapshot());
+ for(const [rev,date] of [[6,'2026-12-13'],[5,'2026-12-14']] as const){
+  expect(restored.applyEvent({...first,op:'updated',externalRevision:rev===6?11:12,contactRevision:rev,guestSafeName:'Poisoned',guestContactRef:'poisoned',checkOutDate:date})).toMatchObject({accepted:true,booking:{contactRevision:6,guestSafeName:'New',guestContactRef:'ref-six',checkOutDate:date}});
+ }
+ expect(restored.applyEvent({...first,op:'updated',externalRevision:undefined,contactRevision:7,guestContactRef:'ref-seven'})).toMatchObject({accepted:true,booking:{externalRevision:12,contactRevision:7,guestContactRef:'ref-seven',checkOutDate:'2026-12-14'}});
+ expect(restored.applyEvent({...first,op:'cancelled',status:'cancelled',externalRevision:13,contactRevision:6})).toMatchObject({accepted:true,booking:{status:'cancelled',contactRevision:7,guestContactRef:'ref-seven'}});
+ expect(restored.applyEvent({...first,op:'updated',externalRevision:12,contactRevision:8,guestContactRef:'ref-eight'})).toMatchObject({accepted:true,booking:{status:'cancelled',externalRevision:13,contactRevision:8,guestContactRef:'ref-eight'}});
+ expect(restored.getAvailability(PROPERTY,'2026-12-10')).toBe('open');
 });

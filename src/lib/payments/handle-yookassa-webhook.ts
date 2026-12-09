@@ -55,7 +55,7 @@ export async function handleYookassaWebhook(req: Request): Promise<NextResponse>
       // across concurrent delivery and a lost RPC response.
       await settleUnifiedSubscription({
         orderId: String(meta.order_id ?? ''), paymentId: transactionId,
-        amountMinor: verified.amountMinor, currency: verified.currency, status,
+        amountMinor: verified.amountMinor, currency: verified.currency, status, merchantRef:verified.merchantRef,
       });
       return NextResponse.json({ received: true });
     }
@@ -70,13 +70,19 @@ export async function handleYookassaWebhook(req: Request): Promise<NextResponse>
     const completionScope = 'yookassa-operational-completion-v2';
     const completionId = `${verified.event}:${transactionId}`;
     if (await readDurableWebhookCompletion(completionScope, completionId)) return NextResponse.json({ received: true });
+    // A legacy marker is only a claim, not proof of completed work. Never
+    // replay settlement or guest notifications across the cutover.
+    if (await readDurableWebhookCompletion('yookassa', eventId ?? transactionId)) {
+      return NextResponse.json({ received: true, status: 'legacy_claim_requires_reconciliation' }, { status: 503 });
+    }
     const payment = await settleVerifiedOperationalPayment({
-      transactionId, amount: verified.amountMinor, currency: verified.currency, status,
+      transactionId, amount: verified.amountMinor, currency: verified.currency, status, merchantRef:verified.merchantRef,
+      ...(meta?.payment_id?{localOrderId:meta.payment_id}:{}),
     });
 
     if (status === 'paid' && payment.chatId) {
       const numericChatId = Number(payment.chatId);
-      await persistPaymentSessionStatus(numericChatId, SessionStatus.Paid);
+      await persistPaymentSessionStatus(numericChatId, SessionStatus.Paid, payment.id);
       const outcome = await sendPaymentConfirmation({
         paymentId: payment.id,
         chatId: numericChatId,
@@ -90,7 +96,7 @@ export async function handleYookassaWebhook(req: Request): Promise<NextResponse>
     }
 
     if (status === 'cancelled' && payment.chatId) {
-      await persistPaymentSessionStatus(Number(payment.chatId), SessionStatus.Cancelled);
+      await persistPaymentSessionStatus(Number(payment.chatId), SessionStatus.Cancelled, payment.id);
     }
 
     // Mark completion only after idempotent settlement and follow-up work.
@@ -106,6 +112,7 @@ type VerifiedYooKassaNotification = {
   event: 'payment.succeeded' | 'payment.canceled';
   payment: Record<string, unknown>;
   amountMinor: number;
+  merchantRef: string;
   currency: string;
 };
 
@@ -165,5 +172,5 @@ export async function isYooKassaWebhookSourceVerified(req: Request): Promise<Ver
       || typeof currency !== 'string' || !/^[A-Z]{3}$/.test(currency)) return null;
   const amountMinor = Number(value.replace('.', ''));
   if (!Number.isSafeInteger(amountMinor) || amountMinor <= 0) return null;
-  return { event, payment, amountMinor, currency };
+  return { event, payment, amountMinor, currency, merchantRef:credentials.shopId };
 }

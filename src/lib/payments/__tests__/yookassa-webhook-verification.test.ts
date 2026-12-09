@@ -77,7 +77,7 @@ describe('YooKassa authenticated object verification', () => {
       expect.objectContaining({ method: 'GET', redirect: 'error', cache: 'no-store',
         headers: expect.objectContaining({ Authorization: 'Basic ' + Buffer.from('fake-shop:fake-key').toString('base64') }) }),
     );
-    expect(mocks.settlePayment).toHaveBeenCalledWith({ transactionId:id, amount:1234, currency:'RUB', status:'paid' });
+    expect(mocks.settlePayment).toHaveBeenCalledWith({ transactionId:id, amount:1234, currency:'RUB', status:'paid', merchantRef:'fake-shop' });
     expect(mocks.from).not.toHaveBeenCalled();
   });
   it('rejects spoofed forwarding headers and malformed object ID without API calls', async () => {
@@ -114,13 +114,13 @@ describe('YooKassa authenticated object verification', () => {
   it('verifies a cancellation against the authoritative canceled object', async () => {
     mockApi(actual('canceled'));
     expect((await handleYookassaWebhook(notification('payment.canceled', actual('canceled')))).status).toBe(200);
-    expect(mocks.settlePayment).toHaveBeenCalledWith({ transactionId:id, amount:1234, currency:'RUB', status:'cancelled' });
+    expect(mocks.settlePayment).toHaveBeenCalledWith({ transactionId:id, amount:1234, currency:'RUB', status:'cancelled', merchantRef:'fake-shop' });
   });
   it('does not trust an API object inconsistent with the local payment amount', async () => {
     mockApi({ ...actual(), amount: { value: '99.99', currency: 'RUB' } });
     mocks.settlePayment.mockRejectedValueOnce(new Error('verified_payment_binding_unavailable'));
     expect((await handleYookassaWebhook(notification())).status).toBe(500);
-    expect(mocks.settlePayment).toHaveBeenCalledWith({ transactionId:id, amount:9999, currency:'RUB', status:'paid' });
+    expect(mocks.settlePayment).toHaveBeenCalledWith({ transactionId:id, amount:9999, currency:'RUB', status:'paid', merchantRef:'fake-shop' });
   });
   it('remains disabled without making an API call', async () => {
     vi.stubEnv('YOOKASSA_ENABLED', 'false');
@@ -180,7 +180,7 @@ describe('unified order webhook', () => {
     mocks.rpc.mockResolvedValue({data:true,error:null});
     expect((await handleYookassaWebhook(notification())).status).toBe(200);
     expect(mocks.rpc).toHaveBeenCalledWith('ru_asi_settle_unified_subscription',{
-      p_order_id:orderId,p_payment_id:id,p_amount_minor:1234,p_currency:'RUB',p_status:'paid',
+      p_order_id:orderId,p_payment_id:id,p_amount_minor:1234,p_currency:'RUB',p_status:'paid',p_merchant_ref:'fake-shop',
     });
     expect(mocks.from).not.toHaveBeenCalled();
     expect(mocks.send).not.toHaveBeenCalled();
@@ -216,4 +216,12 @@ describe('unified order webhook', () => {
     expect((await handleYookassaWebhook(notification())).status).toBe(500);
     expect(mocks.rpc).not.toHaveBeenCalled();
   });
+});
+
+it.each(['payment.succeeded','payment.canceled'])('does not replay a legacy claim: %s',async event=>{
+ mockApi(actual(event==='payment.succeeded'?'succeeded':'canceled'));
+ mocks.readCompletion.mockImplementation(async(provider:string,eventId:string)=>provider==='yookassa'&&eventId===id);
+ const res=await handleYookassaWebhook(notification(event,actual(event==='payment.succeeded'?'succeeded':'canceled')));
+ expect(res.status).toBe(503);expect(await res.json()).toMatchObject({status:'legacy_claim_requires_reconciliation'});
+ noMutation();expect(mocks.transition).not.toHaveBeenCalled();expect(mocks.markCompletion).not.toHaveBeenCalled();
 });

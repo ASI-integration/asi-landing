@@ -1,3 +1,4 @@
+import {fixtureEntityMutation,fixturePropertyLease,fixtureManualLease,manualLeaseRpcNames} from './channel-manager-entity-fence-fixture';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 type Row = Record<string, any>;
@@ -207,10 +208,11 @@ function acquireLiveSyncGuardScopedInMemory(args: Record<string, unknown> = {}) 
   return { data: { success: true, run: { ...run } }, error: null };
 }
 
+vi.mock('../channel-import-transaction-runtime',()=>({runSutochnoImportTransaction:async(work:()=>Promise<unknown>)=>work()}));
 vi.mock('@/lib/supabase', () => ({
   supabase: {
     from: (...args: unknown[]) => supabaseFrom(...args),
-    rpc: (...args: unknown[]) => supabaseRpc(...args),
+    rpc: (...args: unknown[]) => args[0]==='booking_cm_mutate_import_entities_v1'?fixtureEntityMutation(rows,(args[1]??{}) as Row):manualLeaseRpcNames.includes(String(args[0]))?fixtureManualLease(rows,String(args[0]),(args[1]??{}) as Row):supabaseRpc(...args),
   },
 }));
 const { auditOverride } = vi.hoisted(() => ({ auditOverride: vi.fn() }));
@@ -339,7 +341,20 @@ beforeEach(() => {
     delete: vi.fn(() => new Query(table, { deleteMode: true })),
   }));
   supabaseRpc.mockImplementation(async (fnName: string, args?: Record<string, unknown>) => {
-    if (['acquire_booking_ops_alert_run_lock', 'release_booking_ops_alert_run_lock'].includes(fnName)) return { data: true, error: null };
+    if (['acquire_booking_ops_alert_run_lock', 'release_booking_ops_alert_run_lock', 'booking_cm_renew_live_lease_v1'].includes(fnName)) return fixturePropertyLease(rows,fnName,args??{});
+    if(fnName==='booking_cm_persist_availability_check_fenced_v1'){
+      const scope=args?.p_scope as Row;const value=args?.p_values as Row;
+      const connection=rows('booking_channel_manager_connections').find(row=>row.id===scope.connectionId);
+      const failure=validateConnectionScopeInMemory(scope.connectionId,{...scope,accountId:connection?.metadata?.accountId??null});if(failure)return failure;
+      const property=rows('properties').find(row=>row.id===scope.propertyId);
+      if(property?.account_id!==scope.accountId||(connection?.metadata?.accountId&&connection.metadata.accountId!==scope.accountId))return {data:null,error:{message:'canonical account mismatch'}};
+      if(connection?.metadata?.liveSyncLease?.runId!==args?.p_run_id||connection?.metadata?.liveSyncLease?.status!=='held'||value.account_id!==scope.accountId||(value.property_id&&value.property_id!==scope.propertyId))return {data:null,error:{message:'lease or scope lost'}};
+      const booking=value.booking_id?rows('booking_ops_records').find(row=>row.id===value.booking_id&&row.account_id===scope.accountId&&row.property_id===scope.propertyId):null;
+      if(value.booking_id&&!booking)return {data:null,error:{message:'booking scope lost'}};
+      rows('booking_overbooking_conflict_checks').push({...value});
+      if(booking)Object.assign(booking,{availability_status:value.status==='no_conflict'?'held':value.status==='missing_data'?'missing_data':value.status==='failed'?'blocked':'conflict',overbooking_risk_status:value.status,availability_summary:{status:value.status,check_id:value.id,blockers:value.blockers}});
+      return {data:value.id,error:null};
+    }
     if (fnName === 'channel_manager_set_live_sync_lease_scoped_v1') {
       return setLiveSyncLeaseInMemory(args ?? {});
     }

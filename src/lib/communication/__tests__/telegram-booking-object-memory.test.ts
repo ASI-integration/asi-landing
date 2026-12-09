@@ -436,3 +436,22 @@ describe('COM-03 verified booking boundary', () => {
     expect(fields.object?.accessInstructions).toBeUndefined();
   });
 });
+
+it.each([{reservationId:'different-stay',propertyId:'test-prop-tg-live'},{reservationId:TEST_BOOKING.reservation_id,propertyId:'different-property'}])('rejects a same-guest email match outside verified scope: %j',async scope=>{
+ const db=makeDb({properties:[propertyRowFromFixture()],reservations:[reservationRowFromFixture({guest_email:'guest@example.test'})]});
+ const result=await resolveEmailGuestBookingObjectContext({guest_email:'guest@example.test',booking_id:TEST_BOOKING.booking_id,db,verifiedIdentity:{role:'guest',entityType:'unknown',status:'resolved',confidence:1,reason:'verified_account_channel_binding',accountId:'account-a',guestId:'test-guest-tg-live',...scope}});
+ expect(result).toMatchObject({booking:null,property:null,access_verified:false,wifi_verified:false,lookup_reason:'verified_email_scope_conflict'});
+});
+
+it('uses the exact verified reservation when the same chat has another stay',async()=>{
+ const db=makeDb({properties:[propertyRowFromFixture()],reservations:[reservationRowFromFixture({id:'older-stay',booking_id:'old-booking'}),reservationRowFromFixture()],identities:[{guest_id:'test-guest-tg-live',telegram_chat_id:920001}]});
+ const verifiedIdentity={role:'guest' as const,entityType:'unknown' as const,status:'resolved' as const,confidence:1,accountId:'account-a',guestId:'test-guest-tg-live',reservationId:TEST_BOOKING.reservation_id,propertyId:TEST_BOOKING.object_id ?? undefined};
+ const scoped=await resolveTelegramGuestBookingObjectContext({telegram_chat_id:920001,verifiedIdentity,db});
+ expect(scoped.booking?.reservation_id).toBe(TEST_BOOKING.reservation_id);
+ expect(scoped.access_verified).toBe(true);
+ const foreign=await resolveTelegramGuestBookingObjectContext({telegram_chat_id:920001,verifiedIdentity:{...verifiedIdentity,accountId:'foreign'},db});
+ expect(foreign.booking).toBeNull();
+ expect(foreign.access_verified).toBe(false);
+ const ambiguous=await resolveTelegramGuestBookingObjectContext({telegram_chat_id:920001,db});
+ expect(ambiguous.access_verified).toBe(false);
+});

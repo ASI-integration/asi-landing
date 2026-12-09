@@ -149,7 +149,9 @@ export function validateSutochnoOccupancyDocument(
   const errors = valid ? [] : formatErrors(validate.errors);
   if (valid && body && typeof body === 'object') {
     const document = body as SutochnoIcalOccupancyDocument;
+    if(/[\r\n]/.test(document.prodid))errors.push('prodid must be a single line');
     for (const event of document.events) {
+      if(/[\r\n]/.test(event.uid)||/[\r\n]/.test(event.summary??''))errors.push('VEVENT text must be a single line');
       try {
         assertValidIsoDate(event.dtstart);
         assertValidIsoDate(event.dtend);
@@ -250,7 +252,9 @@ export function parseSutochnoIcal(calendar: string): SutochnoIcalOccupancyDocume
     throw Object.assign(new Error('iCal exceeds size limit'), { code: SUTOCHNO_SCHEMA_INVALID_CODE });
   }
   const unfolded = calendar.replace(/\r?\n[ \t]/g, '').replace(/\r\n/g, '\n').split('\n');
-  if (!unfolded.some((line) => line.trim() === 'BEGIN:VCALENDAR')) {
+  const nonempty=unfolded.map(line=>line.trim()).filter(Boolean);
+  if (nonempty[0] !== 'BEGIN:VCALENDAR' || nonempty[nonempty.length-1] !== 'END:VCALENDAR' ||
+      nonempty.filter(line=>line==='BEGIN:VCALENDAR').length!==1 || nonempty.filter(line=>line==='END:VCALENDAR').length!==1) {
     throw Object.assign(new Error('iCal calendar required'), { code: SUTOCHNO_SCHEMA_INVALID_CODE });
   }
   let prodid = '';

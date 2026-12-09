@@ -207,7 +207,10 @@ describe('ASI Channel Manager lifecycle integration (offline)', () => {
     expect(packet?.submitted).toBe(false);
     expect(packet?.sealed?.storedInGuestMemory).toBe(false);
     expect(() => foreign.trySubmitMvd('mvd-yes')).toThrowError(expect.objectContaining({ code: RU_MVD_EXTERNAL_SEND_DISABLED }));
-    expect(packet && assertSealedPayloadNotInGuestMemory(foreign.circuit.getGuestMemory(ACCOUNT, 'missing')?.guestId, packet)).toBe(true);
+    const linked=foreign.circuit.linkImportedBookingToGuest({bookingId:'mvd-yes',evidence:{telegramId:'fixture-mvd-guest',channel:'telegram',externalRef:'fixture-mvd-guest'}});
+    const memory=foreign.circuit.getGuestMemory(ACCOUNT,linked.guestId!);
+    expect(memory).not.toBeNull();
+    expect(packet && assertSealedPayloadNotInGuestMemory(JSON.stringify(memory), packet)).toBe(true);
 
     const citizen = integration();
     citizen.setStayProfile(PROPERTY, {
@@ -316,4 +319,39 @@ describe('ASI Channel Manager lifecycle integration (offline)', () => {
     expect(REAL_OTA_PUBLISHING_ENABLED).toBe(false);
     expect(REAL_SENDS_ENABLED).toBe(false);
   });
+});
+
+it('never treats verified cleaning as clearance of a critical property incident',()=>{
+ const cm=integration();cm.applyChannelEvent(booking({externalBookingId:'smoke-block',op:'created'}));
+ cm.confirmCleaning('smoke-block','cleaner-1');
+ cm.ingestDeviceSignal({at:'2026-12-10T12:00:00Z',propertyId:PROPERTY,bookingId:'smoke-block',kind:'smoke',value:1,critical:true});
+ expect(cm.attemptCheckin('smoke-block')).toMatchObject({allowed:false,lock:{granted:false}});
+});
+it('does not reuse verified arrival cleaning after checkout',()=>{
+ const cm=integration();cm.applyChannelEvent(booking({externalBookingId:'turnover',op:'created'}));
+ cm.confirmCleaning('turnover','cleaner-1');
+ const task=cm.checkout('turnover');expect(task.confirmedReady).toBe(false);expect(task.status).not.toBe('verified');
+});
+it('does not mark dry-run check-in instructions as delivered',()=>{
+ const cm=integration();cm.applyChannelEvent(booking({externalBookingId:'draft-only',op:'created'}));
+ cm.confirmCleaning('draft-only','cleaner-1');expect(cm.attemptCheckin('draft-only').allowed).toBe(true);
+ expect(cm.getLifecycleGates('draft-only').find(x=>x.gateKey==='checkin_instructions_sent')?.status).not.toBe('completed');
+});
+
+it('recomputes registration readiness after the stay profile changes',()=>{
+ const cm=integration();cm.applyChannelEvent(booking({externalBookingId:'profile-change',op:'created'}));
+ expect(cm.getMvdPacket('profile-change')?.applicable).toBe(false);
+ cm.setStayProfile(PROPERTY,{lodgingKind:'short_term_dwelling',receivingParty:'individual_host',jurisdiction:'RU',guestStatus:'foreign_citizen',guestCount:2,language:'en'});
+ expect(cm.getMvdPacket('profile-change')).toMatchObject({applicable:true,submitted:false});
+});
+
+
+it('does not replay lifecycle or housekeeping on stale booking with fresh contact revision',()=>{
+ const cm=integration();const first=booking({externalBookingId:'contact-no-lifecycle-replay',op:'created',externalRevision:10,contactRevision:5});
+ expect(cm.applyChannelEvent(first).accepted).toBe(true);
+ const before=structuredClone({housekeeping:cm.getHousekeeping(first.externalBookingId),gates:cm.getLifecycleGates(first.externalBookingId),drafts:cm.getCommunicationDrafts(first.externalBookingId)});
+ expect(cm.applyChannelEvent({...first,op:'cancelled',status:'cancelled',externalRevision:9,contactRevision:6,guestContactRef:'fresh-contact'})).toMatchObject({accepted:true,message:'contact_updated',booking:{status:'confirmed',contactRevision:6,guestContactRef:'fresh-contact'}});
+ expect({housekeeping:cm.getHousekeeping(first.externalBookingId),gates:cm.getLifecycleGates(first.externalBookingId),drafts:cm.getCommunicationDrafts(first.externalBookingId)}).toEqual(before);
+ expect(cm.applyChannelEvent({...first,op:'updated',externalRevision:10,contactRevision:7,guestContactRef:null})).toMatchObject({accepted:true,booking:{guestContactRef:'fresh-contact',contactRevision:7}});
+ expect(cm.getSentCount()).toBe(0);
 });

@@ -422,9 +422,9 @@ export function PremiumLocationReportPdf({ model }: { model: PremiumPdfViewModel
         {model.futureDevelopmentSlots.length ? (
           <div className="space-y-3">
             <p className="text-sm font-bold text-slate-950">Сигналы развития района</p>
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="premium-pdf-development-slots grid gap-3 sm:grid-cols-2">
               {model.futureDevelopmentSlots.map(slot => (
-                <div key={slot.id} className="premium-pdf-avoid-break rounded-xl border border-slate-200 bg-white p-4 text-sm shadow-sm">
+                <div key={slot.id} data-development-slot={slot.id} className="premium-pdf-avoid-break rounded-xl border border-slate-200 bg-white p-4 text-sm shadow-sm">
                   <p className="font-bold text-slate-950">{slot.titleRu}</p>
                   <ul className="mt-3 space-y-2">
                     {slot.items.map((item, index) => (

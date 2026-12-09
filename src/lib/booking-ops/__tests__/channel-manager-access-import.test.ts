@@ -1,3 +1,4 @@
+import {fixtureEntityMutation,fixturePropertyLease,fixtureManualLease,manualLeaseRpcNames} from './channel-manager-entity-fence-fixture';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 type Row = Record<string, any>;
@@ -31,8 +32,10 @@ class Query {
   then(resolve: (value: ReturnType<Query['execute']>) => void) { resolve(this.execute()); }
 }
 
+vi.mock('../channel-import-transaction-runtime',()=>({runSutochnoImportTransaction:async(work:()=>Promise<unknown>)=>work()}));
 vi.mock('@/lib/supabase', () => ({
   supabase: {
+    rpc: vi.fn(async(name:string,args:Row)=>name==='booking_cm_mutate_import_entities_v1'?fixtureEntityMutation(rows,args):manualLeaseRpcNames.includes(name)?fixtureManualLease(rows,name,args):{data:null,error:{message:'unexpected rpc '+name}}),
     from: vi.fn((table: string) => ({
       select: vi.fn((_columns = '*', options?: { count?: string; head?: boolean }) => new Query(table, { count: Boolean(options?.count), head: options?.head })),
       insert: vi.fn((input: Row | Row[]) => {
@@ -77,7 +80,7 @@ beforeEach(() => {
     id: PROPERTY_ID, owner_setup_id: OWNER_ID, property_id: 'prop-a', title: 'Лесной дом', address_city: 'Тверь', guest_capacity: 4,
     channel_access_status: 'not_requested', created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
   });
-  rows('properties').push({ id: 'prop-a', account_id: 'acct-access-import' });
+  rows('properties').push({ id: 'prop-a', account_id: 'acct-access-import' },{id:'prop-b',account_id:'acct-access-import'});
   canAutoSendCommunicationIntent.mockResolvedValue({ eligible: false, reason: 'global_off' });
   processInboundBookingRequest.mockImplementation(async (
     input: Row,

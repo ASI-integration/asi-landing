@@ -113,9 +113,9 @@ vi.mock('../property-knowledge', () => ({
   lookupPropertyKnowledge,
   lookupPropertyKnowledgeBatch: vi.fn(async () => new Map()),
 }));
+vi.mock('../readiness-server', () => ({ fetchTelegramDraftStatusesForRecord }));
 vi.mock('../readiness', () => ({
   attachBookingReadiness: (record: Row) => record,
-  fetchTelegramDraftStatusesForRecord,
 }));
 vi.mock('../alerts', () => ({
   attachBookingOpsAlerts: (record: Row) => record,

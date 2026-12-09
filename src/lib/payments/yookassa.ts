@@ -1,5 +1,5 @@
 import { guardExternalEffect } from '@/lib/safety/no-external-effects';
-import { PaymentProvider, PaymentRequest, PaymentStatus } from './types';
+import { PaymentProvider, PaymentRequest, PaymentStatus, RecoveredProviderPayment } from './types';
 import {
   COMMUNICATION_PILOT_PAYMENT_DESCRIPTION,
   getYooKassaCredentials,
@@ -103,8 +103,10 @@ export class YookassaProvider implements PaymentProvider, YooKassaProviderSkelet
       throw new YooKassaDisabledError();
     }
 
+    if((params.providerMerchantRef!==undefined||process.env.NODE_ENV!=='test')&&params.providerMerchantRef!==credentials.shopId)throw Error('payment_merchant_binding_mismatch');
     const response = await fetch('https://api.yookassa.ru/v3/payments', {
       method: 'POST',
+      redirect:'error',signal:AbortSignal.timeout(10000),
       headers: {
         Authorization: `Basic ${Buffer.from(`${credentials.shopId}:${credentials.secretKey}`).toString('base64')}`,
         'Content-Type': 'application/json',
@@ -143,6 +145,31 @@ export class YookassaProvider implements PaymentProvider, YooKassaProviderSkelet
     }
 
     return { paymentUrl, transactionId: payment.id };
+  }
+
+  async reconcileClaim(payment:PaymentRequest):Promise<RecoveredProviderPayment|null>{
+    guardExternalEffect('yookassa.reconcileClaim');
+    const credentials=getYooKassaCredentials();if(!credentials)throw new YooKassaDisabledError();
+    if((payment.providerMerchantRef!==undefined||process.env.NODE_ENV!=='test')&&payment.providerMerchantRef!==credentials.shopId)throw Error('payment_merchant_binding_mismatch');
+    type Row={id:string;status:string;paid:boolean;test:boolean;metadata?:Record<string,string>;amount?:{value:string;currency:string};confirmation?:{confirmation_url?:string}};
+    const matches:Row[]=[];let cursor:string|undefined;
+    for(let page=0;page<10;page++){
+      const url=new URL('https://api.yookassa.ru/v3/payments');url.searchParams.set('limit','100');url.searchParams.set('created_at.gte',new Date(payment.createdAt.getTime()-60000).toISOString());if(cursor)url.searchParams.set('cursor',cursor);
+      const response=await fetch(url.toString(),{method:'GET',headers:{Authorization:'Basic '+Buffer.from(credentials.shopId+':'+credentials.secretKey).toString('base64'),Accept:'application/json'},redirect:'error',cache:'no-store',signal:AbortSignal.timeout(5000)});
+      if(!response.ok)throw Error('provider_reconcile_unavailable');
+      const list=await response.json() as {items?:Row[];next_cursor?:string};if(!Array.isArray(list.items))throw Error('provider_reconcile_invalid');
+      matches.push(...list.items.filter(row=>row.metadata?.payment_id===payment.id));
+      if(!list.next_cursor){
+        if(matches.length>1)throw Error('provider_reconcile_ambiguous');const row=matches[0];if(!row)return null;
+        if(!row.id||row.test!==false||row.amount?.value!==(payment.amount/100).toFixed(2)||row.amount?.currency!==payment.currency)throw Error('provider_reconcile_terms_conflict');
+        if(row.status==='succeeded'&&row.paid)return {transactionId:row.id,status:'paid'};
+        if(row.status==='canceled'&&!row.paid)return {transactionId:row.id,status:'cancelled'};
+        if(row.status==='pending'&&!row.paid&&row.confirmation?.confirmation_url)return {transactionId:row.id,paymentUrl:row.confirmation.confirmation_url,status:'pending'};
+        throw Error('provider_reconcile_state_unknown');
+      }
+      if(list.next_cursor===cursor)throw Error('provider_reconcile_pagination_invalid');cursor=list.next_cursor;
+    }
+    throw Error('provider_reconcile_limit');
   }
 
   verifyWebhookSignature(_payload: string | Buffer, _signature: string): boolean {

@@ -90,9 +90,25 @@ describe('LocationReportPublicPreview', () => {
     expect(html).not.toContain('Доступно в полном отчёте');
     expect(html).not.toContain('Подробный разбор по этому блоку доступен в полном отчёте.');
     expect(html).not.toContain('предпросмотр');
-    expect(html).toContain('Потенциал:');
-    expect(html).toContain('75–85%');
+    expect(html).toContain('Предварительный вывод: есть факторы спроса');
+    expect(html).not.toContain('Потенциал: 75–85%');
+    expect(html).toContain('75–85%'); // illustrative gallery only
     expect(html).not.toContain('7.8');
+  });
+
+  it('does not invent a numeric headline when no legacy score exists', () => {
+    const html = renderToStaticMarkup(<LocationReportPublicPreview report={{...report, vziV2Public:undefined,
+      freeSummary:{...report.freeSummary!,publicScore:null,vziV2Public:undefined}
+    }} />);
+    expect(html).toContain('Недостаточно данных для оценки');
+    expect(html).not.toContain('Потенциал: 75–85%');
+  });
+  it('uses canonical demand interval instead of an illustrative or legacy score', () => {
+    const html = renderToStaticMarkup(<LocationReportPublicPreview report={{...report,
+      freeSummary:{...report.freeSummary!,vziV2Public:{status:'interval',score:null,interval:{low:12,high:24},labelRu:'ВЗИ: 12–24%',explanationRu:'ВЗИ'}}
+    }} />);
+    expect(html).toContain('Устойчивый спрос: 12–24% (предварительно)');
+    expect(html).not.toContain('ВЗИ:');
   });
 
   it('renders the full public paid value inventory from the canonical paid report sections', () => {

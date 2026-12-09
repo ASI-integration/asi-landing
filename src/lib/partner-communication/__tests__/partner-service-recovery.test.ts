@@ -12,7 +12,7 @@ import {
   validateTrustedPartnerRecoveryEvent,
   type PartnerRecoveryDatabase,
 } from '../recovery';
-import { handlePartnerCommunicationEvent } from '../../../app/api/partner/v1/communication/events/route';
+import { handlePartnerCommunicationEvent } from '../../../app/api/partner/v1/communication/events/handler';
 
 type Row = Record<string, any>;
 

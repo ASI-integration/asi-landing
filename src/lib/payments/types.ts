@@ -1,6 +1,7 @@
 export type PaymentProviderType = 'stripe' | 'yookassa';
 
 export type PaymentStatus =
+  | 'PENDING_PROVIDER'
   | 'pending'
   | 'requires_action'
   | 'paid'
@@ -14,6 +15,13 @@ export interface PaymentRequest {
   id: string;
   provider: PaymentProviderType;
   providerTransactionId: string | null;
+  requestKey?: string;
+  /** Stable provider idempotency key is the immutable local payment ID. */
+  providerIdempotencyKey?: string;
+  /** Original non-secret YooKassa shop ID; immutable after claim. */
+  providerMerchantRef?: string;
+  /** Persisted before dispatch; absent on legacy claims not safe to retransmit. */
+  providerRetryUntil?: Date;
   reservationId?: string;
   propertyId?: string;
   listingId?: string;
@@ -31,7 +39,12 @@ export interface PaymentRequest {
   updatedAt: Date;
 }
 
+export type RecoveredProviderPayment={transactionId:string;paymentUrl?:string;status:'pending'|'paid'|'cancelled'|'expired'};
+
 export interface PaymentProvider {
+  /** Authenticated, read-only reconciliation by local ID stored in provider metadata. */
+  reconcileClaim?(payment:PaymentRequest):Promise<RecoveredProviderPayment|null>;
+
   /**
    * Creates a provider checkout session and returns the payment URL and provider transaction ID.
    * Receives the full internal record (minus provider-assigned fields) so it can embed the

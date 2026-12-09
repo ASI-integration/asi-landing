@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildAnalysis, buildRuVziV2Analysis } from '../gravity-scoring';
 import { buildLocationDecision } from '../location-decision-kernel';
-import { projectVziV2Public, publicScorePresentationFromDecision, resolveVziV2Public } from '../location-score-public';
+import { projectVziV2Public, publicScorePresentationFromDecision, resolveVziV2Public, withPublicVziV2 } from '../location-score-public';
 import { resolveRuResidentialVziProjection } from '../ru-residential-ui-projection';
 import { buildFreeLocationReportViewModel } from '../free-report-renderer';
 import { buildLocationStandaloneReport } from '../standalone-report';
@@ -73,4 +73,11 @@ describe('LOC-03 VZI presentation custody', () => {
     expect(projectVziV2Public(r).score).toBe(0);
     expect(projectVziV2Public(r, true).score).toBeNull();
   });
+});
+
+it.each(['analysisIncomplete','scoreBlockedDueToIncompleteData'] as const)('blocks serialization of an otherwise complete VZI result when %s is set',flag=>{
+ const analysis=buildAnalysis(elements,lat,lon,{vziV2:{sources:1,allowlist:1,geocode:1}});
+ expect(withPublicVziV2(analysis).vziV2Public?.status).toBe('published');
+ analysis.analysisIntegrity={analysisIncomplete:false,scoreBlockedDueToIncompleteData:false,reasons:[],[flag]:true};
+ const result=withPublicVziV2(analysis);expect(result.vziV2).toBeUndefined();expect(result.vziV2Public).toMatchObject({status:'insufficient_data',score:null,interval:null});expect(result.seasonalBeachCandidate).toBeUndefined();
 });

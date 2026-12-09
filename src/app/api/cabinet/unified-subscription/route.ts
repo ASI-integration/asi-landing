@@ -1,3 +1,4 @@
+import {getYooKassaCredentials} from '@/lib/payments/yookassa-env';
 import { NextResponse } from 'next/server';
 import { requireCabinetSession } from '@/lib/cabinet/api-auth';
 import { getIsRuHost } from '@/lib/getIsRuHost';
@@ -57,7 +58,7 @@ export async function POST(req:Request){
    const eligible=new Set((await portfolio(account)).map(p=>p.id));
    if(body.propertyIds.some((id:string)=>!eligible.has(id)))return fail('report_or_scope_required',409);
    const {data,error}=await supabase.rpc('ru_asi_prepare_unified_order',{
-     p_account_id:account,p_property_ids:body.propertyIds,p_amount_minor:tariff.amountMinor,p_period_days:tariff.periodDays,
+     p_account_id:account,p_property_ids:body.propertyIds,p_amount_minor:tariff.amountMinor,p_period_days:tariff.periodDays,p_merchant_ref:getYooKassaCredentials()?.shopId??null,
    });
    if(error||typeof data!=='string')return fail('order_not_prepared',409);
    return NextResponse.json({ok:true,orderId:data,status:'pending',paymentEnabled:false,tariff});
