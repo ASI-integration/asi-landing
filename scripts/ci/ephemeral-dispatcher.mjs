@@ -7,6 +7,7 @@
 import {lstatSync, readdirSync, readFileSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {join} from 'node:path';
+import {assessRoutineSourceFromGithub} from './source-development-admission.mjs';
 
 export const REPO = 'ASI-integration/asi-landing';
 export const OWNER_ID = 207600140;
@@ -16,6 +17,7 @@ export const WORKFLOW_FILES = Object.freeze({
 });
 export const ALLOWED_EVENTS = Object.freeze(['pull_request', 'workflow_dispatch']);
 export const ADMISSION_KINDS = Object.freeze(['CONTRACT-CHANGE', 'RELEASE-EXCEPTION', 'SECURITY-BASELINE-CHANGE']);
+export const PULL_REQUEST_ADMISSIONS = Object.freeze(['owner-comment', 'routine-source']);
 export const REQUIRED_LABELS = Object.freeze(['self-hosted', 'linux', 'x64', 'asi-vps-onecom']);
 export const COMMON_CAPTURE_LABELS = Object.freeze(['linux', 'x64', 'asi-vps-onecom']);
 export const GUEST_TIMEOUT_SEC = 3300;
@@ -101,7 +103,11 @@ export function selectJob(runs, activeJobId = null, deniedIds = []) {
     if (!Object.values(WORKFLOW_FILES).includes(run.workflowFile)) continue;
     if (!Number.isSafeInteger(run.workflowId) || run.workflowId !== run.expectedWorkflowId) continue;
     if (typeof run.headSha !== 'string' || run.headSha !== run.exactHead || !SHA.test(run.headSha)) continue;
-    if (run.event === 'pull_request' && run.admission !== 'owner-comment') continue;
+    if (run.event === 'pull_request') {
+      if (!PULL_REQUEST_ADMISSIONS.includes(run.admission)) continue;
+      if (run.admission === 'routine-source' &&
+          run.workflowFile !== WORKFLOW_FILES['PR Validation']) continue;
+    }
     if (run.event === 'workflow_dispatch' && run.admission !== 'default-branch') continue;
     if (!Array.isArray(run.jobs)) return deny('QUEUE_UNVERIFIED');
     for (const job of run.jobs) {
@@ -199,9 +205,22 @@ export function pollQueue(api) {
         if (comments.some(comment => ownerComment(comment, prNumber, listedRun.head_sha))) found = true;
         if (comments.length < 100) break;
       }
-      if (!found) continue;
-      admission = 'owner-comment';
-      exactHead = listedRun.head_sha;
+      if (found) {
+        admission = 'owner-comment';
+        exactHead = listedRun.head_sha;
+      } else if (known.name === 'PR Validation') {
+        let routine;
+        try {
+          routine = assessRoutineSourceFromGithub(api, REPO, prNumber, listedRun.head_sha);
+        } catch {
+          continue;
+        }
+        if (!routine.admit) continue;
+        admission = routine.admission;
+        exactHead = listedRun.head_sha;
+      } else {
+        continue;
+      }
     } else if (listedRun.head_sha === main.sha) {
       admission = 'default-branch';
       exactHead = main.sha;
@@ -230,7 +249,11 @@ export function authorize(binding, requestedJobId) {
     return deny('UNAUTHORIZED_JOB');
   if (!Number.isSafeInteger(binding.workflowId) || names.size !== 1 || !names.has(route))
     return deny('UNAUTHORIZED_JOB');
-  if (binding.event === 'pull_request' && binding.admission !== 'owner-comment') return deny('UNAUTHORIZED_JOB');
+  if (binding.event === 'pull_request') {
+    if (!PULL_REQUEST_ADMISSIONS.includes(binding.admission)) return deny('UNAUTHORIZED_JOB');
+    if (binding.admission === 'routine-source' &&
+        binding.workflowFile !== WORKFLOW_FILES['PR Validation']) return deny('UNAUTHORIZED_JOB');
+  }
   return Object.freeze({action:'allow', reason:'AUTHORIZED_JOB', boot:false, retry:false, jobId});
 }
 

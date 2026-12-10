@@ -36,6 +36,9 @@ export const GOVERNANCE = new Set([
   'docs/agent-os/WORKFLOW.md', 'docs/agent-os/DEFINITION_OF_DONE.md',
   'docs/agent-os/RELEASE-GOVERNANCE.md',
   'AGENTS.md', '.github/PULL_REQUEST_TEMPLATE.md',
+  'scripts/ci/ephemeral-dispatcher.mjs',
+  'scripts/ci/source-development-admission.mjs',
+  'scripts/ci/routine-source-admission-policy.mjs',
 ]);
 const REPO = 'ASI-integration/asi-landing';
 const OWNER_ID = 207600140;

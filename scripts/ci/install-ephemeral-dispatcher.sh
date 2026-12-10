@@ -12,6 +12,8 @@ PATHS=(
   usr/local/sbin/asi-gold-v33-adapter.sh
   usr/local/sbin/asi-landing-gold-v33.sh
   usr/local/lib/asi/ephemeral-dispatcher.mjs
+  usr/local/lib/asi/source-development-admission.mjs
+  usr/local/lib/asi/routine-source-admission-policy.mjs
   etc/systemd/system/asi-ephemeral-dispatcher.service
   etc/asi/ephemeral-dispatcher.env
 )
@@ -38,6 +40,8 @@ copy_new() {
   install -m 0755 "$HERE/asi-gold-v33-adapter.sh" "$ROOT/usr/local/sbin/asi-gold-v33-adapter.sh"
   install -m 0755 "$HERE/asi-landing-gold-v33.sh" "$ROOT/usr/local/sbin/asi-landing-gold-v33.sh"
   install -m 0644 "$HERE/ephemeral-dispatcher.mjs" "$ROOT/usr/local/lib/asi/ephemeral-dispatcher.mjs"
+  install -m 0644 "$HERE/source-development-admission.mjs" "$ROOT/usr/local/lib/asi/source-development-admission.mjs"
+  install -m 0644 "$HERE/routine-source-admission-policy.mjs" "$ROOT/usr/local/lib/asi/routine-source-admission-policy.mjs"
   install -m 0644 "$HERE/asi-ephemeral-dispatcher.service" "$ROOT/etc/systemd/system/asi-ephemeral-dispatcher.service"
   cat > "$ROOT/etc/asi/ephemeral-dispatcher.env" <<'EOF'
 ASI_DISPATCHER_EXECUTE=NO

@@ -2,12 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {join, resolve, dirname} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {
   GOLD_BYTES, assessHost, authorize, classifyRuntime, pollQueue, readSpendLedger, recover, selectJob,
 } from './ephemeral-dispatcher.mjs';
+import {CONTRACT} from '../agent-os/check-demo-release.mjs';
 
 const sha = 'a'.repeat(40);
 const labels = ['self-hosted', 'linux', 'x64', 'asi-vps-onecom'];
@@ -26,6 +27,74 @@ const admitted = (over = {}) => {
     jobs:[job(3, {}, id, runAttempt)], ...over,
   };
 };
+
+test('routine-source admits PR Validation without owner comment', () => {
+  const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+  const contract = JSON.parse(readFileSync(join(ROOT, CONTRACT), 'utf8'));
+  const contractB64 = Buffer.from(JSON.stringify(contract)).toString('base64');
+  const base = 'b'.repeat(40);
+  const body = 'Release-Mode: development\n';
+  const pages = {
+    'repos/ASI-integration/asi-landing': {full_name:'ASI-integration/asi-landing'},
+    'repos/ASI-integration/asi-landing/actions/workflows/pr-validation.yml': {id:101, name:'PR Validation', path:'.github/workflows/pr-validation.yml'},
+    'repos/ASI-integration/asi-landing/actions/workflows/agent-intake-triage.yml': {id:202, name:'Agent Intake Triage', path:'.github/workflows/agent-intake-triage.yml'},
+    'repos/ASI-integration/asi-landing/actions/runs?status=queued&per_page=20': {workflow_runs:[{
+      id:90, workflow_id:101, event:'pull_request', head_sha:sha, run_attempt:1,
+      head_repository:{full_name:'ASI-integration/asi-landing'}, pull_requests:[{number:690}],
+    }]},
+    'repos/ASI-integration/asi-landing/actions/runs?status=in_progress&per_page=20': {workflow_runs:[]},
+    'repos/ASI-integration/asi-landing/actions/runs?status=pending&per_page=20': {workflow_runs:[]},
+    'repos/ASI-integration/asi-landing/actions/runners?per_page=100': {total_count:0, runners:[]},
+    'repos/ASI-integration/asi-landing/commits/main': {sha:base},
+    'repos/ASI-integration/asi-landing/actions/runs/90/jobs?per_page=100': {jobs:[job(20, {}, 90)]},
+    'repos/ASI-integration/asi-landing/pulls/690': {
+      head:{sha, repo:{full_name:'ASI-integration/asi-landing'}},
+      base:{ref:'main', sha:base},
+      body,
+    },
+    [`repos/ASI-integration/asi-landing/compare/${base}...${sha}`]: {
+      files:[{filename:'src/app/page.tsx'}],
+    },
+    [`repos/ASI-integration/asi-landing/contents/${CONTRACT}?ref=${base}`]: {
+      encoding:'base64', content:contractB64,
+    },
+    'repos/ASI-integration/asi-landing/issues/690/comments?per_page=100&page=1': [],
+  };
+  const polled = pollQueue({get(path) {
+    if (!(path in pages)) throw new Error(path);
+    return pages[path];
+  }});
+  assert.equal(polled.runs.length, 1);
+  assert.equal(polled.runs[0].admission, 'routine-source');
+  const selected = selectJob(polled.runs);
+  assert.equal(selected.boot, true);
+  assert.equal(selected.job.jobId, 20);
+  assert.equal(authorize({
+    repository:'ASI-integration/asi-landing', jobId:20, runId:90, runAttempt:1, jobName:'source_validation',
+    routeLabel:'asi-90-1-source_validation', workflowId:101,
+    workflowFile:'.github/workflows/pr-validation.yml',
+    headSha:sha, event:'pull_request', admission:'routine-source',
+    labels:['asi-90-1-source_validation'],
+  }, 20).reason, 'AUTHORIZED_JOB');
+});
+
+test('selectJob rejects routine-source outside PR Validation and authorize agrees', () => {
+  const intakeRun = {
+    id:88, runAttempt:1, name:'Agent Intake Triage', event:'pull_request',
+    repository:'ASI-integration/asi-landing', fork:false,
+    workflowFile:'.github/workflows/agent-intake-triage.yml', workflowId:202, expectedWorkflowId:202,
+    headSha:sha, exactHead:sha, admission:'routine-source',
+    jobs:[job(21, {name:'triage'}, 88)],
+  };
+  assert.equal(selectJob([intakeRun]).boot, false);
+  assert.equal(authorize({
+    repository:'ASI-integration/asi-landing', jobId:21, runId:88, runAttempt:1, jobName:'triage',
+    routeLabel:'asi-88-1-triage', workflowId:202,
+    workflowFile:'.github/workflows/agent-intake-triage.yml',
+    headSha:sha, event:'pull_request', admission:'routine-source',
+    labels:['asi-88-1-triage'],
+  }, 21).reason, 'UNAUTHORIZED_JOB');
+});
 
 test('only an admitted queued job is selected', () => {
   const runs = [
@@ -63,6 +132,47 @@ test('spend ledger is read from sqlite and json cap is ignored', () => {
   }, () => ({status:0, stdout:'0 0 0\n'}));
   assert.equal(ignored.reason, 'HOST_READY');
   rmSync(dir, {recursive:true, force:true});
+});
+
+test('owner-comment queue entry survives neighbor compare API failure', () => {
+  const base = 'b'.repeat(40);
+  const pages = {
+    'repos/ASI-integration/asi-landing': {full_name:'ASI-integration/asi-landing'},
+    'repos/ASI-integration/asi-landing/actions/workflows/pr-validation.yml': {id:101, name:'PR Validation', path:'.github/workflows/pr-validation.yml'},
+    'repos/ASI-integration/asi-landing/actions/workflows/agent-intake-triage.yml': {id:202, name:'Agent Intake Triage', path:'.github/workflows/agent-intake-triage.yml'},
+    'repos/ASI-integration/asi-landing/actions/runs?status=queued&per_page=20': {workflow_runs:[{
+      id:51, workflow_id:101, event:'pull_request', head_sha:sha, run_attempt:1,
+      head_repository:{full_name:'ASI-integration/asi-landing'}, pull_requests:[{number:688}],
+    }]},
+    'repos/ASI-integration/asi-landing/actions/runs?status=in_progress&per_page=20': {workflow_runs:[{
+      id:40, workflow_id:101, event:'pull_request', head_sha:sha, run_attempt:1,
+      head_repository:{full_name:'ASI-integration/asi-landing'}, pull_requests:[{number:687}],
+    }]},
+    'repos/ASI-integration/asi-landing/actions/runs?status=pending&per_page=20': {workflow_runs:[]},
+    'repos/ASI-integration/asi-landing/actions/runners?per_page=100': {total_count:0, runners:[]},
+    'repos/ASI-integration/asi-landing/commits/main': {sha:base},
+    'repos/ASI-integration/asi-landing/actions/runs/40/jobs?per_page=100': {jobs:[job(7, {}, 40)]},
+    'repos/ASI-integration/asi-landing/actions/runs/51/jobs?per_page=100': {jobs:[job(11, {}, 51)]},
+    'repos/ASI-integration/asi-landing/pulls/687': {head:{sha}, base:{ref:'main', sha:base}},
+    'repos/ASI-integration/asi-landing/pulls/688': {head:{sha}, base:{ref:'main', sha:base}, body:'Release-Mode: development\n'},
+    'repos/ASI-integration/asi-landing/issues/687/comments?per_page=100&page=1': [{
+      user:{id:207600140, type:'User'}, author_association:'OWNER', performed_via_github_app:null,
+      body:`ASI-OWNER-APPROVE:CONTRACT-CHANGE:687:${sha}`,
+    }],
+    'repos/ASI-integration/asi-landing/issues/688/comments?per_page=100&page=1': [],
+  };
+  const polled = pollQueue({get(path) {
+    if (path.includes('/compare/')) throw Object.assign(new Error('COMPARE_DOWN'), {reason:'QUEUE_UNVERIFIED'});
+    if (!(path in pages)) throw new Error(path);
+    return pages[path];
+  }});
+  assert.equal(polled.reason, 'QUEUE_READ');
+  assert.equal(polled.runs.length, 1);
+  assert.equal(polled.runs[0].admission, 'owner-comment');
+  assert.equal(polled.runs[0].prNumber, 687);
+  const selected = selectJob(polled.runs);
+  assert.equal(selected.boot, true);
+  assert.equal(selected.job.jobId, 7);
 });
 
 test('read-only github poll checks repo, workflow, head, owner, labels and job id', () => {
@@ -176,7 +286,7 @@ test('installed dispatcher tree binds sbin to lib and rolls back a partial copy'
   assert.match(source, /sudo -n/);
   const dir = fileURLToPath(new URL('./prove-installed-dispatcher.sh', import.meta.url));
   if (process.platform === 'win32') {
-    const script = `mkdir -p /mnt/hostc\nmountpoint -q /mnt/hostc || mount -t drvfs C: /mnt/hostc\nexport ASI_NODE=/root/node20/bin/node\nexport SRC=/mnt/hostc/ASI/worktrees/landing/pr-687-standing-gate/scripts/ci\nbash "$SRC/prove-installed-dispatcher.sh"\n`;
+    const script = `mkdir -p /mnt/hostc\nmountpoint -q /mnt/hostc || mount -t drvfs C: /mnt/hostc\nSTAGE=$(mktemp -d /tmp/asi-ci-prove.XXXXXX)\ncp -r /mnt/hostc/asi-landing/scripts/ci/. "$STAGE"\nfind "$STAGE" -type f -name '*.sh' -exec sed -i 's/\\r$//' {} +\nexport ASI_NODE=/root/node20/bin/node\nexport SRC="$STAGE"\nbash "$SRC/prove-installed-dispatcher.sh"\n`;
     const wrapped = spawnSync('wsl.exe', ['-d', 'ASI-Strigunov4-Restore', '-u', 'root', '--', 'bash', '-s'], {
       input:script, encoding:'utf8', timeout:120000,
     });
@@ -195,7 +305,7 @@ test('installed dispatcher tree binds sbin to lib and rolls back a partial copy'
 test('real gold v33 run-one admits one routed job and refuses a foreign job', () => {
   const dir = fileURLToPath(new URL('./prove-gold-v33-run-one.sh', import.meta.url));
   if (process.platform === 'win32') {
-    const script = `mkdir -p /mnt/hostc\nmountpoint -q /mnt/hostc || mount -t drvfs C: /mnt/hostc\nexport SRC=/mnt/hostc/ASI/worktrees/landing/pr-687-standing-gate/scripts/ci\nbash "$SRC/prove-gold-v33-run-one.sh"\n`;
+    const script = `mkdir -p /mnt/hostc\nmountpoint -q /mnt/hostc || mount -t drvfs C: /mnt/hostc\nSTAGE=$(mktemp -d /tmp/asi-ci-prove.XXXXXX)\ncp -r /mnt/hostc/asi-landing/scripts/ci/. "$STAGE"\nfind "$STAGE" -type f -name '*.sh' -exec sed -i 's/\\r$//' {} +\nexport SRC="$STAGE"\nbash "$SRC/prove-gold-v33-run-one.sh"\n`;
     const wrapped = spawnSync('wsl.exe', ['-d', 'ASI-Strigunov4-Restore', '-u', 'root', '--', 'bash', '-s'], {
       input:script, encoding:'utf8', timeout:120000,
     });
