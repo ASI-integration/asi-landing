@@ -6,8 +6,10 @@
 export type ChannelManagerProviderCode =
   | 'realtycalendar'
   | 'bnovo'
+  | 'travelline'
   | 'sutochno'
   | 'yandex_travel'
+  | 'ostrovok'
   | 'ozon_travel'
   | 'avito'
   | 'cian'

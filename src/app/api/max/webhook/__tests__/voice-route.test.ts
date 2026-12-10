@@ -13,6 +13,7 @@ vi.mock('@/lib/communication/max-voice-inbound', () => ({
 
 describe('MAX webhook voice route', () => {
   beforeEach(() => {
+    process.env.ASI_MAX_ACCOUNT_ID='10000000-0000-4000-8000-000000000001';
     mockProcessMessage.mockClear();
     mockProcessMaxVoiceUpdate.mockClear();
     process.env.MAX_WEBHOOK_SECRET = 'max-secret-1';
@@ -24,8 +25,8 @@ describe('MAX webhook voice route', () => {
       update_type: 'message_created',
       update_id: 'voice-event-1',
       message: {
-        sender: { user_id: 'max-user-1' },
-        recipient: { chat_id: '99001' },
+        sender: { user_id: '112233', is_bot:false },
+        recipient: { chat_id: '99001', chat_type:'dialog' as const },
         body: {
           mid: 'voice-mid-1',
           text: '',
@@ -55,7 +56,7 @@ describe('MAX webhook voice route', () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ ok: true });
     expect(mockProcessMaxVoiceUpdate).toHaveBeenCalledTimes(1);
-    expect(mockProcessMaxVoiceUpdate).toHaveBeenCalledWith(payload);
+    expect(mockProcessMaxVoiceUpdate).toHaveBeenCalledWith(payload,{accountId:'10000000-0000-4000-8000-000000000001',authenticatedExternalRef:'112233'});
     expect(mockProcessMessage).not.toHaveBeenCalled();
   });
 });

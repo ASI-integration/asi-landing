@@ -6,6 +6,7 @@ import { supabase } from '@/lib/supabase';
 import { recommendPriceForDate, type AdjustmentReason } from '@/lib/booking-ops/pricing-intelligence-autopilot';
 import type { AuthenticatedPartnerPrincipal } from '@/lib/partner-communication/auth';
 import type { NightlyRevenueObservation, PartnerRevenueEvent } from './contract';
+import { deriveLocationHistoricalBaseline } from './location-history';
 import { buildShadowRecommendation, classifyDataSufficiency, computeRecommendationConfidence, derivePilotKpis, type ShadowRecommendation } from './intelligence';
 
 type PropertyBinding = { id: string; account_id: string; partner_account_binding_id: string; external_property_id: string; property_id: string; status: string };
@@ -21,6 +22,7 @@ export type ObservationResponse = Readonly<{ schemaVersion: 'partner.revenue.res
 export type ShadowResponse = Readonly<{ schemaVersion: 'partner.revenue.response.v1'; accepted: true; duplicate: boolean; auditRef: string; property: Readonly<{ propertyId: string }>; recommendations: readonly ShadowRecommendation[]; summary: Readonly<{
   coverage: number; averageConfidence: number | null;
   pilotBaseline: Readonly<{ observationCount: number; actualOccupancy: number | null; actualADR: number | null; actualRevPAR: number | null; averageCurrentPrice: number | null; averageBookingLeadTime: number | null; cancellationRate: number | null; confidenceDistribution: Readonly<{ low: number; medium: number; high: number }>; dataSufficiency: 'insufficient' | 'limited' | 'usable' | 'strong'; missingData: readonly string[]; }>;
+  locationHistoricalBaseline?: ReturnType<typeof deriveLocationHistoricalBaseline>;
   counterfactual: Readonly<{ provenRevenueUplift: null; status: 'NOT_PROVEN' }>;
 }>; mode: 'shadow' }>;
 export type FeedbackResponse = Readonly<{ schemaVersion: 'partner.revenue.response.v1'; accepted: true; duplicate: boolean; auditRef: string; recommendationRef: string; feedback: Readonly<{ status: 'accepted' | 'rejected' | 'ignored'; reasonCode: string | null; recordedAt: string }>; priceChanged: false }>;
@@ -152,12 +154,21 @@ export function createPartnerRevenueProcessor(database: PartnerRevenueDatabase, 
         const observedValues = observations.map(observation);
         const pilot = derivePilotKpis({ observations: observedValues, recommendations });
         const sufficiency = classifyDataSufficiency(observedValues);
+        // Read only from the already authenticated and property-scoped history.
+        // Leave a two-day margin rather than guessing the property time zone.
+        const historyNow = Date.parse(now);
+        const completedThrough = new Date(historyNow - 2 * 86400000).toISOString().slice(0,10);
+        const locationHistoricalBaseline = deriveLocationHistoricalBaseline({
+          observations: history.map(row => ({ ...observation(row), observedAt: row.observed_at })),
+          year: Number(completedThrough.slice(0,4)), completedThrough, now: historyNow,
+        });
         response = Object.freeze({ schemaVersion: 'partner.revenue.response.v1', accepted: true, duplicate: false, auditRef: event.audit_ref,
           property: Object.freeze({ propertyId: context.property.propertyId }), recommendations: Object.freeze(recommendations),
           summary: Object.freeze({ coverage: recommendations.length / context.request.stayDates.length, averageConfidence: pilot.averageConfidence,
             pilotBaseline: Object.freeze({ observationCount: pilot.observationCount, actualOccupancy: pilot.actualOccupancy, actualADR: pilot.actualADR,
               actualRevPAR: pilot.actualRevPAR, averageCurrentPrice: pilot.averageCurrentPrice, averageBookingLeadTime: pilot.averageBookingLeadTime,
               cancellationRate: pilot.cancellationRate, confidenceDistribution: pilot.confidenceDistribution, dataSufficiency: sufficiency.level, missingData: sufficiency.missing }),
+            locationHistoricalBaseline,
             counterfactual: Object.freeze({ provenRevenueUplift: null, status: 'NOT_PROVEN' }) }), mode: 'shadow' });
       } else {
         const recommendation = await database.findRecommendation({ accountId: principal.accountId, partnerAccountBindingId: principal.partnerAccountBindingId, partnerPropertyBindingId: binding.id, recommendationRef: context.feedback.recommendationRef });

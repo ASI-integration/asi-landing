@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   COMMUNICATION_PILOT_PAYMENT_DESCRIPTION,
   COMMUNICATION_PILOT_PAYMENT_PENDING_MESSAGE,
@@ -24,6 +24,7 @@ type CreatePaymentResponse = {
  * this CTA never claims that live payment is available.
  */
 export function PilotCheckoutCta({ className = '' }: { className?: string }) {
+  const checkoutRequestId=useRef<string|null>(null);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
 
@@ -31,9 +32,10 @@ export function PilotCheckoutCta({ className = '' }: { className?: string }) {
     setBusy(true);
     setFeedback(null);
     try {
+      checkoutRequestId.current??=crypto.randomUUID();
       const res = await fetch('/api/yookassa/create-payment', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': checkoutRequestId.current },
         body: JSON.stringify({}),
       });
       const data = await readResponseJson<CreatePaymentResponse>(res, {});

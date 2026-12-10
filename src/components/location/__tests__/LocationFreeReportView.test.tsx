@@ -88,10 +88,24 @@ describe('LocationFreeReportView', () => {
     expect(html).toContain('Коммерческий и пешеходный потенциал');
   });
 
-  it('renders the public score as a range instead of a precise number', () => {
+  it('renders the established qualitative legacy suitability label, not a demand percentage', () => {
     const html = renderToStaticMarkup(<LocationFreeReportView report={baseReport} />);
 
-    expect(html).toContain('Потенциал: 65–75%');
+    expect(html).toContain('Предварительный потенциал: умеренный');
+    expect(html).not.toContain('Устойчивый спрос: 74%');
     expect(html).not.toContain('74 / 100');
+  });
+  it('uses the separate canonical demand interval even when a legacy score is present', () => {
+    const html = renderToStaticMarkup(<LocationFreeReportView report={{...baseReport,
+      vziV2Public:{status:'interval',score:null,interval:{low:12,high:24},labelRu:'ВЗИ: 12–24%',explanationRu:'ВЗИ — тест'}
+    }} />);
+    expect(html).toContain('Устойчивый спрос: 12–24% (предварительно)');
+    expect(html).not.toContain('ВЗИ:');
+  });
+  it('does not replace insufficient demand evidence with a legacy score', () => {
+    const html = renderToStaticMarkup(<LocationFreeReportView report={{...baseReport,
+      vziV2Public:{status:'insufficient_data',score:null,interval:null,labelRu:'legacy',explanationRu:'legacy'}
+    }} />);
+    expect(html).toContain('Устойчивый спрос: недостаточно данных');
   });
 });

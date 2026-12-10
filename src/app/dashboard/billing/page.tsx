@@ -1,11 +1,12 @@
-import {
-  COMMUNICATION_PILOT_PAYMENT_DESCRIPTION,
-  COMMUNICATION_PILOT_PAYMENT_PENDING_MESSAGE,
-  COMMUNICATION_PILOT_PRICE_RUB,
-  COMMUNICATION_PILOT_SERVICE_TITLE,
-} from '@/lib/payments/yookassa-env';
+import { UnifiedOrderPanel } from './UnifiedOrderPanel';
+import { RU_UNIFIED_TITLE, RU_UNIFIED_DESCRIPTION, RU_UNIFIED_PENDING } from '@/lib/ru-commercial-pilot/unified-plan';
+
+import { formatRuUnifiedTariff, readRuUnifiedTariff } from '@/lib/ru-commercial-pilot/unified-tariff';
+
+export const dynamic = 'force-dynamic';
 
 export default function BillingPage() {
+  const tariff = readRuUnifiedTariff();
   return (
     <div className="space-y-6">
       <header>
@@ -13,23 +14,24 @@ export default function BillingPage() {
           Оплата
         </h1>
         <p className="mt-1 text-slate-600">
-          Оплата услуги раннего доступа к коммуникационному модулю.
+          Единая подписка на четыре продукта после пилота.
         </p>
       </header>
 
       <div className="bg-white rounded-lg shadow-sm p-6 max-w-md">
         <p className="text-sm font-semibold text-slate-900">
-          {COMMUNICATION_PILOT_SERVICE_TITLE}
+          {RU_UNIFIED_TITLE}
         </p>
         <p className="mt-2 text-slate-600">
-          {COMMUNICATION_PILOT_PAYMENT_DESCRIPTION}
+          {RU_UNIFIED_DESCRIPTION}
         </p>
         <p className="mt-4 mb-4 text-2xl font-bold text-slate-900">
-          {COMMUNICATION_PILOT_PRICE_RUB} ₽
+          {formatRuUnifiedTariff(tariff)}
         </p>
         <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm leading-relaxed text-amber-900">
-          {COMMUNICATION_PILOT_PAYMENT_PENDING_MESSAGE}
+          {RU_UNIFIED_PENDING}
         </div>
+        <UnifiedOrderPanel />
       </div>
     </div>
   );

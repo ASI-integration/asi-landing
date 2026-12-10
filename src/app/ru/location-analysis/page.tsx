@@ -49,6 +49,8 @@ export default async function RuLocationAnalysisPage(props: {
                     <span className="text-asi-gold">до вложений.</span>
                   </BrandHeadline>
                   <BrandGoldRule className="mt-6 mb-6" />
+                  <p className="text-xl font-semibold text-asi-navy">ASI работает — человек создаёт.</p>
+                  <p className="mt-2 mb-4 text-base text-asi-navy/70">Цифровизация помогает человеку работать. Автоматизация работает за него.</p>
                   <p className="text-lg text-asi-navy/70 max-w-xl leading-relaxed">
                     Проверьте адрес, получите общий вывод по спросу, окружению, конкуренции и
                     рискам, а затем переходите к подробному отчёту в личном кабинете.

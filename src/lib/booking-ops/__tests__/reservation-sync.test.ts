@@ -34,8 +34,27 @@ function makeOpsRow(overrides: Partial<BookingOpsRecord> & { id: string }): Reco
   };
 }
 
+const executions = new Map<string, string>();
+async function automationRpc(name: string, args: { p_booking: string; p_token: string }) {
+  if (name === 'g0_begin_automation') {
+    const row = mockOpsRows[args.p_booking];
+    if (!row || row.automation_paused === true || executions.has(args.p_token)) {
+      return { data: false, error: { message: 'booking_automation_admission_uncertain' } };
+    }
+    executions.set(args.p_token, args.p_booking);
+    return { data: true, error: null };
+  }
+  if (name === 'g0_end_automation') {
+    if (executions.get(args.p_token) !== args.p_booking) return { data: false, error: null };
+    executions.delete(args.p_token);
+    return { data: true, error: null };
+  }
+  throw new Error('unexpected RPC: ' + name);
+}
+
 vi.mock('@/lib/supabase', () => ({
   supabase: {
+    rpc: automationRpc,
     from: (table: string) => {
       if (table === 'tg_guest_reservations') {
         return {
@@ -102,11 +121,37 @@ vi.mock('@/lib/supabase', () => ({
         return chain;
       }
 
-      return {};
+      // Explicit empty optional read models for this reservation mapping suite.
+      const empty = { select: () => empty, eq: () => empty, in: () => empty,
+        order: () => empty, limit: () => empty,
+        maybeSingle: async () => ({ data: null, error: null }),
+        then: (resolve: (v: unknown) => void) => resolve({ data: [], error: null }) };
+      return empty;
     },
   },
 }));
 
+vi.mock('../core-loop-initialization', () => ({
+  initializeBookingOpsCoreLoop: vi.fn(async () => ({
+    lifecycleInitialized: true, legalPaymentInitialized: true, physicalReadinessInitialized: true,
+  })),
+}));
+vi.mock('../property-knowledge', () => ({
+  lookupPropertyKnowledge: vi.fn(async () => ({ knowledge: null, match: 'none' })),
+}));
+vi.mock('../tasks', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../tasks')>();
+  return { ...actual, applyBookingOpsTaskSync: vi.fn(async () => ({ ok: true })) };
+});
+vi.mock('../guest-intake-autopilot', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../guest-intake-autopilot')>();
+  return { ...actual, getGuestIntakeSessionForRecord: vi.fn(async () => null),
+    syncGuestIntakeAutopilot: vi.fn(async () => ({ session: null })) };
+});
+vi.mock('../lifecycle', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../lifecycle')>();
+  return { ...actual, syncLifecycleFromBookingOpsRecord: vi.fn(async () => ({ ok: true })) };
+});
 import {
   backfillBookingOpsFromReservations,
   syncBookingOpsFromReservation,
@@ -123,6 +168,7 @@ describe('Booking Ops reservation source link', () => {
     Object.keys(mockReservationRows).forEach((key) => delete mockReservationRows[key]);
     Object.keys(mockOpsRows).forEach((key) => delete mockOpsRows[key]);
     mockOpsByBookingId = null;
+    executions.clear();
   });
 
   it('creates ops record from reservation', async () => {

@@ -32,7 +32,10 @@ export async function POST(req: Request): Promise<NextResponse> {
     body = {};
   }
 
+  const checkoutRequestId=req.headers.get('Idempotency-Key')??undefined;
+  if(checkoutRequestId&&!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(checkoutRequestId))return NextResponse.json({error:'invalid_checkout_request_id'},{status:400});
   const payment = await createPaymentRequest({
+    checkoutRequestId,
     amount: COMMUNICATION_PILOT_PRICE_KOPEKS,
     currency: 'RUB',
     propertyId: body.objectId?.trim() || undefined,

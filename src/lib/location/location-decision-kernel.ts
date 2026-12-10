@@ -5,7 +5,7 @@
 
 import type { LocationAnalysis, OSMElement } from './types';
 import type { LocationDecision } from './location-decision-contract';
-import { publicLocationScore, scoreBandFromPublicScore } from './location-score-public';
+import { publicLocationScore, scoreBandFromPublicScore, resolveVziV2Public } from './location-score-public';
 import {
   assertDemandSignalsHaveEvidence,
   buildAddressIdentity,
@@ -597,7 +597,9 @@ export function buildLocationDecision(input: LocationDecisionBuildInput): Locati
     },
   ];
 
+  const vziV2Public = resolveVziV2Public(analysis);
   return {
+    ...(vziV2Public ? { vziV2Public } : {}),
     inputAddress: input.inputAddress,
     addressIdentity,
     coordinates: coords,

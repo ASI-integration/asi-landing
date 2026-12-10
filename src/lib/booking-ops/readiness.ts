@@ -8,7 +8,6 @@ import type {
   BookingOpsTelegramDraftActionId,
   BookingOpsTelegramDraftStatus,
 } from './types';
-import { supabase } from '@/lib/supabase';
 
 export const BOOKING_READINESS_STATUSES = [
   'missing_booking_data',
@@ -857,21 +856,4 @@ export function attachBookingReadiness(
     ...record,
     readiness: computeBookingReadiness({ ...record, telegramDrafts }),
   };
-}
-
-export async function fetchTelegramDraftStatusesForRecord(
-  recordId: string,
-): Promise<Pick<BookingOpsTelegramDraft, 'status'>[]> {
-  const id = String(recordId ?? '').trim();
-  if (!id) return [];
-
-  const { data, error } = await supabase
-    .from('booking_ops_telegram_drafts')
-    .select('status')
-    .eq('booking_ops_record_id', id);
-
-  if (error || !data) return [];
-  return (data as Array<{ status: string }>).map((row) => ({
-    status: row.status as BookingOpsTelegramDraftStatus,
-  }));
 }

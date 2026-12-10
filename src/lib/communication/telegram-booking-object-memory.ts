@@ -1,4 +1,6 @@
 import { supabase } from '@/lib/supabase';
+import type { IdentityResolution } from './types';
+import { resolveGuestMemoryAccountId } from './guest-long-term-memory';
 import {
   isIncompleteOrTestAddress,
   localizePropertySnippet,
@@ -535,8 +537,15 @@ export function composeGuestCheckoutReplyRu(property: TelegramPropertyObjectV1 |
   return `Выезд ${normalized}. Ключи оставьте по инструкции из заселения.`;
 }
 
+function unavailableBookingObjectContext(reason: string): TelegramBookingObjectContextV1 {
+  return { booking: null, property: null, identity: null, booking_resolved: false,
+    property_resolved: false, access_verified: false, wifi_verified: false, lookup_reason: reason };
+}
+
 export async function resolveTelegramGuestBookingObjectContext(params: {
   telegram_chat_id: number;
+  /** Server-owned scope from the verified inbound binding, never text metadata. */
+  verifiedIdentity?: IdentityResolution;
   text?: string;
   phone?: string | null;
   booking_id?: string | null;
@@ -545,7 +554,13 @@ export async function resolveTelegramGuestBookingObjectContext(params: {
   const db = params.db ?? (supabase as unknown as SupabaseLike);
   const chatId = Number(params.telegram_chat_id);
 
+  const trusted = params.verifiedIdentity;
+  if (trusted && (trusted.status !== 'resolved' || trusted.role !== 'guest' ||
+      !trusted.accountId || !trusted.guestId || !trusted.reservationId || !trusted.propertyId)) {
+    return unavailableBookingObjectContext('verified_reservation_required');
+  }
   const identity = await resolveTelegramGuestIdentityV1({
+    ...(trusted ? { accountId: trusted.accountId, verifiedReservation:{reservationId:trusted.reservationId!,guestId:trusted.guestId!,propertyId:trusted.propertyId!} } : {}),
     telegram_chat_id: chatId,
     text: params.text,
     phone: params.phone,
@@ -553,14 +568,17 @@ export async function resolveTelegramGuestBookingObjectContext(params: {
     db,
   });
 
-  let booking =
-    (await lookup_booking_by_telegram({ telegram_chat_id: chatId, db })) ??
-    (await lookup_booking_by_identifier({
-      booking_id: params.booking_id ?? identity.booking_id,
-      phone: params.phone ?? identity.phone,
-      text: params.text,
-      db,
-    }));
+  if (trusted && (identity.account_id !== trusted.accountId || identity.guest_id !== trusted.guestId ||
+      identity.current_reservation?.reservation_id !== trusted.reservationId ||
+      identity.current_reservation?.property_id !== trusted.propertyId ||
+      !canRevealTelegramAccessDetails(identity))) {
+    return unavailableBookingObjectContext('verified_reservation_scope_conflict');
+  }
+  // Unverified candidate references never load somebody else's property or booking.
+  let booking = canRevealTelegramAccessDetails(identity)
+    ? await lookup_booking_by_telegram({ telegram_chat_id: chatId, db }) : null;
+  if (booking && (booking.reservation_id !== identity.current_reservation?.reservation_id
+      || booking.object_id !== identity.current_reservation?.property_id)) booking = null;
 
   if (!booking && identity.current_reservation) {
     booking = {
@@ -577,8 +595,12 @@ export async function resolveTelegramGuestBookingObjectContext(params: {
     };
   }
 
+  if (trusted && booking?.object_id !== trusted.propertyId) {
+    return unavailableBookingObjectContext('verified_property_scope_conflict');
+  }
   const property = await lookup_property_by_booking({ booking, db });
-  const access_verified = canRevealTelegramAccessDetails(identity) || Boolean(booking?.access_verified);
+  const access_verified = canRevealTelegramAccessDetails(identity)
+    && booking?.reservation_id === identity.current_reservation?.reservation_id;
   const booking_resolved = Boolean(booking);
   const property_resolved = Boolean(property);
   const wifi_verified = access_verified && property_resolved;
@@ -605,8 +627,15 @@ export async function resolveEmailGuestBookingObjectContext(params: {
   text?: string;
   phone?: string | null;
   booking_id?: string | null;
+  /** Must be produced by a trusted adapter's verified account+sender boundary. */
+  verifiedIdentity?: IdentityResolution;
   db?: SupabaseLike;
 }): Promise<TelegramBookingObjectContextV1> {
+  const trusted = params.verifiedIdentity;
+  if (!trusted || trusted.status !== 'resolved' || trusted.role !== 'guest' ||
+      trusted.reason !== 'verified_account_channel_binding' || !trusted.accountId || !trusted.guestId) {
+    return unavailableBookingObjectContext('verified_email_account_required');
+  }
   const db = params.db ?? (supabase as unknown as SupabaseLike);
   const senderEmail = normalizeGuestEmail(params.guest_email) ?? '';
 
@@ -635,8 +664,23 @@ export async function resolveEmailGuestBookingObjectContext(params: {
     if (rows[0]) booking = mapBookingRow(rows[0], null);
   }
 
+  // A candidate email/reference match alone cannot authorize an object's data.
+  if (!booking?.reservation_id || !booking.object_id) {
+    return unavailableBookingObjectContext('verified_email_reservation_required');
+  }
+  if ((trusted.reservationId && booking.reservation_id !== trusted.reservationId) ||
+      (trusted.propertyId && booking.object_id !== trusted.propertyId)) {
+    return unavailableBookingObjectContext('verified_email_scope_conflict');
+  }
+  const owner = await resolveGuestMemoryAccountId({ propertyId: booking.object_id, db });
+  const row = await maybeOne(db.from('tg_guest_reservations').select('id,guest_id,property_id')
+    .eq('id', booking.reservation_id).eq('guest_id', trusted.guestId).limit(1));
+  if (owner !== trusted.accountId || row?.id !== booking.reservation_id ||
+      row?.guest_id !== trusted.guestId || row?.property_id !== booking.object_id) {
+    return unavailableBookingObjectContext('verified_email_scope_conflict');
+  }
   const property = await lookup_property_by_booking({ booking, db });
-  const knownGuestEmail = stringOrNull(identityRow?.email) ?? senderEmail;
+  const knownGuestEmail = senderEmail;
   const access_verified = canRevealEmailAccessDetails({
     senderEmail,
     booking,
@@ -715,10 +759,10 @@ export function bookingObjectContextToAutopilotFields(ctx: TelegramBookingObject
           parkingText: property.parking_text ?? undefined,
           trashBinsLocation: property.trash_bins_location ?? undefined,
           wasteDisposalText: property.waste_disposal_text ?? undefined,
-          accessInstructions: property.check_in_text ?? property.directions_text ?? undefined,
+          accessInstructions: ctx.access_verified ? (property.check_in_text ?? property.directions_text ?? undefined) : undefined,
           accessCode: ctx.access_verified ? (property.door_code_notes ?? undefined) : undefined,
-          wifiName: property.wifi_name ?? undefined,
-          wifiPassword: property.wifi_password ?? undefined,
+          wifiName: ctx.wifi_verified ? (property.wifi_name ?? undefined) : undefined,
+          wifiPassword: ctx.wifi_verified ? (property.wifi_password ?? undefined) : undefined,
           babyCribAvailable: property.baby_crib_available ?? undefined,
           babyCribNote: property.baby_crib_note ?? undefined,
           houseRules: property.house_rules_text ?? undefined,

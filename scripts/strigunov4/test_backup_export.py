@@ -68,6 +68,7 @@ class AdmissionTests(unittest.TestCase):
                 home = Path(td)
                 outside = home / 'unrelated'
                 outside.mkdir(mode=0o755)
+                outside.chmod(0o755)  # Fixture independent of the caller's umask.
                 folder = home / '.strigunov4-staging-backups'
                 if case == 'directory_link':
                     folder.symlink_to(outside, target_is_directory=True)
@@ -115,6 +116,86 @@ class AdmissionTests(unittest.TestCase):
             run.side_effect = subprocess.TimeoutExpired('synthetic-secret', 900)
             with self.assertRaisesRegex(b.GateError, '^EXPORT_UNAVAILABLE$'):
                 b.checked(['synthetic'], category='EXPORT', timeout=900)
+
+    def test_pinned_host_identity(self):
+        expected = "SHA256:4jthmV4T6fPI1UfSOqqZ/21Qf0H0AcJ9GgE641Xzz4k"
+        self.assertEqual(b.EXPECTED_HOST_FP, expected)
+        for fingerprint, allowed in ((expected, True), ("SHA256:LeYiv/JvQBkIbDBo6J5LtLKOFEQTkf6xxbgWXNcKt3g", False), (expected + "extra", False), ("SHA256:untrusted", False)):
+            with self.subTest(allowed=allowed), tempfile.TemporaryDirectory() as td, patch.object(b, "checked", side_effect=["stage.example.invalid ssh-ed25519 fixture\n", f"256 {fingerprint} fixture (ED25519)\n"]):
+                if allowed:
+                    known = b.ssh_identity(Path(td), "stage.example.invalid", 22)
+                    self.assertEqual(known.stat().st_mode & 0o777, 0o600)
+                else:
+                    with self.assertRaisesRegex(b.GateError, "^SSH_HOSTKEY_MISMATCH$"):
+                        b.ssh_identity(Path(td), "stage.example.invalid", 22)
+
+    def test_host_mismatch_stops_before_database_export(self):
+        with patch.object(b, "fingerprint_recipient"), patch.object(b, "ssh_identity", side_effect=b.GateError("SSH_HOSTKEY_MISMATCH")), patch.object(b, "checked") as run:
+            e = dict(self.good(), GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="1")
+            with self.assertRaisesRegex(b.GateError, "^SSH_HOSTKEY_MISMATCH$"):
+                b.export(e)
+            run.assert_not_called()
+
+    def test_all_transfer_commands_use_only_pinned_trust(self):
+        calls = []
+        expected_key = None
+        def fake_checked(argv, **kwargs):
+            nonlocal expected_key
+            category = kwargs.get("category")
+            if category == "STAGING_EXPORT":
+                mount = next(x for x in argv if x.startswith("type=bind,src="))
+                tmp = Path(mount.split("src=", 1)[1].split(",dst=", 1)[0])
+                for name in ("db.dump", "globals.sql", "toc.txt"):
+                    (tmp / name).write_bytes(b"TABLE ACL synthetic " * 8)
+            elif category == "ENCRYPTION":
+                Path(argv[argv.index("-out") + 1]).write_bytes(b"synthetic ciphertext" * 40)
+            elif argv[0] in ("ssh", "scp"):
+                calls.append((category, list(argv)))
+                self.assertEqual(argv[argv.index("-F") + 1], "/dev/null")
+                options = [argv[i+1] for i,v in enumerate(argv[:-1]) if v == "-o"]
+                wanted = {"StrictHostKeyChecking=yes", "GlobalKnownHostsFile=/dev/null",
+                          "KnownHostsCommand=none", "VerifyHostKeyDNS=no",
+                          "UpdateHostKeys=no", "HostKeyAlgorithms=ssh-ed25519"}
+                self.assertTrue(wanted.issubset(options))
+                self.assertEqual(len(options), len({o.split("=",1)[0] for o in options}))
+                self.assertIn("UserKnownHostsFile=" + str(expected_key), options)
+                self.assertEqual(expected_key.read_text(), "example.org ssh-ed25519 fixture\n")
+                self.assertEqual(expected_key.stat().st_mode & 0o777, 0o600)
+                port_flag = "-P" if argv[0] == "scp" else "-p"
+                self.assertEqual(argv[argv.index(port_flag)+1], "22")
+                # Actual OpenSSH effective configuration, without a network connection.
+                config_args = ["ssh", "-G", "-F", "/dev/null"]
+                for option in options:
+                    config_args.extend(["-o", option])
+                effective = subprocess.run(config_args + ["tester@example.org"],
+                                           capture_output=True, text=True, check=True, timeout=5)
+                config = dict(line.split(" ",1) for line in effective.stdout.splitlines() if " " in line)
+                self.assertIn(config["stricthostkeychecking"], ("true", "yes"))
+                self.assertEqual(config["userknownhostsfile"], str(expected_key))
+                self.assertEqual(config["globalknownhostsfile"], "/dev/null")
+                self.assertIn(config.get("knownhostscommand", "none"), ("none", ""))
+                self.assertIn(config["verifyhostkeydns"], ("false", "no"))
+                self.assertIn(config["updatehostkeys"], ("false", "no"))
+                self.assertEqual(config["hostkeyalgorithms"], "ssh-ed25519")
+            return ""
+        def fake_identity(tmp, host, port):
+            nonlocal expected_key
+            expected_key = tmp / "known_hosts"
+            expected_key.write_text("example.org ssh-ed25519 fixture\n")
+            expected_key.chmod(0o600)
+            return expected_key
+        with patch.object(b, "fingerprint_recipient"), patch.object(b, "ssh_identity", side_effect=fake_identity), patch.object(b, "checked", side_effect=fake_checked), patch("builtins.print"):
+            b.export(dict(self.good(), GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="1"))
+        self.assertEqual([(c, a[0]) for c,a in calls],
+                         [("REMOTE_STORAGE_PREP", "ssh"), ("CIPHERTEXT_TRANSFER", "scp"),
+                          ("REMOTE_SHA256", "ssh")])
+
+    def test_strict_host_key_enforcement_retained(self):
+        source = Path(__file__).with_name("backup_export.py").read_text()
+        self.assertIn('StrictHostKeyChecking=yes', source)
+        self.assertIn('sys.exit(97)', source)
+        self.assertNotIn('StrictHostKeyChecking=no', source)
+        self.assertNotIn('accept-new', source)
 
     def test_image_pinned_and_role_acl_kept(self):
         self.assertIn("sha256:",b.PG_IMAGE)

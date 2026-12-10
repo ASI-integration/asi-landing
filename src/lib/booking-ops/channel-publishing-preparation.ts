@@ -4,6 +4,9 @@ import { attachAutoSendDecisionMetadata, canAutoSendCommunicationIntent } from '
 import { findSecretPath, type ChannelManagerProvider } from './channel-manager-access-import';
 import { buildPricingSnapshotForPublicationPackage, getPricingReadiness } from './pricing-intelligence-autopilot';
 
+/** Fail-closed: real OTA publication stays off until a separate live-pilot admission. */
+export const REAL_OTA_PUBLISHING_ENABLED = false as const;
+
 export const PUBLICATION_PROVIDERS = ['manual', 'bnovo', 'realtycalendar', 'travelline', 'other'] as const;
 export const PUBLICATION_PACKAGE_STATUSES = ['draft', 'incomplete', 'ready_for_review', 'ready_for_publication', 'publication_pending', 'published_placeholder', 'blocked'] as const;
 export const PUBLICATION_CHANNEL_KEYS = ['ostrovok', 'yandex_travel', 'avito_travel', 'sutochno', 'cian', '101hotels', 'bronevik', 'kvartirka', 'ozon_travel', 'mts_travel', 'onetwotrip', 'twil', 'otello', 'other'] as const;
@@ -133,7 +136,7 @@ async function hydratePackage(row: Row): Promise<PublicationPackage> {
     readinessScore: Number(row.readiness_score ?? 0), missingFields, warnings: strings(row.warnings),
     safeSummary: nullableText(row.safe_summary), packagePayload: object(row.package_payload), metadata: object(row.metadata),
     channels, checks, nextAction: nextAction(status, missingFields, channels.filter((item) => item.selected).length),
-    createdAt: text(row.created_at), updatedAt: text(row.updated_at), realOtaPublishingEnabled: false };
+    createdAt: text(row.created_at), updatedAt: text(row.updated_at), realOtaPublishingEnabled: REAL_OTA_PUBLISHING_ENABLED };
 }
 
 async function getPackage(packageId: string): Promise<PublicationPackage> {

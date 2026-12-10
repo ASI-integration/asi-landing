@@ -323,7 +323,15 @@ export function listEscalationReviewsForAccount(accountId: string, params?: {
 export async function resolveEscalationReviewAccountId(input: {
   propertyId?: string | null;
   reservationId?: string | null;
+  reservationSource?: 'telegram';
+  guestId?: string | null;
 }): Promise<string | null> {
+  if (input.reservationSource === 'telegram') {
+    if (!input.propertyId || !input.reservationId || !input.guestId) return null;
+    const accountId = await resolveGuestMemoryAccountId({propertyId:input.propertyId});
+    if (!accountId) return null;
+    return resolveGuestMemoryAccountId({...input,accountId});
+  }
   return resolveGuestMemoryAccountId(input);
 }
 

@@ -27,6 +27,7 @@ import {
   type LocationReportStructureViewModel,
 } from './location-report-structure';
 import { buildFreeLocationReportViewModel } from './free-report-renderer';
+import { resolveVziV2Public, type VziV2PublicPresentation } from './location-score-public';
 import { buildFreeReportInterpretedContent } from './free-report-content';
 import {
   buildPremiumPaidReportContent,
@@ -48,6 +49,7 @@ export type LocationGeneratedReportStatus = 'pending' | 'ready' | 'failed';
 export type LocationGeneratedReportPdfStatus = 'pending' | 'ready' | 'failed';
 
 export type LocationFreeReportSummarySnapshot = {
+  vziV2Public?: VziV2PublicPresentation;
   conclusionRu: string;
   publicScore: number | null;
   keyFactorsRu: string[];
@@ -117,6 +119,7 @@ export type StrLocationReportProjection = {
 };
 
 export type LocationStandaloneReport = {
+  vziV2Public?: VziV2PublicPresentation;
   locationValidation?: SpatialValidation;
   version: 'v1';
   /** Filled by persistence layer for saved reports. */
@@ -473,7 +476,8 @@ function buildFreeSummarySnapshot(args: {
   });
 
   return {
-    conclusionRu: vm.shortVerdict,
+    ...(vm.vziV2Public ? { vziV2Public: vm.vziV2Public } : {}),
+    conclusionRu: vm.vziV2Public ? `${vm.vziV2Public.labelRu}. ${vm.shortVerdict}` : vm.shortVerdict,
     publicScore: vm.publicScore,
     keyFactorsRu: uniqueNonEmpty(interpreted.demandSignalsRu, 5),
     risksAndLimitsRu: interpreted.risksAndLimitationsRu,
@@ -780,7 +784,9 @@ export function buildLocationStandaloneReport(args: {
     ...(args.mapDisplay ? { mapDisplay: args.mapDisplay } : {}),
     ...(args.providerWarningsRu?.length ? { providerWarningsRu: args.providerWarningsRu } : {}),
   });
+  const vziV2Public = market === 'RU' ? resolveVziV2Public(analysis, analysis.locationDecision) : null;
   const reportEnvelope = {
+    ...(vziV2Public ? { vziV2Public } : {}),
     locationValidation: args.analysis.locationValidation,
     inputAddress: metadata.inputAddress,
     normalizedAddress: metadata.normalizedAddress,

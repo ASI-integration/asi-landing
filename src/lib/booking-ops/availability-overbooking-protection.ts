@@ -1,3 +1,4 @@
+import { currentChannelImportWriteFence } from './channel-manager-write-fence';
 import { createHash, randomUUID } from 'node:crypto';
 import { supabase } from '@/lib/supabase';
 import type { BookingOpsCommunicationIntent, BookingOpsCommunicationPurpose } from './types';
@@ -336,6 +337,23 @@ async function updateBookingRisk(
   await query;
 }
 
+async function persistAvailabilityResult(result:AvailabilityCheckResult,options:CheckOptions){
+  const fence=currentChannelImportWriteFence();
+  if(!fence){
+    result.id=await persistCheck(result,options.checkType??'manual_review',options.accountId);
+    await updateBookingRisk(result,options.accountId);return;
+  }
+  if(text(options.accountId)!==fence.scope.accountId)throw Error('channel_import_check_scope_mismatch');
+  const id=randomUUID();
+  const values={id,account_id:fence.scope.accountId,property_setup_id:result.propertySetupId,property_id:result.propertyId,
+    booking_id:result.bookingId,check_type:options.checkType??'manual_review',status:result.status,
+    requested_date_from:result.dateFrom,requested_date_to:result.dateTo,conflicts:result.conflicts,warnings:result.warnings,
+    blockers:result.blockers,safe_summary:result.safeSummary};
+  const {data,error}=await supabase.rpc('booking_cm_persist_availability_check_fenced_v1',{p_scope:fence.scope,p_run_id:fence.runId,p_values:values});
+  if(error||data!==id)throw Error('channel_import_availability_audit_failed');
+  result.id=id;
+}
+
 function toAvailabilityResultBase(
   resolved: Awaited<ReturnType<typeof resolveScopeAndRange>>,
 ): Pick<AvailabilityCheckResult, 'propertySetupId' | 'propertyId' | 'bookingId' | 'dateFrom' | 'dateTo'> {
@@ -372,8 +390,9 @@ export async function checkAvailabilityConflict(
       id: null, status: 'missing_data', ...scopeBase, conflicts: [], warnings: [], blockers: missing,
       safeSummary: 'Недостаточно данных для проверки доступности.',
     };
-    if (options.persist !== false) result.id = await persistCheck(result, options.checkType ?? 'manual_review', options.accountId);
-    await updateBookingRisk(result, options.accountId);
+    if (options.persist !== false) {
+      await persistAvailabilityResult(result,options);
+    }
     return result;
   }
   if (resolved.dateFrom! >= resolved.dateTo!) {
@@ -381,8 +400,9 @@ export async function checkAvailabilityConflict(
       id: null, status: 'failed', ...scopeBase, conflicts: [], warnings: [],
       blockers: ['Дата заезда должна быть раньше даты выезда.'], safeSummary: 'Некорректный диапазон дат.',
     };
-    if (options.persist !== false) result.id = await persistCheck(result, options.checkType ?? 'manual_review', options.accountId);
-    await updateBookingRisk(result, options.accountId);
+    if (options.persist !== false) {
+      await persistAvailabilityResult(result,options);
+    }
     return result;
   }
   if (options.dryRun) {
@@ -474,8 +494,9 @@ export async function checkAvailabilityConflict(
     safeSummary: status === 'no_conflict' ? 'Пересечений не найдено.'
       : status === 'failed' ? 'Проверка доступности не завершена.' : `Найдено пересечений: ${conflicts.length}.`,
   };
-  if (options.persist !== false) result.id = await persistCheck(result, options.checkType ?? 'manual_review', options.accountId);
-  await updateBookingRisk(result, options.accountId);
+  if (options.persist !== false) {
+    await persistAvailabilityResult(result,options);
+  }
   return result;
 }
 
@@ -500,7 +521,9 @@ export async function createAvailabilityHold(
     p_safe_summary: text(input.safeSummary) || 'Временная бронь дат.',
     p_metadata: safeMetadata(options?.metadata), p_idempotency_key: key,
   };
-  const { data, error } = canonicalAccountId
+  const fence=currentChannelImportWriteFence();
+  if(fence&&(fence.scope.accountId!==canonicalAccountId||fence.scope.propertyId!==resolved.propertyId))throw Error('channel_import_hold_scope_mismatch');
+  const { data, error } = fence ? await supabase.rpc('booking_cm_create_hold_fenced_v1',{p_scope:fence.scope,p_run_id:fence.runId,...commonArgs}) : canonicalAccountId
     ? await supabase.rpc('create_booking_availability_hold_atomic_account_v1', {
       p_account_id: canonicalAccountId,
       ...commonArgs,
@@ -794,7 +817,7 @@ async function resolveChannelImportAvailabilityScope(connectionId: string): Prom
   return { accountId, propertyId, propertySetupId };
 }
 
-export async function auditChannelImportAvailability(connectionId: string) {
+export async function auditChannelImportAvailability(connectionId: string, options: { persist?: boolean } = {}) {
   const canonicalConnectionId = text(connectionId);
   if (!UUID_RE.test(canonicalConnectionId)) throw new Error('Некорректный ID подключения.');
   const canonical = await resolveChannelImportAvailabilityScope(canonicalConnectionId);
@@ -836,7 +859,7 @@ export async function auditChannelImportAvailability(connectionId: string) {
       propertyId,
       dateFrom: row.checkin_date,
       dateTo: row.checkout_date,
-    }, { checkType: 'channel_import', accountId: canonical.accountId }));
+    }, { checkType: 'channel_import', accountId: canonical.accountId, persist: options.persist }));
   }
   return results;
 }

@@ -38,6 +38,7 @@ describe('MAX voice transport', () => {
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     vi.unstubAllGlobals();
     delete process.env.MAX_BOT_TOKEN;
     delete process.env.MAX_API_BASE_URL;
@@ -77,9 +78,22 @@ describe('MAX voice transport', () => {
     expect(isAllowedMaxAudioUrl('https://evil.example/audio/1')).toBe(false);
   });
 
+  it('blocks text and voice before synthesis, upload or send when NO_SEND is active', async () => {
+    vi.stubEnv('ASI_SYNTHETIC_NO_SEND', 'YES');
+    const transport = vi.fn();
+    vi.stubGlobal('fetch', transport);
+    await expect(new MaxAdapter().sendMessage('99001', 'test')).rejects.toThrow('external_effects_disabled');
+    await expect(new MaxAdapter().sendMessage('99001', 'test', {
+      voice_response_decision: {shouldSendVoice:true,reason:'inbound_voice_allowed',voiceText:'test'}
+    })).rejects.toThrow('external_effects_disabled');
+    expect(transport).not.toHaveBeenCalled();
+    expect(mockGenerateSpeech).not.toHaveBeenCalled();
+  });
+
   it('sends text with target id in query params on the current MAX API host', async () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ message: {} }), { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);
+    vi.stubEnv('ASI_SYNTHETIC_NO_SEND', '');
 
     const sent = await new MaxAdapter().sendMessage('max-chat-1', 'hello', {
       chat_id: 'max-chat-1',
@@ -130,6 +144,7 @@ describe('MAX voice transport', () => {
       throw new Error(`unexpected fetch ${url}`);
     });
     vi.stubGlobal('fetch', fetchMock);
+    vi.stubEnv('ASI_SYNTHETIC_NO_SEND', '');
 
     const sent = await new MaxAdapter().sendMessage('99001', 'Голосовой ответ', {
       chat_id: '99001',
@@ -166,6 +181,7 @@ describe('MAX voice transport', () => {
       throw new Error(`unexpected fetch ${url}`);
     });
     vi.stubGlobal('fetch', fetchMock);
+    vi.stubEnv('ASI_SYNTHETIC_NO_SEND', '');
 
     const sent = await new MaxAdapter().sendMessage('99001', 'Текстовый fallback', {
       chat_id: '99001',

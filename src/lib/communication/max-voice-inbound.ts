@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import { auditError } from './audit';
 import { checkAndMarkKey } from './idempotency';
 import { processMessage } from './orchestrator';
+import type { VerifiedInboundScope } from './identity-binding';
+import { verifiedMaxGuestScope } from './webhook-guest-scope';
 import {
   MaxAdapter,
   type MaxWebhookPayload,
@@ -140,20 +142,26 @@ async function sendSttFallback(payload: MaxWebhookPayload): Promise<MaxVoiceInbo
     const envelope = await maxEnvelopeForVoice(payload, '[voice]');
     const target = String(envelope.chatId ?? envelope.externalUserId ?? '').trim();
     if (target) {
-      await new MaxAdapter().sendMessage(target, STT_FALLBACK_RU, {
+      const sent = await new MaxAdapter().sendMessage(target, STT_FALLBACK_RU, {
         chat_id: envelope.metadata?.chat_id,
         user_id: envelope.metadata?.user_id,
         max_chat_id: envelope.metadata?.chat_id,
         max_user_id: envelope.metadata?.user_id,
       });
+      if (sent) return { outcome: 'voice_fallback_sent', reason: 'stt_failed' };
     }
   } catch {
-    // Best-effort text fallback only.
+    // Includes the mandatory transport-level NO_SEND interlock.
   }
-  return { outcome: 'voice_fallback_sent', reason: 'stt_failed' };
+  return { outcome: 'ignored', reason: 'voice_fallback_not_sent' };
 }
 
-export async function processMaxVoiceUpdate(payload: MaxWebhookPayload): Promise<MaxVoiceInboundResult> {
+export async function processMaxVoiceUpdate(payload: MaxWebhookPayload, scope: VerifiedInboundScope): Promise<MaxVoiceInboundResult> {
+  const expected = verifiedMaxGuestScope(payload);
+  if (!expected || !scope || scope.accountId !== expected.accountId
+      || scope.authenticatedExternalRef !== expected.authenticatedExternalRef) {
+    return {outcome:'ignored',reason:'unverified_scope'};
+  }
   const attachment = maxWebhookAudioAttachment(payload);
   if (!attachment) return { outcome: 'ignored', reason: 'no_audio_attachment' };
 
@@ -245,7 +253,8 @@ export async function processMaxVoiceUpdate(payload: MaxWebhookPayload): Promise
   };
 
   try {
-    const result = await processMessage(envelope);
+    if (envelope.externalUserId !== scope.authenticatedExternalRef) return {outcome:'ignored',reason:'sender_mismatch'};
+    const result = await processMessage(envelope, scope);
     console.info('[max:voice] brain.done', {
       update_id: envelope.update_id,
       outcome: result.outcome,

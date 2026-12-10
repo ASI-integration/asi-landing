@@ -9,6 +9,7 @@ const nextConfig = {
     ignoreBuildErrors: true,
   },
   experimental: {
+    instrumentationHook: true,
     serverComponentsExternalPackages: ['playwright-core'],
   },
   webpack: (config) => {

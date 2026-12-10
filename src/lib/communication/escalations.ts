@@ -86,7 +86,9 @@ export async function recordCommunicationEscalation(
   const chatId = Number.isFinite(parsedChatId) ? parsedChatId : undefined;
 
   // Resolve tenant only from canonical server-side property/reservation evidence.
+  const reservationSource = input.channel === 'telegram' && input.reservationId && input.guestId ? 'telegram' as const : undefined;
   const accountId = await resolveEscalationReviewAccountId({
+    reservationSource, guestId: input.guestId,
     propertyId: input.objectId ?? undefined,
     reservationId: input.reservationId,
   });
@@ -109,6 +111,7 @@ export async function recordCommunicationEscalation(
       ...(input.sourceMeta ?? {}),
       escalation_source: input.source,
       guest_id: input.guestId ?? null,
+      reservation_source: reservationSource ?? null,
       message_preview: input.messageText.slice(0, 200),
       recorded_at: input.createdAt ?? new Date().toISOString(),
     },

@@ -5,7 +5,7 @@ import {
   PartnerAuthenticationError,
   type AuthenticatedPartnerPrincipal,
 } from '@/lib/partner-communication/auth';
-import { handlePartnerReputationEvent } from '@/app/api/partner/v1/reputation/events/route';
+import { handlePartnerReputationEvent } from '@/app/api/partner/v1/reputation/events/handler';
 import {
   PartnerReputationContractError,
   validateTrustedPartnerReviewEvent,

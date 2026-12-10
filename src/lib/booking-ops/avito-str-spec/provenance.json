@@ -1,0 +1,16 @@
+{
+  "title": "Краткосрочная аренда",
+  "openapi": "3.0.0",
+  "specVersion": "1",
+  "originalFilename": "Краткосрочнаяаренда.json",
+  "officialCatalog": "https://developers.avito.ru/api-catalog/str/documentation",
+  "officialOpenApiList": "https://developers.avito.ru/web/1/openapi/list",
+  "mirrorOrigin": "https://raw.githubusercontent.com/18studio/avito_python_api/main/docs/avito/api/Краткосрочнаяаренда.json",
+  "mirrorRepository": "https://github.com/18studio/avito_python_api",
+  "mirrorNote": "Public dump of the Avito developer catalog OpenAPI used by avito-py. The SDK fetches specs from developers.avito.ru/web/1/openapi.",
+  "obtainedAt": "2026-12-04",
+  "sha256": "7cc814fc70f513aad3ab90deb1bb6216b270c47a7914b80528a3a7cc26ae1bd6",
+  "officialPrimaryAvailable": false,
+  "officialPrimaryProbe": "GET https://developers.avito.ru/web/1/openapi/list returned HTTP 404 on 2026-12-04. No request was sent to api.avito.ru.",
+  "credibilityLimitation": "Official Avito OpenAPI blob was not re-fetched from developers.avito.ru on this date. Contract tests pin this mirror SHA-256. Re-verify against the catalog file before any live admission."
+}

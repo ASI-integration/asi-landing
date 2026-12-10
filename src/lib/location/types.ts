@@ -514,6 +514,12 @@ export interface LocationAnalysis {
   locationValidation?: SpatialValidation;
   // Score
   evergreenIndex: number;
+  /** Experimental LOC-01 score, present only for explicit internal evaluation. */
+  vziV2?: import('./vzi-v2-core.mjs').VziV2Result;
+  /** Sanitized score presentation; raw research objects are not included on public routes. */
+  vziV2Public?: import('./location-score-public').VziV2PublicPresentation;
+  /** Sanitized positive OSM beach candidate; absence does not prove no beach. */
+  seasonalBeachCandidate?: {source:'osm_natural_beach';distanceM:number};
   scoreBand: ScoreBand;
   /** Explainable composite score (0–100), stable output contract for production-shaping */
   locationScore?: LocationScoreOutput;

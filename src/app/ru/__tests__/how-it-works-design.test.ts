@@ -43,8 +43,17 @@ describe('RU how-it-works plain-language copy', () => {
     const page = readSrc('src/app/ru/how-it-works/page.tsx');
     expect(COMMUNICATION_PILOT_PRICE_RUB).toBe(1000);
     expect(page).not.toContain('COMMUNICATION_PILOT_PRICE_RUB');
+    expect(page).toContain('Вы развиваете бизнес. ASI берёт рутину на себя.');
     expect(page).toContain('Управлять посуточными квартирами — не значит весь день сидеть в чатах');
-    expect(page).toContain('Подключить объект бесплатно');
+    expect(page).toContain('<RuAutomationHistory />');
+    expect(page).toContain('<RuAutomationPrinciples />');
+    expect(page).toContain('<RuAutomationPhilosophy />');
+    const story = readSrc('src/components/ru/RuAutomationStory.tsx');
+    for (const item of ['1930-е', '1980-е', '2020-е', 'factory.webp', 'computer.webp', 'digital.webp', 'owner.webp', 'Человек создаёт идею, ASI её воплощает сама.', 'Согласование', 'Строгий контроль']) {
+      expect(story).toContain(item);
+    }
+    expect(page).toContain('Подключиться');
+    expect(page).toContain('Один день с ASI');
     expect(page).toContain('RU_CONNECT_HREF');
     expect(page).not.toContain("PILOT_HREF = '/ru/early-access'");
     expect(page).toContain('Чем больше объектов в управлении');

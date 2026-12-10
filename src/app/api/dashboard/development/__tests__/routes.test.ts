@@ -151,7 +151,7 @@ describe('development console readiness API', () => {
   it('requires an owner session before running the bounded readiness check', async () => {
     getSession.mockResolvedValue({ userId: 'user-2', email: 'user@example.com' });
     const { GET } = await import('@/app/api/dashboard/development/readiness/route');
-    const res = await GET();
+    const res = await GET(new Request('http://localhost/api/dashboard/development/readiness'));
     expect(res.status).toBe(403);
     expect(getDevelopmentReadiness).not.toHaveBeenCalled();
   });
@@ -160,7 +160,7 @@ describe('development console readiness API', () => {
     getSession.mockResolvedValue(ownerSession());
     getDevelopmentReadiness.mockResolvedValue(launchableReadiness);
     const { GET } = await import('@/app/api/dashboard/development/readiness/route');
-    const res = await GET();
+    const res = await GET(new Request('http://localhost/api/dashboard/development/readiness'));
     const json = await res.json();
     expect(res.status).toBe(200);
     expect(res.headers.get('cache-control')).toBe('no-store');

@@ -41,7 +41,7 @@ export async function matchReservation(params: MatchParams): Promise<Reservation
     if (bookingReference) {
       const byRef = await supabase
         .from('tg_guest_reservations')
-        .select('id, reservation_ref, property_id, guest_id, guest_name, phone, check_in, check_out')
+        .select('id, reservation_ref, property_id, guest_id, guest_name, phone, check_in, check_out, chat_id')
         .eq('reservation_ref', bookingReference)
         .maybeSingle();
 
@@ -50,6 +50,7 @@ export async function matchReservation(params: MatchParams): Promise<Reservation
         const out = {
           status: 'matched',
           confidence: 1.0,
+          matchedVia: Number.isSafeInteger(chatId) && chatId! > 0 && Number((byRef.data as any).chat_id) === chatId ? 'telegram_chat' : 'reference',
           reservationId: (byRef.data as any).id,
           propertyId: (byRef.data as any).property_id ?? undefined,
           guestId: (byRef.data as any).guest_id ?? undefined,
@@ -72,7 +73,7 @@ export async function matchReservation(params: MatchParams): Promise<Reservation
       // Some callers might pass the internal id instead of reservation_ref.
       const byId = await supabase
         .from('tg_guest_reservations')
-        .select('id, property_id, guest_id, guest_name, phone, check_in, check_out')
+        .select('id, property_id, guest_id, guest_name, phone, check_in, check_out, chat_id')
         .eq('id', bookingReference)
         .maybeSingle();
 
@@ -81,6 +82,7 @@ export async function matchReservation(params: MatchParams): Promise<Reservation
         const out = {
           status: 'matched',
           confidence: 1.0,
+          matchedVia: Number.isSafeInteger(chatId) && chatId! > 0 && Number((byId.data as any).chat_id) === chatId ? 'telegram_chat' : 'reference',
           reservationId: (byId.data as any).id,
           propertyId: (byId.data as any).property_id ?? undefined,
           guestId: (byId.data as any).guest_id ?? undefined,
@@ -115,6 +117,7 @@ export async function matchReservation(params: MatchParams): Promise<Reservation
         const out = {
           status: 'matched',
           confidence: 0.95,
+          matchedVia: 'telegram_chat',
           reservationId: (data[0] as any).id,
           propertyId: (data[0] as any).property_id ?? undefined,
           guestId: (data[0] as any).guest_id ?? undefined,

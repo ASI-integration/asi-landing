@@ -134,11 +134,11 @@ describe('RU connection route and persistence contracts', () => {
   });
 
   it('requires authentication and an owner/manager membership', async () => {
-    expect((await read()).status).toBe(401);
+    expect((await read(new Request('http://localhost/api/cabinet/connect'))).status).toBe(401);
     expect((await saveManager()).status).toBe(401);
     fixture.session.userId = 'outsider';
     fixture.rows.account_members = [{ user_id: 'outsider', account_id: 'foreign', role: 'operator' }];
-    expect((await read()).status).toBe(403);
+    expect((await read(new Request('http://localhost/api/cabinet/connect'))).status).toBe(403);
     expect((await saveManager()).status).toBe(403);
     expect(fixture.rows.ops_v17_onboardings).toBeUndefined();
   });
@@ -148,10 +148,10 @@ describe('RU connection route and persistence contracts', () => {
     const firstId = fixture.session.userId;
     fixture.session.userId = '';
     await signup(request({ ...credentials, email: 'second@example.test' }));
-    const second = await (await read()).json();
+    const second = await (await read(new Request('http://localhost/api/cabinet/connect'))).json();
     expect(second.draft.name).toBe(''); expect(second.draft.wifiPassword).toBe('');
     fixture.session.userId = firstId;
-    expect((await (await read()).json()).draft.name).toBe(property.name);
+    expect((await (await read(new Request('http://localhost/api/cabinet/connect'))).json()).draft.name).toBe(property.name);
   });
 
   it('saves the three steps, reloads them and enters canonical setup without activating the pilot', async () => {
@@ -161,7 +161,7 @@ describe('RU connection route and persistence contracts', () => {
     const data = await response.json();
     expect(data.draft.step).toBe(3); expect(data.pilotStatus).toBe('setup');
     expect(data.readiness.ready).toBe(false);
-    expect((await (await read()).json()).draft).toMatchObject(property);
+    expect((await (await read(new Request('http://localhost/api/cabinet/connect'))).json()).draft).toMatchObject(property);
     expect(fixture.rows.properties[0].account_id).toBe(fixture.rows.accounts[0].id);
     expect(fixture.rows.tg_property_knowledge[0]).toMatchObject({ object_name: property.name, communication_autopilot: 'disabled' });
     expect(fixture.rows.ru_commercial_pilot_lifecycle[0].pilot_started_at).toBeNull();
@@ -193,7 +193,7 @@ describe('RU connection route and persistence contracts', () => {
   it('keeps the previous saved step when storage fails and allows retry', async () => {
     await prepare(); fixture.failTable = 'properties';
     expect((await save(request({ step: 2, values: property }))).status).toBe(503);
-    expect((await (await read()).json()).draft.step).toBe(2);
+    expect((await (await read(new Request('http://localhost/api/cabinet/connect'))).json()).draft.step).toBe(2);
     fixture.failTable = '';
     expect((await save(request({ step: 2, values: property }))).status).toBe(200);
   });
@@ -215,7 +215,7 @@ describe('RU connection route and persistence contracts', () => {
   it('creates one operator handoff and retries a failed handoff without completing the wizard', async () => {
     await prepare(); fixture.failTable = 'ops_operator_tasks';
     expect((await save(request({ step: 2, values: property }))).status).toBe(503);
-    expect((await (await read()).json()).draft.step).toBe(2);
+    expect((await (await read(new Request('http://localhost/api/cabinet/connect'))).json()).draft.step).toBe(2);
     fixture.failTable = '';
     expect((await save(request({ step: 2, values: property }))).status).toBe(200);
     await save(request({ step: 2, values: property }));
@@ -310,4 +310,65 @@ describe('RU connection route and persistence contracts', () => {
     await login(request(credentials));
     expect(fixture.rows.accounts[0]).toMatchObject({ plan_code: 'growth', subscription_status: 'active', trial_started_at: '2026-01-01' });
   });
+});
+
+
+describe('all requested RU onboarding channels', () => {
+  it('saves TravelLine and five OTA candidates plus direct bookings without declaring a connection or starting a pilot', async () => {
+    await createOwner();
+    expect((await save(request({step:0,values:{manager:'travelline',otherManager:''}}))).status).toBe(200);
+    const channels = ['avito','sutochno','yandex_travel','ostrovok','ozon_travel','direct'];
+    expect((await save(request({step:1,values:{channels}}))).status).toBe(200);
+    expect((await save(request({step:2,values:property}))).status).toBe(200);
+    const payload = await (await read(new Request('http://localhost/api/cabinet/connect'))).json();
+    expect(payload.draft.manager).toBe('travelline');
+    expect(payload.draft.channels).toEqual(channels);
+    expect(payload.pilotStatus).toBe('setup');
+    expect(payload.readiness.ready).toBe(false);
+    expect(fixture.rows.ru_commercial_pilot_lifecycle[0].pilot_started_at).toBeNull();
+    expect(fixture.rows.booking_channel_manager_connections ?? []).toHaveLength(0);
+  });
+  it('rejects unknown channel selections and never accepts activation from owner input', async () => {
+    await createOwner(); await saveManager();
+    expect((await save(request({step:1,values:{channels:['made_up_ota']}}))).status).toBe(400);
+    expect((await save(request({step:1,values:{channels:['direct'], connected:true}}))).status).toBe(400);
+  });
+});
+
+
+describe('LAUNCH-01 multi-property owner journey',()=>{
+ it('creates three independent properties, preserves first-object identity and rejects premature launch',async()=>{
+   await prepare();
+   expect((await save(request({step:2,values:property}))).status).toBe(200);
+   const account=fixture.rows.accounts[0].id;
+   const first=connectionPropertyId(account);
+   const slots=['10000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000002'];
+   const managers=['realtycalendar','travelline'];
+   for(const [i,slot] of slots.entries()){
+     const req=(body:unknown)=>new Request('http://localhost/api/cabinet/connect?slot='+slot,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+     expect((await save(req({step:0,values:{manager:managers[i],otherManager:''}}))).status).toBe(200);
+     const channels=i===0?['avito','sutochno','direct']:['yandex_travel','ostrovok','ozon_travel'];
+     expect((await save(req({step:1,values:{channels}}))).status).toBe(200);
+     const values={...property,name:'Квартира '+(i+2),address:'Тестовый адрес '+(i+2)};
+     expect((await save(req({step:2,values}))).status).toBe(200);
+     expect((await save(req({step:2,values}))).status).toBe(200);
+     const current=await (await read(new Request('http://localhost/api/cabinet/connect?slot='+slot))).json();
+     expect(current.draft).toMatchObject({name:values.name,channels,manager:managers[i]});
+     expect(current.propertyId).toBe(connectionPropertyId(account,slot));
+     expect(current.pilotStatus).toBe('setup');
+     expect((await save(req({action:'start_pilot'}))).status).toBe(409);
+     expect((await save(req({action:'generate_report'}))).status).toBe(409);
+   }
+   expect(new Set(fixture.rows.properties.map(p=>p.id)).size).toBe(3);
+   expect(fixture.rows.properties.find(p=>p.id===first)?.name).toBe(property.name);
+   expect(fixture.rows.ru_commercial_pilot_lifecycle).toHaveLength(3);
+   expect(fixture.rows.ru_commercial_pilot_lifecycle.every(p=>p.status==='setup'&&p.pilot_started_at===null)).toBe(true);
+   const firstRead=await (await read(new Request('http://localhost/api/cabinet/connect'))).json();
+   expect(firstRead.slots).toHaveLength(3);
+   expect(firstRead.propertyId).toBe(first);
+   await signup(request({...credentials,email:'another-owner@example.test'}));
+   const other=await (await read(new Request('http://localhost/api/cabinet/connect?slot='+slots[0]))).json();
+   expect(other.draft.name).toBe('');expect(other.slots).toHaveLength(1);
+   expect((await read(new Request('http://localhost/api/cabinet/connect?slot=invalid'))).status).toBe(400);
+ });
 });

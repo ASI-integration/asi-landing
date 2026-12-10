@@ -5,7 +5,7 @@ import type { AuthenticatedPartnerPrincipal } from '@/lib/partner-communication/
 import { SYNTHETIC_APARTMENT_101_OBSERVATIONS, validatePartnerRevenueEvent, type PartnerRevenueEvent } from '../contract';
 import { adr, buildShadowRecommendation, classifyDataSufficiency, computeRecommendationConfidence, derivePilotKpis, occupancy, revParEquivalent, runShadowBacktest } from '../intelligence';
 import { createPartnerRevenueProcessor, PartnerRevenueError, type PartnerRevenueDatabase } from '../repository';
-import { handlePartnerRevenueEvent } from '@/app/api/partner/v1/revenue/events/route';
+import { handlePartnerRevenueEvent } from '@/app/api/partner/v1/revenue/events/handler';
 
 vi.mock('server-only', () => ({}));
 
@@ -155,6 +155,16 @@ describe('Partner revenue processor', () => {
     const { auditRef: _auditRef, ...restOfFirst } = first;
     const sanitized = { ...restOfFirst, recommendations: first.recommendations.map(({ recommendationRef: _recommendationRef, ...rest }) => rest) };
     expect(JSON.stringify(sanitized)).not.toMatch(/auto.?appl|final_price|ota/i);
+  });
+  it('returns only scoped historical observations and excludes advance calendar snapshots', async () => {
+    const db = memoryDatabase(); const process = createPartnerRevenueProcessor(db, engine);
+    const past = new Date(Date.now() - 10 * 86400000).toISOString().slice(0,10);
+    const observedAt = new Date(Date.now() - 5 * 86400000).toISOString();
+    await process(principal, validatePartnerRevenueEvent({...observationInput,eventId:'history-past',occurredAt:observedAt,observation:{...observationInput.observation,stayDate:past}}));
+    db.observations.push({...db.observations[0],id:'other-owner',account_id:'other-account',realized_room_revenue:999999});
+    const result = await process(principal, validatePartnerRevenueEvent({...shadowInput,request:{stayDates:[past]}}));
+    if (!('recommendations' in result)) throw Error('expected shadow');
+    expect(result.summary.locationHistoricalBaseline).toMatchObject({status:'partner_reported_history',observedDays:1,revenueRub:6000,adrRub:6000,revparRub:6000,settlementVerified:false,marketRepresentative:false,annualForecast:null});
   });
   it.each(['accepted', 'rejected', 'ignored'] as const)('persists %s feedback idempotently without changing price', async (status) => {
     const db = memoryDatabase(); const process = createPartnerRevenueProcessor(db, engine); await process(principal, validatePartnerRevenueEvent(observationInput));

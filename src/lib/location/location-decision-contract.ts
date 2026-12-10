@@ -214,6 +214,7 @@ export interface LocationDecisionDataIntegrity {
 
 /** Unified kernel output — single source of truth for analysis semantics */
 export interface LocationDecision {
+  vziV2Public?: import('./location-score-public').VziV2PublicPresentation;
   inputAddress: string;
   addressIdentity: AddressIdentity;
   coordinates: { lat: number; lon: number };

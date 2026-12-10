@@ -141,7 +141,14 @@ describe('dashboard report acquisition flow', () => {
     expect(reportsSrc).toContain('Готов');
     expect(routeSrc).toContain('LocationStandaloneFullReport');
     expect(routeSrc).toContain('ReportPlaceholderClient');
-    expect(ruRouteSrc).toContain("redirect(`/dashboard/reports/");
+    // Location reports keep their authenticated canonical dashboard route.
+    // The RU pilot evidence page is intentionally a separate read-only contract.
+    expect(reportsSrc).toContain('router.push(`/dashboard/reports/${encodeURIComponent(requestId)}`)');
+    expect(reportsSrc).toContain('`/dashboard/reports/${encodeURIComponent(report.paidReportId)}`');
+    expect(routeSrc).toContain('canExposePaidLocationReport(entity.report)');
+    expect(ruRouteSrc).toContain('Пилот · Только просмотр');
+    expect(ruRouteSrc).toContain('Статус оплаты и суммы не подтверждены');
+    expect(ruRouteSrc).not.toContain('redirect(`/dashboard/reports/');
     expect(authGuardSrc).toContain('redirect=${encodeURIComponent(redirect)}');
   });
 

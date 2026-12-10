@@ -1,9 +1,12 @@
+import { requireImportStep } from './channel-import-transaction-access';
+import { fetchTelegramDraftStatusesForRecord } from './readiness-server';
+import { fencedBookingRecordWrite } from './channel-manager-write-fence';
 import { withBookingAutomationLease } from './automation-pause';
 import { randomUUID } from 'node:crypto';
 import { supabase } from '@/lib/supabase';
 import { text as cleanText } from '@/lib/pilot-data/test-markers';
 import { attachBookingOpsAlerts } from './alerts';
-import { attachBookingReadiness, fetchTelegramDraftStatusesForRecord } from './readiness';
+import { attachBookingReadiness } from './readiness';
 import { applyBookingOpsTaskSync } from './tasks';
 import {
   getGuestIntakeSessionForRecord,
@@ -127,8 +130,8 @@ async function enrichRecordWithTaskSync(
   expectedScope?: { accountId: string; propertyId: string },
 ): Promise<BookingOpsRecord> {
   const enriched = await enrichRecord(record);
-  await applyBookingOpsTaskSync(enriched, expectedScope);
-  const intake = await syncGuestIntakeAutopilot(enriched, expectedScope);
+  requireImportStep(await applyBookingOpsTaskSync(enriched, expectedScope),'task_sync');
+  const intake = requireImportStep(await syncGuestIntakeAutopilot(enriched, expectedScope),'guest_intake_sync');
   const withIntake = { ...enriched, guestIntake: intake.session ?? enriched.guestIntake ?? null };
   await syncLifecycleFromBookingOpsRecord(withIntake, expectedScope);
   return withIntake;
@@ -498,7 +501,7 @@ export async function createBookingOpsRecord(
     row.reservation_metadata = reservationMetadata;
   }
 
-  const { data, error } = await supabase
+  const { data, error } = (await fencedBookingRecordWrite(id,row,true)) ?? await supabase
     .from('booking_ops_records')
     .insert(row)
     .select('*')
@@ -720,7 +723,7 @@ export async function updateBookingOpsRecord(
       .eq('account_id', expectedScope.accountId)
       .eq('property_id', expectedScope.propertyId);
   }
-  const { data, error } = await updateQuery.select('*').maybeSingle();
+  const { data, error } = (await fencedBookingRecordWrite(recordId,patch)) ?? await updateQuery.select('*').maybeSingle();
 
   if (error) return { ok: false, error: error.message };
   if (!data) {

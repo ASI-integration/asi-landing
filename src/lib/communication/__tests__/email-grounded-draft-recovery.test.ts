@@ -119,8 +119,8 @@ describe('email draft-only grounded reply recovery', () => {
       propertyId: 'test-prop-tg-live',
       confidence: 0.99,
       status: 'resolved',
-      reason: 'email_contact_match',
-      resolutionPath: ['tg_contacts:email', 'reservation:matched'],
+      accountId: 'account-a',
+      reason: 'verified_account_channel_binding',
     });
     mockResolveEmailBookingContext.mockResolvedValue({
       booking_resolved: true,
@@ -164,6 +164,7 @@ describe('email draft-only grounded reply recovery', () => {
 
   it('replaces a stale booking clarification with the grounded 12:00 checkout draft', async () => {
     const result = await processEmailInbound({
+      verifiedScope: { accountId: 'account-a', authenticatedExternalRef: 'project.ayfaar@gmail.com' },
       payload: {
         from: 'project.ayfaar@gmail.com',
         subject: 'выезд',
@@ -217,6 +218,7 @@ describe('email draft-only grounded reply recovery', () => {
     mockCanClassifyInbound.mockReturnValue(false);
 
     const result = await processEmailInbound({
+      verifiedScope: { accountId: 'account-a', authenticatedExternalRef: 'project.ayfaar@gmail.com' },
       payload: {
         from: 'project.ayfaar@gmail.com',
         subject: 'выезд',
@@ -230,5 +232,17 @@ describe('email draft-only grounded reply recovery', () => {
     expect(mockCreateReview).toHaveBeenCalledWith(
       expect.objectContaining({ suggestedReply: GENERIC_CLARIFICATION }),
     );
+  });
+
+  it('does not recover private booking facts from an unverified sender', async () => {
+    mockBindIdentity.mockResolvedValue({ role: 'unknown', entityType: 'unknown', confidence: 0,
+      status: 'unresolved', reason: 'verified_account_channel_binding_required' });
+    const result = await processEmailInbound({
+      payload: { from: 'project.ayfaar@gmail.com', subject: '?????',
+        text: '?? ??????? ? ???? ??????', messageId: '<unverified-checkout@example.com>' },
+    });
+    expect(result.orchestrator?.reply).not.toContain('12:00');
+    expect(mockResolveEmailBookingContext).not.toHaveBeenCalled();
+    expect(mockDecideAutopilot).not.toHaveBeenCalled();
   });
 });

@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useId, useRef } from 'react';
 import { useRouter } from 'next/navigation';
+import { LocationSpatialContext } from '@/components/location/LocationSpatialContext';
 import { extractRuCityFromValue } from '@/lib/location/address-providers/ru-normalize';
 import {
   CATEGORY_COLOR,
@@ -3869,8 +3870,8 @@ export function LocationIntelligenceDemo({
               )}
             </div>
 
-              {/* Influence heatmap — EN only; hidden on RU public demo */}
-              {locale !== 'ru' && (
+              {/* Map-derived influence layer; never show an incomplete analysis as a normal result. */}
+              {(locale !== 'ru' || !locationDemoPresentationBlocked(analysis)) && (
                 <div ref={heatmapDivRef}>
                   <InfluenceHeatmapPanel
                     analysis={analysis}
@@ -3880,6 +3881,10 @@ export function LocationIntelligenceDemo({
                     c={c}
                   />
                 </div>
+              )}
+
+              {locale === 'ru' && !locationDemoPresentationBlocked(analysis) && (
+                <LocationSpatialContext key={`${selected!.lat}:${selected!.lon}`} analysis={analysis} lat={selected!.lat} lon={selected!.lon} rental={mode==='residential'} locality={selected!.geocodeResult?.locality} adminArea1={selected!.geocodeResult?.adminArea1} />
               )}
 
               <button

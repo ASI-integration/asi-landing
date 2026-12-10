@@ -13,6 +13,31 @@ const initializeGuestLegalExecution = vi.fn(async () => ({ bookingId: 'ASI_PILOT
 const ensurePhysicalTasks = vi.fn(async () => ({ bookingId: 'ASI_PILOT_CORE_LOOP_DEMO' }));
 const orchestrateBookingLifecycle = vi.fn(async () => ({}));
 const requireBookingOpsRecordScope = vi.fn(async () => ({}));
+const admission = vi.hoisted(() => ({ paused: false, token: null as string | null, calls: [] as string[] }));
+vi.mock('@/lib/supabase', () => ({
+  supabase: {
+    from: (table: string) => {
+      if (table !== 'booking_ops_records') throw new Error('unexpected_table');
+      const query = { select: () => query, eq: () => query,
+        single: async () => ({ data: { automation_paused: admission.paused }, error: null }) };
+      return query;
+    },
+    rpc: async (name: string, args: { p_booking: string; p_token: string }) => {
+      if (args.p_booking !== 'ASI_PILOT_CORE_LOOP_DEMO') throw new Error('unexpected_booking');
+      admission.calls.push(name);
+      if (name === 'g0_begin_automation') {
+        if (admission.paused || admission.token) return { data: false, error: null };
+        admission.token = args.p_token;
+        return { data: true, error: null };
+      }
+      if (name === 'g0_end_automation' && admission.token === args.p_token) {
+        admission.token = null;
+        return { data: true, error: null };
+      }
+      throw new Error('unexpected_lease_transition');
+    },
+  },
+}));
 
 vi.mock('../lifecycle', () => ({ initializeLifecycleForBooking }));
 vi.mock('../guest-legal-deposit-mvd-execution', () => ({ initializeGuestLegalExecution }));
@@ -23,6 +48,9 @@ vi.mock('../repository', () => ({ requireBookingOpsRecordScope }));
 describe('Pilot Core Loop Readiness v1', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    admission.paused = false;
+    admission.token = null;
+    admission.calls = [];
   });
 
   it('initializes lifecycle and manual legal/payment placeholders for every new booking', async () => {
@@ -33,6 +61,8 @@ describe('Pilot Core Loop Readiness v1', () => {
       legalPaymentInitialized: true,
       physicalReadinessInitialized: true,
     });
+    expect(admission.calls).toEqual(['g0_begin_automation', 'g0_end_automation']);
+    expect(admission.token).toBeNull();
     expect(initializeLifecycleForBooking).toHaveBeenCalledWith('ASI_PILOT_CORE_LOOP_DEMO', undefined);
     expect(initializeGuestLegalExecution).toHaveBeenCalledWith('ASI_PILOT_CORE_LOOP_DEMO', {}, undefined);
     expect(ensurePhysicalTasks).toHaveBeenCalledWith('ASI_PILOT_CORE_LOOP_DEMO', undefined);
@@ -54,6 +84,16 @@ describe('Pilot Core Loop Readiness v1', () => {
     expect(orchestrateBookingLifecycle).toHaveBeenCalledWith({
       bookingId: 'ASI_PILOT_CORE_LOOP_DEMO', runType: 'single_booking', expectedScope,
     });
+  });
+
+  it('never initializes the booking lifecycle while automation is manually paused', async () => {
+    admission.paused = true;
+    const { initializeBookingOpsCoreLoop } = await import('../core-loop-initialization');
+    await expect(initializeBookingOpsCoreLoop('ASI_PILOT_CORE_LOOP_DEMO')).rejects.toThrow('booking_automation_admission_uncertain');
+    expect(initializeLifecycleForBooking).not.toHaveBeenCalled();
+    expect(initializeGuestLegalExecution).not.toHaveBeenCalled();
+    expect(ensurePhysicalTasks).not.toHaveBeenCalled();
+    expect(admission.calls).toEqual(['g0_begin_automation']);
   });
 
   it('represents owner setup and manual OTA publication without a live OTA API', () => {

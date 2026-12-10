@@ -16,6 +16,10 @@ function makeDb(seed?: {
   const rows: Record<string, any[]> = {
     tg_guest_identities: seed?.identities ?? [],
     tg_guest_profiles: seed?.profiles ?? [],
+    properties: [{ id: 'prop-1', account_id: 'account-a' }],
+    guest_memory_profiles: [{ account_id: 'account-a', guest_id: 'guest-returning-1',
+      last_seen_at: new Date().toISOString(), last_stay_at: new Date().toISOString(),
+      first_seen_at: '2026-05-01', stay_count: 3 }],
     tg_guest_reservations: seed?.reservations ?? [],
     tg_suspicious_users: seed?.suspicious ?? [],
     tg_conversation_sessions: [],
@@ -128,6 +132,8 @@ describe('telegram guest memory foundation', () => {
 
     expect(identity.status).toBe('verified');
     expect(identity.guest_id).toBe('guest-returning-1');
+    expect(identity.account_id).toBe('account-a');
+    expect(identity.returning_guest_profile?.stays_count).toBe(3);
     expect(identity.current_reservation?.reservation_id).toBe('RES-1');
     expect(canRevealTelegramAccessDetails(identity)).toBe(true);
   });
@@ -151,7 +157,19 @@ describe('telegram guest memory foundation', () => {
     });
 
     expect(identity.status).toBe('unverified');
-    expect(identity.current_reservation?.reservation_id).toBe('RES-1');
+    expect(identity.current_reservation).toBeNull();
+    expect(identity.guest_id).toBeNull();
+    expect(identity.returning_guest_profile).toBeNull();
+    expect(canRevealTelegramAccessDetails(identity)).toBe(false);
+  });
+
+  it('does not read a returning profile under a different trusted account', async () => {
+    const identity = await resolveTelegramGuestIdentityV1({
+      telegram_chat_id: 910001, accountId: 'account-b', db: seededDb(),
+    });
+    expect(identity.status).toBe('unverified');
+    expect(identity.guest_id).toBeNull();
+    expect(identity.returning_guest_profile).toBeNull();
     expect(canRevealTelegramAccessDetails(identity)).toBe(false);
   });
 

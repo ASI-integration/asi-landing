@@ -24,8 +24,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { geocodePlainAddressForMarket } from '@/lib/location/address-providers/geocode-pipeline';
 import type { AddressMarket } from '@/lib/location/address-providers/types';
-import { normalizeAddress, cacheGetByAddress, cacheSet } from '@/lib/location/cache';
+import { normalizeAddress, cacheGet, cacheGetByAddress, cacheSet } from '@/lib/location/cache';
 import { fetchOsmData, buildAnalysis, wrapLocationReport, applyLocationDataIntegrityGate } from '@/lib/location';
+import { vziV2MapCompleteness, withPublicVziV2 } from '@/lib/location/location-score-public';
 import { buildLocationReportResultMetadata } from '@/lib/location/report-result-metadata';
 import { generateFreeLocationReport } from '@/lib/location/location-report-engine';
 
@@ -93,7 +94,7 @@ export async function POST(req: NextRequest) {
   let lat: number | null = null;
   let lon: number | null = null;
 
-  const cachedByAddr = await cacheGetByAddress(rawAddress);
+  const cachedByAddr = await cacheGetByAddress(rawAddress, market);
   if (cachedByAddr?.entry.lat != null && cachedByAddr.entry.lon != null) {
     lat = cachedByAddr.entry.lat;
     lon = cachedByAddr.entry.lon;
@@ -111,37 +112,33 @@ export async function POST(req: NextRequest) {
 
   // ── Compute full analysis (core logic) ─────────────────────────────────────
   try {
-    const { elements, hadProviderFailure, usedFallbackQuery } = await fetchOsmData(lat, lon);
-    const analysis = buildAnalysis(elements, lat, lon);
-    applyLocationDataIntegrityGate(analysis, {
-      lat,
-      lon,
-      rawObjectsCount: elements.length,
-      hadProviderFailure,
-      usedFallbackQuery,
-      cacheServed: false,
-    });
-    const locationScore = analysis.locationScore;
-
-    if (!locationScore) {
-      return NextResponse.json({ error: 'locationScore unavailable' }, { status: 502 });
-    }
-
-    // Cache the analysis under the resolved coords (reuses existing cache; no new services)
-    try {
+    const cached = cachedByAddr ?? await cacheGet(lat, lon);
+    let analysis = cached?.freshness === 'fresh' && cached.entry.analysis.vziV2Public
+      ? { ...cached.entry.analysis } : null;
+    if (!analysis) {
+      const { elements, hadProviderFailure, usedFallbackQuery } = await fetchOsmData(lat, lon);
+      analysis = withPublicVziV2(buildAnalysis(elements, lat, lon, {
+        vziV2: vziV2MapCompleteness({ elementsCount: elements.length, hadProviderFailure, usedFallbackQuery }),
+      }));
+      applyLocationDataIntegrityGate(analysis, {
+        lat, lon, rawObjectsCount: elements.length, hadProviderFailure, usedFallbackQuery, cacheServed: false,
+      });
       if (!analysis.analysisIntegrity?.scoreBlockedDueToIncompleteData) {
-        const src = sourceLabel(usedFallbackQuery);
-        await cacheSet(lat, lon, analysis, src, elements.length);
+        await cacheSet(lat, lon, analysis, sourceLabel(usedFallbackQuery), elements.length, rawAddress, cached?.entry.version, market);
       }
-    } catch {
-      // cache is best-effort; do not fail the request
+      if (elements.length === 0) {
+        console.warn(
+          `[location-report] magnet_provider status=${hadProviderFailure ? 'unavailable' : 'empty_area'} lat=${lat} lon=${lon}`,
+        );
+      }
+    } else {
+      applyLocationDataIntegrityGate(analysis, {
+        lat, lon, rawObjectsCount: cached!.entry.elementsCount, hadProviderFailure: false,
+        usedFallbackQuery: cached!.entry.source.includes('fallback'), cacheServed: true,
+      });
     }
-
-    if (elements.length === 0) {
-      console.warn(
-        `[location-report] magnet_provider status=${hadProviderFailure ? 'unavailable' : 'empty_area'} lat=${lat} lon=${lon}`,
-      );
-    }
+    const locationScore = analysis.locationScore;
+    if (!locationScore) return NextResponse.json({ error: 'locationScore unavailable' }, { status: 502 });
 
     const report = wrapLocationReport(locationScore, isPaid);
     const normalizedAddr = normalizeAddress(rawAddress);

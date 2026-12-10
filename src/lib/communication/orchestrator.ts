@@ -1,6 +1,6 @@
 import { prepareRuntimeKnowledgeReply, prepareCommunicationFactReply, conversationalReply } from './knowledge-boundary';
 import { getChannelAdapter } from './channels';
-import { bindIdentity } from './identity-binding';
+import { bindIdentity, type VerifiedInboundScope } from './identity-binding';
 import { evictIdentityCacheForTelegramChatId } from './identity';
 import { appendTimelineEvent } from './timeline';
 import {
@@ -86,10 +86,14 @@ import { buildOperatorHandoff } from './handoff';
 import {
   createOrUpdateEscalationReviewBound,
   getActiveEscalationReviewIdForSession,
+  getEscalationReview,
   forceCloseActiveReviewForSession,
 } from './operator-review';
 import { recordCommunicationEscalation } from './escalations';
 import { canAiReply, recordHandoffAuditEvent, requestOperatorHandoff } from './handoff-lock';
+import { detectDirectVoiceEmergency, emergencyTextFallback } from './voice/emergency-engagement-policy';
+import { createAdmittedCommunicationLlm, type AdmittedDialogueScope, type AdmittedDialogueDependencies, type CommunicationModality } from './voice/admitted-voice-dialogue';
+import { containsCopyableGuestData } from './voice-response-policy';
 import {
   SessionStatus,
   setPaymentExpiry,
@@ -102,7 +106,7 @@ import { shouldCreateTelegramOpsTaskDirectly } from '@/lib/ops/telegram-ops-guar
 import { evaluateCheckinReadiness } from '@/lib/ops/checkin-gate';
 import { supabase } from '@/lib/supabase';
 import { runInBackground } from './background';
-import { retry, sha256Base64Url } from './reliability';
+import { retry, sha256Base64Url, withVerifiedGuestMemory } from './reliability';
 import { writeFailure } from './failure-store';
 import { shouldEscalateByRules } from './escalation-policy';
 import {
@@ -1195,7 +1199,101 @@ function normalizeTelegramSlashCommand(text: string): {
   return { raw_text, raw_command, normalized_command };
 }
 
-export async function processMessage(envelope: InboundMessageEnvelope): Promise<ProcessResult> {
+/** Staged trusted server capability, not a browser/body/metadata option.
+ * Finance session verification must read the authoritative active binding for
+ * this exact account/property/booking/guest and authenticated private channel.
+ * Channel entrypoints must not construct this from untrusted input.
+ * This staged route is Telegram private guest, text delivery only; actual
+ * protected runtime provisioning, cancellation and other channels remain gates.
+ */
+export type ProtectedGuestFinanceBinding = import('./voice/comm-finance-postgres').GuestFinanceBinding;
+export type ProtectedGuestTurn = Readonly<{
+  scope: AdmittedDialogueScope; language: 'ru' | 'en'; inputMode: CommunicationModality;
+  dependencies: AdmittedDialogueDependencies;
+  verifyFinanceBinding: (binding: ProtectedGuestFinanceBinding) => Promise<boolean>;
+}>;
+
+export async function processMessage(envelope: InboundMessageEnvelope, verifiedScope?: VerifiedInboundScope,
+  protectedTurn?: ProtectedGuestTurn): Promise<ProcessResult> {
+  let protectedIdentity: IdentityResolution | undefined;
+  let protectedBinding: ProtectedGuestFinanceBinding | undefined;
+  let protectedLlm: ReturnType<typeof createAdmittedCommunicationLlm> | undefined;
+  if (protectedTurn !== undefined) {
+    const reject = (): ProcessResult => ({ outcome: ProcessOutcome.Error, update_id: envelope.update_id,
+      errorDetail: 'protected_guest_scope_unavailable' });
+    // Do not enter legacy orchestration at all on an absent/mismatched binding.
+    if (!protectedTurn || !protectedTurn.scope || !protectedTurn.dependencies || !verifiedScope ||
+        typeof protectedTurn.verifyFinanceBinding !== 'function' ||
+        envelope.channel !== 'telegram' || !verifiedScope.accountId ||
+        typeof envelope.externalUserId !== 'string' || !/^[1-9][0-9]{0,15}$/.test(envelope.externalUserId) ||
+        !Number.isSafeInteger(Number(envelope.externalUserId)) ||
+        envelope.externalUserId !== verifiedScope.authenticatedExternalRef || envelope.chatId !== envelope.externalUserId ||
+        !Number.isSafeInteger(envelope.update_id) || envelope.update_id! < 0 ||
+        typeof envelope.messageText !== 'string' || !envelope.messageText.trim() || envelope.messageText.length > 4000 ||
+        envelope.messageText.trim().startsWith('/')) return reject();
+    const scope = Object.freeze({ ...protectedTurn.scope, llm: Object.freeze({ ...protectedTurn.scope.llm }) });
+    const mode = protectedTurn.inputMode, language = protectedTurn.language;
+    const verifyFinanceBinding = protectedTurn.verifyFinanceBinding;
+    const dependencies = { ...protectedTurn.dependencies };
+    if (![dependencies.permitStage,dependencies.readEngineHold,dependencies.authorizeOnce,dependencies.dispatchOnce].every(fn => typeof fn === 'function') ||
+        scope.verifiedReservation !== true || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(scope.sessionId) ||
+        !['regular','service_reserve','emergency_reserve'].includes(scope.purpose) ||
+        scope.llm?.provider !== 'deepseek' || scope.llm?.model !== 'deepseek-flash' || !scope.llm?.rateId ||
+        (mode !== 'text' && mode !== 'voice') || (mode === 'voice' && scope.audioConsent !== true) ||
+        (language !== 'ru' && language !== 'en')) return reject();
+    // Discard caller metadata (including role hints, idempotency overrides,
+    // voice decisions and payment controls). Only authenticated receipt fields.
+    const actor = envelope.externalUserId, update = envelope.update_id!;
+    verifiedScope = { ...verifiedScope };
+    envelope = { channel: 'telegram', externalUserId: actor, chatId: actor, update_id: update,
+      messageText: envelope.messageText, receivedAt: envelope.receivedAt,
+      metadata: { providerMessageId: String(update), telegram_user_id: actor,
+        transport: mode === 'voice' ? 'telegram_voice' : 'telegram_text' } };
+    try {
+      protectedIdentity = await bindIdentity(envelope, verifiedScope);
+      const i = protectedIdentity;
+      if (i.reason !== 'verified_account_channel_binding' || i.status !== 'resolved' || i.role !== 'guest' ||
+          i.entityType !== 'reservation' || i.accountId !== verifiedScope.accountId ||
+          !i.guestId || !i.propertyId || !i.reservationId) return reject();
+      const binding: ProtectedGuestFinanceBinding = Object.freeze({
+        sessionId: scope.sessionId, accountId: i.accountId, guestId: i.guestId,
+        propertyId: i.propertyId, reservationId: i.reservationId, channel: 'telegram',
+        authenticatedExternalRef: actor, updateId: update,
+      });
+      if (await verifyFinanceBinding(binding) !== true) return reject();
+      protectedBinding=binding;
+      const turnKey = sha256Base64Url(JSON.stringify([binding.accountId,binding.guestId,binding.propertyId,
+        binding.reservationId,binding.channel,actor,update]));
+      envelope.metadata = { ...envelope.metadata, inboundIdempotencyKey: 'protected:' + turnKey };
+      const checkedDeps: AdmittedDialogueDependencies = { ...dependencies,
+        async permitStage(stage) {
+          if (stage.sessionId !== binding.sessionId || stage.turnKey !== turnKey ||
+              await verifyFinanceBinding(binding) !== true) return false;
+          return dependencies.permitStage(stage);
+        },
+      };
+      protectedLlm = createAdmittedCommunicationLlm(scope,turnKey,language,checkedDeps,
+        {inputMode:mode,responseMode:'text'});
+    } catch { return reject(); }
+  }
+  const executeTurn=async ():Promise<ProcessResult>=>{
+  // Existing adapter is retained, but protected turns cannot activate legacy TTS
+  // or deliver to a different guest via a context-derived outbound target.
+  const getTurnAdapter = (channel: InboundMessageEnvelope['channel']) => {
+    const adapter = getChannelAdapter(channel);
+    if (!protectedLlm) return adapter;
+    return {
+      channel: adapter.channel,
+      formatResponse: adapter.formatResponse.bind(adapter),
+      async sendMessage(to: string, content: string, metadata?: Record<string, unknown>) {
+        if (channel !== 'telegram' || to !== envelope.externalUserId) return false;
+        const clean = Object.fromEntries(Object.entries(metadata ?? {}).filter(([key]) =>
+          !key.startsWith('voice_') && !key.startsWith('response_modality_')));
+        return adapter.sendMessage(to,content,clean);
+      },
+    };
+  };
+
   const update_id = envelope.update_id ?? Date.now();
   const corrId    = String(update_id);
   const text = envelope.messageText ?? '';
@@ -1300,12 +1398,34 @@ export async function processMessage(envelope: InboundMessageEnvelope): Promise<
   cp('idempotency.inbound.check.done', { inbound_key: inboundStableKey, already_marked: inboundAlreadyMarked });
 
   // Resolve identity + bind to business entities (reservation/property/lead/unknown)
-  const identity = await withAwaitCheckpoint('identity.resolve', () => bindIdentity(envelope), {
+  const identity = await withAwaitCheckpoint('identity.resolve', () => protectedIdentity ? Promise.resolve(protectedIdentity) : verifiedScope ? bindIdentity(envelope, verifiedScope) : bindIdentity(envelope), {
     has_chat_id: Boolean(envelope.chatId),
     has_external_user_id: Boolean(envelope.externalUserId),
   });
 
+  const memoryBinding=verifiedScope&&identity.status==='resolved'&&identity.reason==='verified_account_channel_binding'&&identity.accountId===verifiedScope.accountId?{channel:envelope.channel,authenticatedExternalRef:verifiedScope.authenticatedExternalRef}:undefined;
   const chatId = stableNumericChatId(envelope, identity.guestId);
+  // Transcript-only voice adapters currently have no verified reservation ledger.
+  // Handle direct emergencies before the ordinary role/LLM route. Return local
+  // safe text, not an outbound send or a paid synthesis authorization.
+  if (envelope.channel === 'telegram_voice' || envelope.channel === 'whatsapp_voice') {
+    const severity = detectDirectVoiceEmergency(text);
+    if (severity) {
+      const ru = detectOperationalLanguage(text) === 'ru';
+      const reply = emergencyTextFallback(severity, ru);
+      const escalation = createEscalationEvent({
+        reason: EscalationReason.UrgentIssue, chat_id: chatId, update_id,
+        summary: severity,
+      });
+      // These legacy aliases cannot currently prove tenant/booking ownership.
+      // An escalation event is a need for assistance, not proof of dispatch.
+      // No unscoped review, property lookup, paid call or bypass of handoff locks.
+      auditDecision({ type: 'reply', chat_id: chatId, update_id,
+        detail: 'voice_emergency_text_only:' + severity });
+      return { outcome: ProcessOutcome.Replied, update_id, chat_id: chatId,
+        reply, escalation, voiceTextOnly: true };
+    }
+  }
   cp('channel.resolved', { chat_id: chatId });
   cp('text.extracted', { chat_id: chatId, text_len: text.length });
   const rememberedIdentity = envelope.channel === 'telegram' ? rememberedTelegramIdentityForRoute(chatId) : null;
@@ -1315,6 +1435,8 @@ export async function processMessage(envelope: InboundMessageEnvelope): Promise<
     { chat_id: chatId, identity_role: identity.role, remembered_identity: rememberedIdentity, identity_status: identity.status },
     15_000,
   );
+  if (protectedLlm && (!senderRoute.shouldRunGuestConcierge || senderRoute.senderIdentity !== 'guest'))
+    return { outcome: ProcessOutcome.Error, update_id, errorDetail: 'protected_guest_route_denied' };
   cp('identity.route.done', {
     chat_id: chatId,
     sender_identity: senderRoute.senderIdentity,
@@ -1403,9 +1525,12 @@ export async function processMessage(envelope: InboundMessageEnvelope): Promise<
   convSession = updateSessionFactsAndSummary({ key: sessionKey, session: convSession, text });
 
   const guestMemoryObservation = await observeResolvedGuestInbound({
-    propertyId: identity.propertyId,
-    reservationId: identity.reservationId,
-    guestId: identity.guestId,
+    accountId: identity.status === 'resolved' ? identity.accountId : null,
+    propertyId: identity.accountId ? identity.propertyId : null,
+    binding: memoryBinding,
+    ...(envelope.channel === 'telegram' && identity.status === 'resolved' && identity.reservationId
+      ? {reservationId:identity.reservationId,reservationSource:'telegram' as const} : {}),
+    guestId: identity.status === 'resolved' && identity.accountId ? identity.guestId : null,
     senderIdentity: senderRoute.senderIdentity,
     messageText: text,
     language: detectOperationalLanguage(text),
@@ -1585,7 +1710,7 @@ export async function processMessage(envelope: InboundMessageEnvelope): Promise<
         final_reply: 'Session reset for acceptance testing.',
       });
 
-      const adapter = getChannelAdapter(envelope.channel);
+      const adapter = getTurnAdapter(envelope.channel);
       const sent = await adapter.sendMessage(String(chatIdForAllow), 'Session reset for acceptance testing.', {
         reply_handler: 'acceptance_reset',
         update_id,
@@ -1659,7 +1784,7 @@ export async function processMessage(envelope: InboundMessageEnvelope): Promise<
         final_reply: RESET_IDENTITY_REPLY_RU,
       });
 
-      const adapter = getChannelAdapter(envelope.channel);
+      const adapter = getTurnAdapter(envelope.channel);
       const sent = await adapter.sendMessage(String(chatIdForAllow), RESET_IDENTITY_REPLY_RU, {
         reply_handler: 'acceptance_reset_identity',
         update_id,
@@ -1695,7 +1820,7 @@ export async function processMessage(envelope: InboundMessageEnvelope): Promise<
           ? 'Голосовые ответы: включены.'
           : 'Голосовые ответы: выключены.';
       }
-      const adapter = getChannelAdapter(envelope.channel);
+      const adapter = getTurnAdapter(envelope.channel);
       const sent = await adapter.sendMessage(String(chatIdForVoice), voiceCommandReply, {
         reply_handler: `telegram_voice_command:${voiceOnMatch.matched ? 'on' : voiceOffMatch.matched ? 'off' : 'status'}`,
         update_id,
@@ -1725,15 +1850,24 @@ export async function processMessage(envelope: InboundMessageEnvelope): Promise<
             externalMessageId: `pending_identity_replay:${chatId}:${String(update_id)}`,
           },
         };
-        return processMessage(replayEnvelope);
+        if (protectedLlm) return { outcome: ProcessOutcome.Error, update_id, errorDetail: 'protected_guest_replay_denied' };
+        return verifiedScope ? processMessage(replayEnvelope, verifiedScope) : processMessage(replayEnvelope);
       }
     }
 
-    const adapter = getChannelAdapter(envelope.channel);
+    const adapter = getTurnAdapter(envelope.channel);
     const targetId = resolveOutboundTargetId(envelope, identity.guestId);
     if (!targetId) return { outcome: ProcessOutcome.Error, update_id, chat_id: chatId };
+    // An owner support request is not an answer to a wizard field.
+    // Role selection alone is not proof of account ownership; the handoff
+    // must not use a property obtained from text or an onboarding draft.
+    const ownerSupportRequest = senderRoute.route === 'owner_manager'
+      && !envelope.metadata?.telegram_onboarding_wizard_callback
+      && !envelope.metadata?.telegram_mk_onboarding_callback
+      && !envelope.metadata?.telegram_session_router_callback
+      && /(?:нужно\s+проверить|проверьте?|гость\s+жалует|жалоба|проблема\s+с\s+объектом)/iu.test(text);
     const ownerOnboarding =
-      senderRoute.route === 'owner_manager' || senderRoute.route === 'lead'
+      !ownerSupportRequest && (senderRoute.route === 'owner_manager' || senderRoute.route === 'lead')
         ? await processTelegramOwnerOnboarding({
             envelope,
             chatId,
@@ -1744,7 +1878,7 @@ export async function processMessage(envelope: InboundMessageEnvelope): Promise<
     const routeReplyMarkup = ownerOnboarding?.replyMarkup ?? senderRoute.replyMarkup;
     const routeCrmContactId = ownerOnboarding?.crmContactId ?? senderRoute.crmContactId;
     const needsOperatorHandoff =
-      ownerOnboarding?.status === 'needs_operator' || senderRoute.route === 'support_problem';
+      ownerSupportRequest || ownerOnboarding?.status === 'needs_operator' || senderRoute.route === 'support_problem';
     if (
       (senderRoute.route === 'owner_manager' || senderRoute.route === 'lead' || senderRoute.route === 'support_problem') &&
       needsOperatorHandoff
@@ -1880,6 +2014,90 @@ export async function processMessage(envelope: InboundMessageEnvelope): Promise<
   cp('session.active.mark.fire_and_forget.queued', { chat_id: chatId });
 
   try {
+    // These private-chat intake turns provide no property facts and perform
+    // no reservation lookup or mutation. Conversation role is not ownership.
+    // They never run for a denied binding or an actor/chat mismatch.
+    const privateGuestIntake = envelope.channel === 'telegram'
+      && Number.isSafeInteger(chatId) && chatId > 0
+      && envelope.externalUserId === String(chatId) && envelope.chatId === String(chatId)
+      && senderRoute.shouldRunGuestConcierge && senderRoute.senderIdentity === 'guest'
+      && !detectTelegramPromptInjection(text).detected;
+    if (privateGuestIntake) {
+      const accountId = verifiedScope && identity.status === 'resolved'
+        && identity.accountId === verifiedScope.accountId && identity.guestId
+        ? identity.accountId : null;
+      const activeId = getActiveEscalationReviewIdForSession(convSession.sessionId);
+      const review = activeId ? getEscalationReview(activeId) : null;
+      const pendingIntake = review?.status === 'pending'
+        && review.channel === 'telegram' && review.targetId === String(chatId)
+        && (review.accountId ?? null) === accountId
+        && review.actorId === convSession.actorId
+        && review.source?.route === 'private_booking_lookup_intake';
+      const fields = loadAutonomousSession(chatId)?.collected_data ?? {};
+      let safeReply: string | null = null;
+      let handler = '';
+      if (!blockNormalAutomationBecauseEscalated
+          && /^(?:вы\s+)?(?:можете\s+)?(?:порекомендовать|подсказать)(?:\s+какие-то)?\s+(?:кафе(?:\s+и\s+рестораны)?|рестораны)(?:\s+(?:рядом|недалеко|поблизости))?[?.!]*$/iu.test(text.trim())) {
+        safeReply = 'Да, конечно. Без подтверждённого адреса могу дать общий ориентир: ищите кафе и рестораны в Яндекс Картах или 2ГИС в нужном районе. Перед визитом лучше проверить часы работы и рейтинг в картах.';
+        handler = 'generic_local_guidance';
+      } else if (!blockNormalAutomationBecauseEscalated
+          && !identity.reservationId
+          && /^(?:здравствуйте[,!]?\s*)?(?:(?:мы|я)\s+)?(?:хотим|хочу)\s+заехать(?:\s+в\s+(?:вашу\s+)?квартиру)?[.!?]*$/iu.test(text.trim())) {
+        requestOperatorHandoff({
+          accountId, sessionId: convSession.sessionId, channel: 'telegram',
+          targetId: String(chatId), actorId: convSession.actorId, role: 'guest',
+          escalationReason: 'booking_lookup_missing_context',
+          detail: 'Нет подтверждённой привязки брони. Не предоставлять сведения до проверки личности и аккаунта.',
+          source: { route: 'private_booking_lookup_intake', stage: 'awaiting_identifier' },
+          chatId, updateId: update_id,
+        });
+        patchAutonomousSessionCollectedData({chatId, channel:'telegram', set:{
+          guest_missing_reservation_followup: GUEST_MISSING_BOOKING_CONTEXT,
+          guest_missing_reservation_followup_state: GUEST_BOOKING_IDENTIFIER_STATE,
+        }});
+        safeReply = GUEST_MISSING_DATA_OPERATOR_REPLY;
+        handler = 'booking_lookup_missing_context';
+      } else if (pendingIntake && fields.guest_missing_reservation_followup_state === GUEST_BOOKING_IDENTIFIER_STATE
+          && isGuestBookingLookupByNameQuestion(text)) {
+        // Only a fixed intake prompt while the same operator review is pending.
+        // Never unlock normal automation or search all owners' reservations.
+        patchAutonomousSessionCollectedData({chatId,channel:'telegram',set:{
+          guest_missing_reservation_followup_state: GUEST_BOOKING_LOOKUP_DATA_STATE,
+        }});
+        safeReply = GUEST_BOOKING_LOOKUP_BY_NAME_REPLY;
+        handler = 'booking_lookup_ask_details';
+      } else if (pendingIntake && fields.guest_missing_reservation_followup_state === GUEST_BOOKING_LOOKUP_DATA_STATE
+          && text.length <= 180 && hasGuestBookingLookupData(text)
+          && !/паспорт|cvv|cvc|парол|код\s+двер|банковск|номер\s+карты|\d{5,}/iu.test(text)) {
+        const lookup = extractGuestBookingLookupData(text);
+        // Keep only the minimal fields in the existing scoped operator queue.
+        // No raw input, no property inference, no identity binding or lookup.
+        requestOperatorHandoff({
+          accountId, sessionId: convSession.sessionId, channel:'telegram',
+          targetId:String(chatId), actorId:convSession.actorId, role:'guest',
+          escalationReason:'booking_lookup_missing_details',
+          detail:'Данные для ручной проверки брони. Не подтверждают личность или доступ.',
+          source:{route:'private_booking_lookup_intake',stage:'received',
+            lookup_data:{guest_name:lookup.guest_name,check_in_date:lookup.check_in_date,phone_last4:lookup.phone_last4}},
+          chatId,updateId:update_id,
+        });
+        patchAutonomousSessionCollectedData({chatId,channel:'telegram',clear:[
+          'guest_missing_reservation_followup','guest_missing_reservation_followup_state',
+        ]});
+        safeReply = 'Данные приняты в очередь проверки. Бронь пока не подтверждена.';
+        handler = 'booking_lookup_received';
+      }
+      if (safeReply) {
+        auditDecision({type: handler.startsWith('booking_lookup') ? 'escalate' : 'reply',
+          chat_id:chatId, update_id, detail:handler});
+        const sent = await getTurnAdapter('telegram').sendMessage(String(chatId),safeReply,{
+          reply_handler: 'orchestrator:private_guest_intake:' + handler, update_id,
+        });
+        return {outcome:sent ? ProcessOutcome.Replied : ProcessOutcome.Error,
+          update_id, chat_id:chatId, category:MessageCategory.GuestMessage,
+          ...(sent ? {reply:safeReply} : {})};
+      }
+    }
     let telegramMetaStoredReply: string | null = null;
     let telegramMetaRouteKind: TelegramTextMetaKind | null = null;
 
@@ -1952,7 +2170,7 @@ export async function processMessage(envelope: InboundMessageEnvelope): Promise<
 
     cp('intent.start', { chat_id: chatId });
     const intentStartedAt = Date.now();
-    const intentResult = await withAwaitCheckpoint('intent.await', () => detectIntent(text), { chat_id: chatId }, 30_000);
+    const intentResult = await withAwaitCheckpoint('intent.await', () => protectedLlm ? detectIntent(text, { deterministicOnly: true }) : detectIntent(text), { chat_id: chatId }, 30_000);
     cp('intent.done', { chat_id: chatId, intent: intentResult.intent, confidence: intentResult.confidence });
     if (latencyLoggingEnabled) {
       console.info('[tg:latency] intent.detection', {
@@ -2097,7 +2315,7 @@ export async function processMessage(envelope: InboundMessageEnvelope): Promise<
       domainZone?: 'core' | 'adjacent' | 'out_of_domain';
       responseMode?: string;
     } = {};
-    const adapter = getChannelAdapter(envelope.channel);
+    const adapter = getTurnAdapter(envelope.channel);
     cp('channel.adapter.resolved', { chat_id: chatId });
 
     const escalationSafetyGate = blockNormalAutomationBecauseEscalated;
@@ -2158,6 +2376,7 @@ export async function processMessage(envelope: InboundMessageEnvelope): Promise<
             ru: classification.lang === 'ru',
             propertyId: identity.propertyId,
             reservationId: identity.reservationId,
+            accountId: identity.accountId, guestId: identity.guestId,
           })
         : null;
     // Fact validity is not transport permission. Wave 2 stays operator-assisted:
@@ -2178,7 +2397,7 @@ export async function processMessage(envelope: InboundMessageEnvelope): Promise<
         // a different tenant, or confuse a Telegram reservation ID with a Booking Ops ID.
         const verifiedScope = knowledgeReply.result.scope;
         requestOperatorHandoff({
-          accountId: verifiedScope?.accountId, propertyId: verifiedScope?.propertyId,
+          accountId: verifiedScope?.accountId ?? (identity.status === 'resolved' ? identity.accountId : undefined), propertyId: verifiedScope?.propertyId,
           sessionId: convSession.sessionId, channel: envelope.channel, targetId: String(target),
           actorId: convSession.actorId, role: identity.role,
           escalationReason: 'communication_knowledge_review', detail: knowledgeReply.summary,
@@ -2193,7 +2412,25 @@ export async function processMessage(envelope: InboundMessageEnvelope): Promise<
           classification, summary: knowledgeReply.summary,
         });
       }
-      replyText = adapter.formatResponse(knowledgeReply.text, commContext as unknown as Record<string, unknown>);
+      // A fact review has already been registered above. Missing property
+      // context must not turn a verified guest's urgent access issue into an
+      // ordinary factual question, nor disclose any code or claimed facts.
+      let reviewText = knowledgeReply.text;
+      if (knowledgeReply.reviewRequired && !knowledgeReply.result.scope
+          && envelope.channel !== 'telegram' && identity.accountId
+          && identity.status === 'resolved' && identity.role === 'guest') {
+        const urgentAccess = /срочно|прямо сейчас|urgent|right now|locked out/iu.test(text)
+          && /двер|код|ключ|доступ|door|access|key/iu.test(text);
+        reviewText = urgentAccess
+          ? canonicalUrgentAccessEscalationText({
+              channel: envelope.channel, lang: classification.lang,
+              scenarioFamily: 'ACCESS_KEY_ISSUE', action: 'escalate_urgent',
+            }) ?? reviewText
+          : classification.lang === 'ru'
+            ? reviewText + ' Уточните объект или номер бронирования.'
+            : reviewText + ' Please specify the property or booking.';
+      }
+      replyText = adapter.formatResponse(reviewText, commContext as unknown as Record<string, unknown>);
       llmSucceeded = true;
     }
 
@@ -2314,6 +2551,7 @@ export async function processMessage(envelope: InboundMessageEnvelope): Promise<
             resolveTelegramGuestBookingObjectContext({
               telegram_chat_id: chatId,
               text,
+              ...(verifiedScope ? { verifiedIdentity: identity } : {}),
             }),
           { chat_id: chatId },
           15_000,
@@ -2340,6 +2578,7 @@ export async function processMessage(envelope: InboundMessageEnvelope): Promise<
             resolveEmailGuestBookingObjectContext({
               guest_email: guestEmail,
               text,
+              ...(verifiedScope ? { verifiedIdentity: identity } : {}),
             }),
           { chat_id: chatId, guest_email: guestEmail },
           15_000,
@@ -2473,9 +2712,12 @@ export async function processMessage(envelope: InboundMessageEnvelope): Promise<
           );
           const passport = propertyId ? await getGroundedKnowledge(propertyId) : null;
           const guestMemory = await loadRelevantGuestMemory({
-            propertyId,
-            reservationId: identity.reservationId,
-            guestId: identity.guestId,
+            accountId: identity.status === 'resolved' ? identity.accountId : null,
+            propertyId: identity.accountId ? propertyId : null,
+            binding: memoryBinding,
+            ...(identity.status === 'resolved' && identity.reservationId
+              ? {reservationId:identity.reservationId,reservationSource:'telegram' as const} : {}),
+            guestId: identity.status === 'resolved' && identity.accountId ? identity.guestId : null,
             requestText: text,
           });
           const autopilotResult = runCommunicationAutopilotV1({
@@ -2569,7 +2811,7 @@ export async function processMessage(envelope: InboundMessageEnvelope): Promise<
           }
           const targetId = resolveOutboundTargetId(envelope, identity.guestId);
           if (!targetId) return { outcome: ProcessOutcome.Error, update_id, chat_id: chatId };
-          const voiceExtras = await buildTelegramVoiceExtras({
+          const voiceExtras = protectedLlm ? {} : await buildTelegramVoiceExtras({
             envelope,
             replyText: outboundReplyText,
             chatId,
@@ -2603,6 +2845,7 @@ export async function processMessage(envelope: InboundMessageEnvelope): Promise<
 
         const commMemory = loadCommunicationMemoryFromSession(loadAutonomousSession(chatId));
         const commDecision = await decideGuestCommunicationWithLlmSafeDomainLayer({
+          llmSafeDomainProvider: protectedLlm?.safeDomain,
           messageText: text,
           currentIdentity: senderRoute.senderIdentity,
           property: telegramBookingObjectCtx.property,
@@ -2798,7 +3041,7 @@ export async function processMessage(envelope: InboundMessageEnvelope): Promise<
             domainZone: commDecision.llmSafeDomain?.domainZone,
             responseMode: commDecision.responseMode,
           };
-          const voiceExtras = await buildTelegramVoiceExtras({
+          const voiceExtras = protectedLlm ? {} : await buildTelegramVoiceExtras({
             envelope,
             replyText: deterministicReplyText,
             chatId,
@@ -2861,6 +3104,10 @@ export async function processMessage(envelope: InboundMessageEnvelope): Promise<
       });
       const autopilotMessageText = sessionContinuation.enriched_message_text;
       const autopilotDecision = await decideCommunicationAutopilotResponseWithLlmRouter({
+        llmRouterProvider: protectedLlm ? { ...protectedLlm.router,
+          classifyGuestMessage: input => protectedLlm!.router.classifyGuestMessage({ ...input, messageText: text }),
+        } : undefined,
+        semanticRouterProvider: protectedLlm?.semanticRouter,
         channel: envelope.channel,
         messageText: autopilotMessageText,
         context: autopilotContext,
@@ -3365,6 +3612,8 @@ export async function processMessage(envelope: InboundMessageEnvelope): Promise<
       text.trim()
     ) {
       const autopilotV1Result = await tryCommunicationAutopilotV1OrchestratorTurn({
+        suppressLegacyVoice: Boolean(protectedLlm),
+        memoryBinding,
         text,
         chatId,
         update_id,
@@ -4339,15 +4588,15 @@ export async function processMessage(envelope: InboundMessageEnvelope): Promise<
       const paymentExpiresAt = payment.expiresAt ?? new Date(Date.now() + 30 * 60 * 1000);
       await withAwaitCheckpoint(
         'session.transition.payment_pending',
-        () => transitionSessionStatus(chatId, SessionStatus.PaymentPending, { paymentExpiresAt }),
+        () => transitionSessionStatus(chatId, SessionStatus.PaymentPending, { paymentExpiresAt, paymentId: payment.id }),
         { chat_id: chatId },
         15_000,
       );
       setPaymentExpiry(chatId, paymentExpiresAt);
       const paymentUrl = payment.paymentUrl;
-      const linkStr = classification.lang === 'ru'
+      const linkStr = paymentUrl ? (classification.lang === 'ru'
         ? `Пожалуйста, завершите оплату по этой ссылке: ${paymentUrl}`
-        : `Please complete your payment using this link: ${paymentUrl}`;
+        : `Please complete your payment using this link: ${paymentUrl}`) : (classification.lang === 'ru' ? 'Платёжный заказ ожидает подтверждения. Повторный заказ не создаётся.' : 'The payment order is awaiting confirmation. No duplicate order will be created.');
       replyText = adapter.formatResponse(linkStr, commContext as unknown as Record<string, unknown>);
       llmSucceeded = true;
       usedPath = 'deterministic';
@@ -4364,28 +4613,37 @@ export async function processMessage(envelope: InboundMessageEnvelope): Promise<
       !(envelope.channel === 'telegram' && classification.lang === 'ru')
     ) {
       cp('branch.llm.start', { chat_id: chatId });
-      const followupHint = templates?.followup_template
-        ? `Follow-up template (use when context is post-stay or follow-up): ${templates.followup_template}`
-        : null;
       let llmReply: string | null = null;
-      const sessionContextBlock = buildSessionContextForLLM(convSession);
-      const prompt = buildIntelligentPrompt(
-        commContext as unknown as Parameters<typeof buildIntelligentPrompt>[0],
-        text,
-        classification,
-        followupHint,
-        sessionContextBlock,
-      );
-      llmReply = await withAwaitCheckpoint(
-        'llm.call.await',
-        () => callLLM({ systemPrompt: SYSTEM_PROMPT, userMessage: prompt }),
-        { chat_id: chatId },
-        Number(process.env.LLM_TIMEOUT_MS ?? 20000) + 10_000,
-      );
+      if (protectedLlm) {
+        const accepted = await decideGuestCommunicationWithLlmSafeDomainLayer({
+          messageText: text, currentIdentity: 'guest', llmSafeDomainProvider: protectedLlm.safeDomain,
+        });
+        if (accepted.decisionSource === 'llm_fallback' && !accepted.shouldEscalate &&
+            accepted.safeGuestReply && !containsCopyableGuestData(accepted.safeGuestReply))
+          llmReply = accepted.safeGuestReply;
+      } else {
+        const followupHint = templates?.followup_template
+          ? `Follow-up template (use when context is post-stay or follow-up): ${templates.followup_template}`
+          : null;
+        const sessionContextBlock = buildSessionContextForLLM(convSession);
+        const prompt = buildIntelligentPrompt(
+          commContext as unknown as Parameters<typeof buildIntelligentPrompt>[0],
+          text,
+          classification,
+          followupHint,
+          sessionContextBlock,
+        );
+        llmReply = await withAwaitCheckpoint(
+          'llm.call.await',
+          () => callLLM({ systemPrompt: SYSTEM_PROMPT, userMessage: prompt }),
+          { chat_id: chatId },
+          Number(process.env.LLM_TIMEOUT_MS ?? 20000) + 10_000,
+        );
+      }
       usedPath = 'llm';
       llmSucceeded = llmReply !== null;
 
-      const rawFallback = llmReply ?? deterministicReply(classification);
+      const rawFallback = llmReply ?? (protectedLlm ? (classification.lang === 'ru' ? 'Уточните, пожалуйста, ваш вопрос.' : 'Please clarify your question.') : deterministicReply(classification));
       replyText = adapter.formatResponse(rawFallback, commContext as unknown as Record<string, unknown>);
       auditLLM({ chat_id: chatId, update_id, used_fallback: !llmSucceeded });
       cp('branch.llm.done', { chat_id: chatId, llm_succeeded: llmSucceeded });
@@ -4747,7 +5005,7 @@ export async function processMessage(envelope: InboundMessageEnvelope): Promise<
                 },
                 fn: async () => {
                   const voiceExtras =
-                    envelope.channel === 'telegram' || envelope.channel === 'max'
+                    !protectedLlm && (envelope.channel === 'telegram' || envelope.channel === 'max')
                       ? await buildTelegramVoiceExtras({
                           envelope,
                           replyText,
@@ -4858,6 +5116,12 @@ export async function processMessage(envelope: InboundMessageEnvelope): Promise<
     auditError({ chat_id: chatId, update_id, detail });
     return { outcome: ProcessOutcome.Error, update_id, chat_id: chatId, errorDetail: detail };
   }
+  };
+  if(protectedBinding){
+    try{return await withVerifiedGuestMemory(protectedBinding,executeTurn);}
+    catch{return {outcome:ProcessOutcome.Error,update_id:envelope.update_id,errorDetail:'protected_memory_scope_denied'};}
+  }
+  return executeTurn();
 }
 
 // Keep backward compatibility for Telegram Webhook
@@ -5048,7 +5312,7 @@ function telegramIdentityCallbackToRoute(data: unknown): {
 
 async function processTelegramCallbackQuery(
   update: TelegramUpdate,
-  options?: { durableReceiptOwned?: boolean },
+  options?: { durableReceiptOwned?: boolean; verifiedScope?: VerifiedInboundScope },
 ): Promise<ProcessResult | null> {
   const callback = update.callback_query;
   if (!callback) return null;
@@ -5062,6 +5326,9 @@ async function processTelegramCallbackQuery(
   const chatId = message?.chat?.id;
   if (typeof chatId !== 'number') {
     return { outcome: ProcessOutcome.Ignored, update_id: update.update_id, chat_id: undefined };
+  }
+  if (chatId > 0 && callback.from?.id !== chatId) {
+    return { outcome: ProcessOutcome.Ignored, update_id: update.update_id, chat_id: chatId };
   }
 
   const callbackData = String(callback.data ?? '').trim();
@@ -5126,14 +5393,15 @@ async function processTelegramCallbackQuery(
     },
   };
 
-  return processMessage(envelope);
+  return options?.verifiedScope ? processMessage(envelope, options.verifiedScope) : processMessage(envelope);
 }
 
 async function shouldRouteTelegramIdentityBeforePromptGuard(params: {
   envelope: InboundMessageEnvelope;
   chatId: number;
+  verifiedScope?: VerifiedInboundScope;
 }): Promise<boolean> {
-  const identity = await bindIdentity(params.envelope);
+  const identity = await (params.verifiedScope ? bindIdentity(params.envelope, params.verifiedScope) : bindIdentity(params.envelope));
   const rememberedIdentity = rememberedTelegramIdentityForRoute(params.chatId);
   const route = await resolveCommunicationIdentityRoute({
     envelope: params.envelope,
@@ -5154,7 +5422,7 @@ async function shouldRouteTelegramIdentityBeforePromptGuard(params: {
 
 export async function processUpdate(
   update: TelegramUpdate,
-  options?: { durableReceiptOwned?: boolean },
+  options?: { durableReceiptOwned?: boolean; verifiedScope?: VerifiedInboundScope },
 ): Promise<ProcessResult> {
   const callbackResult = await processTelegramCallbackQuery(update, options);
   if (callbackResult) return callbackResult;
@@ -5236,7 +5504,7 @@ export async function processUpdate(
 
   const resetIdentityMatch = matchTelegramCommand(messageText, 'reset_identity');
   if (resetIdentityMatch.matched) {
-    const result = await processMessage(envelope);
+    const result = await (options?.verifiedScope ? processMessage(envelope, options.verifiedScope) : processMessage(envelope));
     console.info('[comm:routing]', {
       path: 'telegram_text',
       route: 'telegram_identity_reset_before_prompt_guard',
@@ -5252,9 +5520,9 @@ export async function processUpdate(
   if (
     messageText.trim() &&
     !detectTelegramPromptInjection(messageText).detected &&
-    await shouldRouteTelegramIdentityBeforePromptGuard({ envelope, chatId: message.chat.id })
+    await shouldRouteTelegramIdentityBeforePromptGuard({ envelope, chatId: message.chat.id, verifiedScope: options?.verifiedScope })
   ) {
-    const result = await processMessage(envelope);
+    const result = await (options?.verifiedScope ? processMessage(envelope, options.verifiedScope) : processMessage(envelope));
     console.info('[comm:routing]', {
       path: 'telegram_text',
       route: 'telegram_identity_clarification_before_prompt_guard',
@@ -5308,7 +5576,7 @@ export async function processUpdate(
         telegram_first_name: message.from?.first_name,
       },
     };
-    const preIdentity = await bindIdentity(preEnvelope);
+    const preIdentity = await (options?.verifiedScope ? bindIdentity(preEnvelope, options.verifiedScope) : bindIdentity(preEnvelope));
     const preRoute = await resolveCommunicationIdentityRoute({ envelope: preEnvelope, identity: preIdentity });
     if (preRoute.shouldRunGuestConcierge) {
     const outboundKey = sha256Base64Url(
@@ -5346,7 +5614,7 @@ export async function processUpdate(
     }
   }
 
-  const result = await processMessage(envelope);
+  const result = await (options?.verifiedScope ? processMessage(envelope, options.verifiedScope) : processMessage(envelope));
   console.info('[comm:routing]', {
     path: 'telegram_text',
     outcome: event.type === 'edited_message' && result.outcome === ProcessOutcome.Replied ? 'edited_message_processed' : result.outcome,

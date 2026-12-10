@@ -10,6 +10,7 @@ import {
   lookup_booking_by_telegram,
   lookup_property_by_booking,
   resolveTelegramGuestBookingObjectContext,
+  resolveEmailGuestBookingObjectContext,
   type TelegramGuestBookingV1,
   type TelegramPropertyObjectV1,
 } from '../telegram-booking-object-memory';
@@ -56,6 +57,7 @@ function makeDb(seed: {
 }) {
   const rows: Record<string, any[]> = {
     tg_property_knowledge: seed.properties ?? [],
+    properties: (seed.properties ?? []).map(row => ({ id: row.property_id, account_id: 'account-a' })),
     object_knowledge_entries: seed.objectKnowledgeEntries ?? [],
     tg_guest_reservations: seed.reservations ?? [],
     tg_guest_identities: seed.identities ?? [],
@@ -401,4 +403,55 @@ describe('telegram booking/object memory layer', () => {
       'Выезд до 12:00. Ключи оставьте по инструкции из заселения.',
     );
   });
+});
+
+
+describe('COM-03 verified booking boundary', () => {
+  it('does not query private property data from an unverified email sender', async () => {
+    const db = { from: () => { throw new Error('must not query'); } };
+    const result = await resolveEmailGuestBookingObjectContext({
+      guest_email: 'guest@example.test', text: 'Wi-Fi', booking_id: 'known-reference', db,
+    });
+    expect(result).toMatchObject({ booking: null, property: null, access_verified: false,
+      wifi_verified: false, lookup_reason: 'verified_email_account_required' });
+  });
+  it('does not use a verified channel binding as proof of a particular reservation', async () => {
+    const db = { from: () => { throw new Error('must not query'); } };
+    const result = await resolveTelegramGuestBookingObjectContext({
+      telegram_chat_id: 920001, verifiedIdentity: { role: 'guest', entityType: 'unknown',
+        status: 'resolved', confidence: 1, accountId: 'account-a', guestId: 'guest-a' }, db,
+    });
+    expect(result).toMatchObject({ booking: null, property: null, access_verified: false,
+      lookup_reason: 'verified_reservation_required' });
+  });
+  it('does not project Wi-Fi or access instructions before verification', () => {
+    const fields = bookingObjectContextToAutopilotFields({
+      booking: TEST_BOOKING, property: TEST_PROPERTY, identity: null,
+      booking_resolved: true, property_resolved: true, access_verified: false,
+      wifi_verified: false, lookup_reason: 'unverified',
+    });
+    expect(fields.object?.wifiPassword).toBeUndefined();
+    expect(fields.object?.wifiName).toBeUndefined();
+    expect(fields.object?.accessCode).toBeUndefined();
+    expect(fields.object?.accessInstructions).toBeUndefined();
+  });
+});
+
+it.each([{reservationId:'different-stay',propertyId:'test-prop-tg-live'},{reservationId:TEST_BOOKING.reservation_id,propertyId:'different-property'}])('rejects a same-guest email match outside verified scope: %j',async scope=>{
+ const db=makeDb({properties:[propertyRowFromFixture()],reservations:[reservationRowFromFixture({guest_email:'guest@example.test'})]});
+ const result=await resolveEmailGuestBookingObjectContext({guest_email:'guest@example.test',booking_id:TEST_BOOKING.booking_id,db,verifiedIdentity:{role:'guest',entityType:'unknown',status:'resolved',confidence:1,reason:'verified_account_channel_binding',accountId:'account-a',guestId:'test-guest-tg-live',...scope}});
+ expect(result).toMatchObject({booking:null,property:null,access_verified:false,wifi_verified:false,lookup_reason:'verified_email_scope_conflict'});
+});
+
+it('uses the exact verified reservation when the same chat has another stay',async()=>{
+ const db=makeDb({properties:[propertyRowFromFixture()],reservations:[reservationRowFromFixture({id:'older-stay',booking_id:'old-booking'}),reservationRowFromFixture()],identities:[{guest_id:'test-guest-tg-live',telegram_chat_id:920001}]});
+ const verifiedIdentity={role:'guest' as const,entityType:'unknown' as const,status:'resolved' as const,confidence:1,accountId:'account-a',guestId:'test-guest-tg-live',reservationId:TEST_BOOKING.reservation_id,propertyId:TEST_BOOKING.object_id ?? undefined};
+ const scoped=await resolveTelegramGuestBookingObjectContext({telegram_chat_id:920001,verifiedIdentity,db});
+ expect(scoped.booking?.reservation_id).toBe(TEST_BOOKING.reservation_id);
+ expect(scoped.access_verified).toBe(true);
+ const foreign=await resolveTelegramGuestBookingObjectContext({telegram_chat_id:920001,verifiedIdentity:{...verifiedIdentity,accountId:'foreign'},db});
+ expect(foreign.booking).toBeNull();
+ expect(foreign.access_verified).toBe(false);
+ const ambiguous=await resolveTelegramGuestBookingObjectContext({telegram_chat_id:920001,db});
+ expect(ambiguous.access_verified).toBe(false);
 });

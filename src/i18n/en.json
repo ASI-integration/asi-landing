@@ -31,14 +31,20 @@
   },
   "commDemo": {
     "title": "Guest conversations execute automatically",
-    "subtitle": "Pick a scenario — watch ASI run the full chain with no manager in the loop.",
-    "botIntro": "ASI — guest automation is live. Pick a scenario or type a message; I run the full chain.",
-    "statusOnline": "online · instant replies",
+    "subtitle": "Try the real communication rules with a sample property.",
+    "botIntro": "ASI demo: ask about a sample property. Up to 8 messages in 8 minutes. Do not enter personal data.",
+    "statusOnline": "demo · sample data",
     "inputPlaceholder": "Or type your own message...",
     "insideTitle": "What happens inside",
-    "insideSubtitle": "Every message runs through an automated execution chain — no human in the default path.",
+    "insideSubtitle": "See the core decision without sending messages to guests or operators.",
     "emptyStateLine1": "Select a scenario",
     "emptyStateLine2": "to see the process",
+    "liveReceived": "Request received",
+    "liveDecision": "Communication rules evaluated",
+    "liveReview": "Operator needed (demo)",
+    "liveReply": "Reply generated (demo)",
+    "liveUnavailable": "Demo unavailable or message limit reached.",
+    "voiceUpload": "Voice message (up to 60 seconds; audio is sent to the speech recognition service)",
     "defaultReply": "Received. Running the execution chain now.",
     "defaultSteps": [
       "Inbound request received",
@@ -47,8 +53,8 @@
       "Processing scenario selected",
       "Reply prepared and sent"
     ],
-    "doneNoteEscalated": "Edge case — operator connected with full context.",
-    "doneNoteAuto": "Request handled automatically. No manager needed.",
+    "doneNoteEscalated": "The live product would require an operator. The demo sends nothing.",
+    "doneNoteAuto": "Decision generated using sample data.",
     "presets": [
       {
         "label": "Check-in time?",

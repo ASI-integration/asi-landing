@@ -69,19 +69,18 @@ vi.mock('../classifier', () => ({
   SYSTEM_PROMPT: 'SYSTEM',
 }));
 
+// This fixture represents the already authenticated server adapter boundary;
+ // real scope lookup and spoofing denial are exercised in guest-long-term-memory-v1.
 vi.mock('../identity-binding', () => ({
-  bindIdentity: async () => ({
-    role: 'guest',
-    entityType: 'unknown',
-    entityId: 'guest-phone',
-    propertyId: null,
-    reservationId: null,
-    leadId: null,
-    confidence: 0.55,
-    status: 'unresolved',
-    reason: 'phone-test',
-    guestId: 'guest-phone',
-  }),
+  bindIdentity: async (envelope: InboundMessageEnvelope, scope?: {accountId: string; authenticatedExternalRef: string}) => {
+    if (scope?.accountId !== 'fixture-owner-phone' || scope.authenticatedExternalRef !== '+15550001111'
+        || envelope.channel !== 'phone' || envelope.externalUserId !== scope.authenticatedExternalRef) {
+      return { role:'unknown', entityType:'unknown', status:'unresolved', confidence:0,
+        reason:'verified_account_channel_binding_required' };
+    }
+    return {role:'guest',entityType:'unknown',status:'resolved',confidence:1,
+      reason:'verified_account_channel_binding',guestId:'guest-phone',accountId:scope.accountId};
+  },
 }));
 
 vi.mock('../context', () => ({
@@ -96,8 +95,9 @@ vi.mock('../context', () => ({
       role: 'guest',
       entityType: 'unknown',
       entityId: 'guest-phone',
-      confidence: 0.55,
-      status: 'unresolved',
+      accountId: 'fixture-owner-phone',
+      confidence: 1,
+      status: 'resolved',
     },
     reservation: {
       status: 'unmatched',
@@ -163,7 +163,11 @@ vi.mock('@/lib/payments/factory', () => ({
 }));
 
 import { getCommunicationCanon, isCanonicalGuestCommunicationChannel } from '../communication-canon';
-import { processMessage } from '../orchestrator';
+import { processMessage as processAuthenticatedMessage } from '../orchestrator';
+
+function processMessage(envelope: InboundMessageEnvelope) {
+  return processAuthenticatedMessage(envelope, {accountId: 'fixture-owner-phone', authenticatedExternalRef: '+15550001111'});
+}
 import { _resetForTesting as resetIdempotency } from '../idempotency';
 import { __resetAutonomousSessionStoreForTests } from '../conversation-session-store';
 import { __resetConversationSessionEngineForTests } from '../conversation-session-engine';
@@ -206,11 +210,18 @@ describe('Phone canonical communication channel', () => {
     mockDetectIntent.mockResolvedValue({ intent: 'general_question', confidence: 0.95 });
   });
 
-  it('is included in the shared canonical communication channel set', () => {
+  it('is included in the shared canonical communication channel set', async () => {
     const canon = getCommunicationCanon();
 
     expect(isCanonicalGuestCommunicationChannel('phone')).toBe(true);
     expect(canon.ruleGroups.prohibitedHallucinations).toContain('do_not_guess_wifi_password_or_door_code');
+    const denied = await processAuthenticatedMessage(phoneEnvelope('Где код двери?', 'denied-phone'), {
+      accountId: 'foreign-account', authenticatedExternalRef: '+15550001111',
+    });
+    expect(denied.reply).toContain('владелец/управляющий или гость');
+    expect(mockCallLLM).not.toHaveBeenCalled();
+    expect(lastReplyText()).not.toMatch(/\b\d{4,}\b/);
+
   });
 
   it('escalates urgent access transcripts with canonical phone wording', async () => {

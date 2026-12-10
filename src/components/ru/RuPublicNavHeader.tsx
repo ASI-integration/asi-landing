@@ -19,7 +19,7 @@ type RuPublicNavLink = { readonly href: string; readonly label: string };
 
 const DEFAULT_PRIMARY_CTA = {
   href: RU_CONNECT_HREF,
-  label: 'Войти / подключить',
+  label: 'Подключиться',
 } as const;
 
 /**

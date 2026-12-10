@@ -1,3 +1,4 @@
+import { verifiedTelegramReceiptGuestScope } from '@/lib/communication/identity-binding';
 import { NextResponse } from 'next/server';
 
 import { processUpdate } from '@/lib/communication/orchestrator';
@@ -9,7 +10,8 @@ import {
 } from '@/lib/communication/telegram-inbound-receipts';
 import type { TelegramUpdate } from '@/lib/communication/types';
 import { ProcessOutcome } from '@/lib/communication/types';
-import { sendTelegramChatAction } from '@/lib/telegram';
+import { replyToTelegram, sendTelegramChatAction } from '@/lib/telegram';
+import { ownerMonitorCommand, readOwnerMonitorCommand } from '@/lib/communication/telegram-owner-monitor';
 
 export const runtime = 'nodejs';
 // Production Telegram webhook entrypoint. The active production bot is determined only by runtime TELEGRAM_BOT_TOKEN;
@@ -61,34 +63,29 @@ export async function POST(req: Request): Promise<Response> {
     return NextResponse.json({ ok: true, ignored: 'invalid_json' }, { status: 200 });
   }
 
-  const telegramEventType = update?.callback_query
-    ? 'callback_query'
-    : update?.edited_message
-      ? 'edited_message'
-      : update?.message
-        ? 'message'
-        : 'unknown';
-  // callback_query carries the source message under callback_query.message (no top-level message).
-  const message =
-    update?.edited_message ?? update?.message ?? update?.callback_query?.message;
-  const chatId = message?.chat?.id;
-  const text = message?.text ?? message?.caption ?? '';
-  const hasVoice = Boolean(message?.voice) && !update?.callback_query;
-  const hasAudio = Boolean(message?.audio) && !update?.callback_query;
-  const hasText = Boolean(text) && !update?.callback_query;
+  function routeFields(value: TelegramUpdate | null) {
+    const telegramEventType = value?.callback_query ? 'callback_query' :
+      value?.edited_message ? 'edited_message' : value?.message ? 'message' : 'unknown';
+    const message = value?.edited_message ?? value?.message ?? value?.callback_query?.message;
+    return { telegramEventType, message, chatId: message?.chat?.id,
+      hasVoice: Boolean(message?.voice) && !value?.callback_query,
+      hasAudio: Boolean(message?.audio) && !value?.callback_query,
+      hasText: Boolean(message?.text ?? message?.caption ?? '') && !value?.callback_query };
+  }
+  const received = routeFields(update);
   // Always log webhook receipt — minimal fields, no PII beyond chat_id
   console.info('[tg:webhook] recv', {
     update_id: update?.update_id,
-    chat_id: chatId,
-    telegram_event_type: telegramEventType,
+    chat_id: received.chatId,
+    telegram_event_type: received.telegramEventType,
     has_edited_message: Boolean(update?.edited_message),
-    has_voice: hasVoice,
-    has_audio: hasAudio,
-    has_text: hasText,
+    has_voice: received.hasVoice,
+    has_audio: received.hasAudio,
+    has_text: received.hasText,
   });
   console.info('[tg:latency] webhook.received', {
     update_id: update?.update_id,
-    chat_id: chatId,
+    chat_id: received.chatId,
     stage_ms: Date.now() - webhookStartedAt,
   });
 
@@ -110,6 +107,10 @@ export async function POST(req: Request): Promise<Response> {
   // From this point onward the database receipt owns the event. The stored payload
   // and stored tenant scope are canonical for retries; request-supplied scope is never used.
   update = claim.update;
+  // Recompute dispatch and destination exclusively from the owned receipt.
+  // Request-derived routing fields are never reused after this boundary.
+  const {telegramEventType,message,chatId,hasVoice,hasAudio,hasText}=routeFields(update);
+  const text=message?.text??message?.caption??'';
   if (process.env.COMM_PIPELINE_DEBUG === '1' || process.env.TELEGRAM_DEBUG === '1') {
     const voice = (message as any)?.voice ?? null;
     const audio = (message as any)?.audio ?? null;
@@ -127,6 +128,30 @@ export async function POST(req: Request): Promise<Response> {
   }
 
   try {
+    // Only the canonical stored Telegram update may reach owner monitoring.
+    // These are reserved read-only commands; never pass them to guest/LLM routing.
+    const monitor = ownerMonitorCommand(claim.update);
+    if (monitor) {
+      if (monitor.ownerChatId === null) {
+        await completeTelegramInboundReceipt({ claim, outcome: 'owner_monitor_denied' });
+        return NextResponse.json({ ok: true, ignored: 'owner_only' });
+      }
+      const reply = await readOwnerMonitorCommand(monitor.command);
+      // A read-only response is at-most-once per update: commit the receipt
+      // before sending. On uncertain transport outcome, owner may request again.
+      await completeTelegramInboundReceipt({ claim, outcome: 'owner_monitor_read' });
+      let sent = false;
+      try {
+        sent = await replyToTelegram(monitor.ownerChatId, reply, {
+          handler: 'telegram_owner_monitor', update_id: claim.update.update_id,
+        });
+      } catch {
+        // Do not reopen an already completed receipt or replay a send.
+      }
+      return NextResponse.json({ ok: true, path: sent ? 'owner_monitor' : 'owner_monitor_reply_unconfirmed' });
+    }
+    const verifiedScope = await verifiedTelegramReceiptGuestScope(claim.scope.accountId, claim.update);
+    const processingOptions = { durableReceiptOwned: true, ...(verifiedScope ? { verifiedScope } : {}) };
     if (update && (hasVoice || hasAudio) && chatId) {
       sendTypingIndicator(chatId, update.update_id, 'voice');
       console.info('[comm:routing]', {
@@ -137,7 +162,7 @@ export async function POST(req: Request): Promise<Response> {
         has_voice: hasVoice,
         has_audio: hasAudio,
       });
-      const voiceResult = await processTelegramVoiceUpdate(update, { durableReceiptOwned: true });
+      const voiceResult = await processTelegramVoiceUpdate(update, processingOptions);
       if (voiceResult.outcome === 'voice_fallback_sent' && voiceResult.reason === 'processing_failed') {
         await failTelegramInboundReceipt({ claim, failureCode: 'process_outcome_error' });
         return NextResponse.json({ ok: false, error: 'processing_failed' }, { status: 503 });
@@ -150,7 +175,7 @@ export async function POST(req: Request): Promise<Response> {
     if (hasText && typeof chatId === 'number') {
       sendTypingIndicator(chatId, update?.update_id, 'text');
     }
-    const result = await processUpdate(update, { durableReceiptOwned: true });
+    const result = await processUpdate(update, processingOptions);
     if (result.outcome === ProcessOutcome.Error) {
       await failTelegramInboundReceipt({ claim, failureCode: 'process_outcome_error' });
       return NextResponse.json({ ok: false, error: 'processing_failed' }, { status: 503 });

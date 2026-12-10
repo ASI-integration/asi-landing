@@ -1,3 +1,4 @@
+import {fixtureEntityMutation,fixturePropertyLease,fixtureManualLease,manualLeaseRpcNames,fixtureAvitoInitialNights} from './channel-manager-entity-fence-fixture';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -222,10 +223,13 @@ function acquireLiveSyncGuardScopedInMemory(args: Record<string, unknown> = {}) 
   return { data: { success: true, run: { ...run } }, error: null };
 }
 
+// Legacy in-memory RPC contract; real transaction behaviour is separately
+// tested on the full migrated PostgreSQL schema.
+vi.mock('../channel-import-transaction-runtime',()=>({runSutochnoImportTransaction:async(work:()=>Promise<unknown>)=>work()}));
 vi.mock('@/lib/supabase', () => ({
   supabase: {
     from: (...args: unknown[]) => supabaseFrom(...args),
-    rpc: (...args: unknown[]) => supabaseRpc(...args),
+    rpc: (...args: unknown[]) => args[0]==='booking_cm_mutate_import_entities_v1'?fixtureEntityMutation(rows,(args[1]??{}) as Row):manualLeaseRpcNames.includes(String(args[0]))?fixtureManualLease(rows,String(args[0]),(args[1]??{}) as Row):supabaseRpc(...args),
   },
 }));
 vi.mock('../communication-auto-send-policy', () => ({
@@ -287,6 +291,7 @@ function baseSnapshot(overrides: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   for (const key of Object.keys(tables)) tables[key] = [];
+  rows('properties').push({ id: 'prop-a', account_id: ACCOUNT_ID }, { id: 'prop-b', account_id: ACCOUNT_ID });
   rows('booking_owner_setup_profiles').push({ id: OWNER_ID });
   rows('booking_property_setup_profiles').push({
     id: PROPERTY_ID,
@@ -336,12 +341,14 @@ beforeEach(() => {
     delete: vi.fn(() => new Query(table, { deleteMode: true })),
   }));
   supabaseRpc.mockImplementation(async (fnName: string, args?: Record<string, unknown>) => {
+    if(fnName==='booking_cm_fill_avito_initial_nights_v1')return fixtureAvitoInitialNights(rows,args??{});
     if (fnName === 'channel_manager_live_core_schema_state') {
       return { data: { ...SCHEMA_READY_PAYLOAD }, error: null };
     }
     if (fnName === 'channel_manager_live_scope_guard_state_v1') {
       return { data: { scopedConnectionWritesReady: true }, error: null };
     }
+    if (['acquire_booking_ops_alert_run_lock', 'release_booking_ops_alert_run_lock', 'booking_cm_renew_live_lease_v1'].includes(fnName)) return fixturePropertyLease(rows,fnName,args??{});
     if (fnName === 'channel_manager_set_live_sync_lease_scoped_v1') {
       return setLiveSyncLeaseInMemory(args ?? {});
     }
@@ -642,7 +649,7 @@ describe('Channel Manager Live Core repairs', () => {
       check_out_at: '2026-07-12T00:00:00.000Z',
       normalized_status: 'confirmed',
     });
-    // Drop connection account so cancel path exercises missing booking.account_id (not scoped miss).
+    // Even legacy connection metadata must respect the account that owns the property.
     const connRow = rows('booking_channel_manager_connections').find((row) => row.id === connection.id)!;
     const { accountId: _removed, ...restMeta } = (connRow.metadata ?? {}) as Row;
     connRow.metadata = restMeta;
@@ -651,7 +658,7 @@ describe('Channel Manager Live Core repairs', () => {
       snapshot: baseSnapshot({ booking: { status: 'cancelled' } }),
     });
     expect(result.status).toBe('failed');
-    expect(result.warnings.some((item) => item.type === 'cancel_missing_account' && item.severity === 'blocker')).toBe(true);
+    expect(result.warnings.some((item) => item.type === 'account_scope_mismatch' && item.severity === 'blocker')).toBe(true);
     expect(cancelReservation).not.toHaveBeenCalled();
     expect(rows('booking_ops_records').find((row) => row.id === BOOKING_OPS_ID)?.normalized_status).toBe('confirmed');
   });
@@ -853,5 +860,43 @@ describe('Channel Manager Live Core repairs', () => {
     expect(second.status).not.toBe('failed');
     expect(second.counters.imported).toBe(0);
     expect(rows('booking_channel_imported_bookings')).toHaveLength(1);
+  });
+});
+
+
+describe('CM-02 provider export reaches canonical Live Core import',()=>{
+  it.each(['avito','sutochno','yandex_travel','ostrovok','ozon_travel','bnovo','realtycalendar','travelline'] as const)('%s validates persisted source before using existing import and booking intake',async(source)=>{
+    const provider=source==='bnovo'||source==='realtycalendar'||source==='travelline'?source:'other';
+    const connection=await initializeChannelManagerConnection(PROPERTY_ID,provider,{accountId:ACCOUNT_ID,cm02SourceId:source});
+    const row=rows('booking_channel_manager_connections').find(r=>r.id===connection.id)!;
+    row.provider_account_ref='fixture-provider';
+    row.metadata.cm02ExternalObjectId='ext-1';
+    const cfg={source,accountId:ACCOUNT_ID,connectionId:connection.id,
+      providerAccountRef:'fixture-provider',mappings:[{externalObjectId:'ext-1',propertySetupId:PROPERTY_ID}],access:{kind:'normalized_export' as const}};
+    const snapshot={format:'asi-normalized-export-v1',source,providerAccountRef:'fixture-provider',
+      objects:[{externalObjectId:'ext-1',title:'Лесной дом',city:'Тверь',capacity:4,status:'active'}],
+      bookings:[{externalBookingId:'book-1',externalObjectId:'ext-1',checkInDate:'2026-07-10',checkOutDate:'2026-07-12',status:'confirmed',guestCount:2}],
+      calendar:[{externalObjectId:'ext-1',date:'2026-07-10',availabilityStatus:'booked'}],
+      pricing:[{externalObjectId:'ext-1',date:'2026-07-10',priceMinor:500000,currency:'RUB'}]};
+    const denied=await runChannelManagerInitialSync({connectionId:connection.id,providerImport:{config:{...cfg,accountId:'other'},snapshot}});
+    expect(denied.status).toBe('failed');
+    expect(rows('booking_channel_imported_objects')).toHaveLength(0);
+    expect(processInboundBookingRequest).not.toHaveBeenCalled();
+    const wrongSource=source==='avito'?'ostrovok':'avito';
+    const wrong=await runChannelManagerInitialSync({connectionId:connection.id,providerImport:{
+      config:{...cfg,source:wrongSource},snapshot:{...snapshot,source:wrongSource},
+    }});
+    expect(wrong.status).toBe('failed');
+    const foreignMapping=await runChannelManagerInitialSync({connectionId:connection.id,providerImport:{
+      config:{...cfg,mappings:[{externalObjectId:'ext-1',propertySetupId:'foreign'}]},snapshot,
+    }});
+    expect(foreignMapping.status).toBe('failed');
+    expect(rows('booking_channel_imported_objects')).toHaveLength(0);
+    expect(processInboundBookingRequest).not.toHaveBeenCalled();
+    const result=await runChannelManagerInitialSync({connectionId:connection.id,providerImport:{config:cfg,snapshot}});
+    expect(result.status).not.toBe('failed');
+    expect(rows('booking_channel_imported_objects')).toEqual([expect.objectContaining({external_object_id:source+':ext-1',matched_property_setup_id:PROPERTY_ID})]);
+    expect(rows('booking_channel_imported_bookings')).toEqual([expect.objectContaining({external_booking_id:source+':book-1',external_object_id:source+':ext-1'})]);
+    expect(rows('booking_channel_calendar_snapshots')).toEqual([expect.objectContaining({external_object_id:source+':ext-1',availability_status:'booked',price_amount:5000,currency:'RUB'}),...(source==='avito'?[expect.objectContaining({external_object_id:'avito:ext-1',date:'2026-07-11',availability_status:'booked'})]:[])]);
   });
 });

@@ -8,6 +8,7 @@ vi.mock('@/lib/communication/orchestrator', () => ({
 
 describe('MAX webhook route', () => {
   beforeEach(() => {
+    process.env.ASI_MAX_ACCOUNT_ID='10000000-0000-4000-8000-000000000001';
     mockProcessMessage.mockClear();
     delete process.env.MAX_WEBHOOK_SECRET;
   });
@@ -60,8 +61,8 @@ describe('MAX webhook route', () => {
         update_id: 'event-empty',
         message: {
           id: 'msg-empty',
-          sender: { user_id: 'max-user-1' },
-          recipient: { chat_id: 'max-chat-1' },
+          sender: { user_id: '112233', is_bot:false },
+          recipient: { chat_id: '99001', chat_type:'dialog' as const },
           body: { text: '' },
         },
       }),
@@ -90,8 +91,8 @@ describe('MAX webhook route', () => {
         timestamp: 1715158800,
         message: {
           id: 'msg-11',
-          sender: { user_id: 'max-user-1' },
-          recipient: { chat_id: 'max-chat-1' },
+          sender: { user_id: '112233', is_bot:false },
+          recipient: { chat_id: '99001', chat_type:'dialog' as const },
           body: { text: 'вафля?' },
           timestamp: 1715158800,
         },
@@ -108,13 +109,33 @@ describe('MAX webhook route', () => {
     expect(res.status).toBe(200);
     expect(body).toMatchObject({ ok: true });
     expect(mockProcessMessage).toHaveBeenCalledTimes(1);
+    expect(mockProcessMessage.mock.calls[0][1]).toEqual({accountId:'10000000-0000-4000-8000-000000000001',authenticatedExternalRef:'112233'});
     expect(mockProcessMessage.mock.calls[0][0]).toEqual(
       expect.objectContaining({
         channel: 'max',
-        externalUserId: 'max-user-1',
-        chatId: 'max-chat-1',
+        externalUserId: '112233',
+        chatId: '99001',
         messageText: 'вафля?',
       }),
     );
+  });
+});
+
+describe('MAX private verified account boundary', () => {
+  it.each(['chat','channel','no-sender','bot','missing-account','conflicting-chat','forged-body-account'])('checks %s', async mode => {
+    mockProcessMessage.mockClear();
+    process.env.MAX_WEBHOOK_SECRET='fixture-secret';
+    process.env.ASI_MAX_ACCOUNT_ID='10000000-0000-4000-8000-000000000001';
+    if(mode==='missing-account') delete process.env.ASI_MAX_ACCOUNT_ID;
+    const payload={update_type:'message_created',account_id:'foreign',
+      message:{sender:mode==='no-sender'?undefined:{user_id:'112233',is_bot:mode==='bot'},
+        chat_id:mode==='conflicting-chat'?'99002':undefined,
+        recipient:{chat_type:mode==='chat'?'chat':mode==='channel'?'channel':'dialog',chat_id:'99001',user_id:'112233'},
+        body:{mid:'msg-1',text:'hello'}}};
+    const {POST}=await import('../route');
+    const res=await POST(new Request('http://localhost/api/max/webhook',{method:'POST',headers:{'X-Max-Bot-Api-Secret':'fixture-secret'},body:JSON.stringify(payload)}));
+    expect(res.status).toBe(200);
+    if(mode==='forged-body-account') expect(mockProcessMessage).toHaveBeenCalledWith(expect.anything(),{accountId:'10000000-0000-4000-8000-000000000001',authenticatedExternalRef:'112233'});
+    else expect(mockProcessMessage).not.toHaveBeenCalled();
   });
 });

@@ -6,7 +6,7 @@ import {
   normalizeFreeReportFactors,
 } from '@/lib/location/free-report-content';
 import { YOOKASSA_PENDING_REVIEW_MESSAGE } from '@/lib/payments/yookassa-env';
-import { publicScoreRange } from '@/lib/location/location-score-public';
+import { publicScoreRange, resolveVziV2Public } from '@/lib/location/location-score-public';
 import {
   COMMERCIAL_REPORT_SEGMENT_BADGE_RU,
   getPublicPaidReportFeatureInventory,
@@ -315,9 +315,8 @@ export function LocationReportPublicPreview({
   const keyStrength = pickKeyStrength(report);
   const keyRisk = pickKeyRisk(report);
   const calculatedAt = formatDateRu(report.metadata?.calculatedAt ?? report.generated_at_iso);
-  const scoreRange =
-    publicScoreRange(report.freeSummary?.publicScore ?? null) ??
-    publicScoreRange(78);
+  const vzi = resolveVziV2Public({ vziV2Public: report.freeSummary?.vziV2Public ?? report.vziV2Public });
+  const scoreRange = publicScoreRange(report.freeSummary?.publicScore ?? null);
   const publicPaidFeatures = getPublicPaidReportFeatureInventory();
   const detailedReportHref = buildDashboardReportRequestHref({
     address: report.address,
@@ -367,7 +366,7 @@ export function LocationReportPublicPreview({
               <div className="absolute bottom-4 right-5 h-20 w-28 rounded-2xl bg-white/10" />
               <div className="relative">
                 <p className="text-[11px] uppercase tracking-[0.22em] text-cyan-100/70">Краткий вывод по адресу</p>
-                <p className="mt-4 text-3xl font-black tabular-nums text-white">{scoreRange?.labelRu ?? 'Потенциал: 75–85%'}</p>
+                <p className="mt-4 text-3xl font-black tabular-nums text-white">{vzi?.labelRu ?? scoreRange?.labelRu ?? 'Недостаточно данных для оценки'}</p>
                 <div className="mt-4 space-y-2">
                   <div className="h-3 w-full rounded-full bg-white/10" />
                   <div className="h-3 w-10/12 rounded-full bg-cyan-200/40" />

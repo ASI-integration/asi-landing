@@ -7,9 +7,14 @@ import {
   deleteGuestMemoryItem,
   forgetGuestLongTermMemory,
   loadGuestLongTermMemory,
+  recordGuestSeen,
+  resolveReviewGuestMemoryScope,
+  recordVerifiedCorporateGuestProfile,
   upsertGuestPreference,
   type GuestPreferenceKey,
 } from '@/lib/communication/guest-long-term-memory';
+
+import { recordVerifiedGuestChannelBinding, type VerifiedChannel } from '@/lib/communication/identity-binding';
 
 export const dynamic = 'force-dynamic';
 
@@ -30,15 +35,16 @@ async function authorizedReview(reviewId: string) {
     throw error;
   }
   if (!review) return { ok: false as const, error: 'not_found' as const };
-  const guestId = String(review.source?.guest_id ?? '').trim();
-  if (!guestId) return { ok: false as const, error: 'guest_memory_unavailable' as const };
-  return { ok: true as const, session, review, accountId, guestId };
+  const scope = await resolveReviewGuestMemoryScope(review);
+  if (!scope || scope.accountId !== accountId) return { ok: false as const, error: 'guest_memory_scope_unverified' as const };
+  return { ok: true as const, session, review, ...scope };
 }
 
 function errorResponse(error: string) {
   if (error === 'unauthorized') return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   if (error === 'account_workspace_unavailable') return NextResponse.json({ error }, { status: 403 });
   if (error === 'operator_review_store_unhealthy') return NextResponse.json({ error }, { status: 503 });
+  if (error === 'guest_memory_scope_unverified') return NextResponse.json({error}, {status:403});
   if (error === 'not_found') return NextResponse.json({ error }, { status: 404 });
   return NextResponse.json({ ok: true, memory: null, unavailable: true });
 }
@@ -93,6 +99,28 @@ export async function PATCH(req: NextRequest, ctx: { params: { reviewId: string 
         guestId: authorized.guestId,
         itemId: String(body.itemId ?? ''),
         summary: String(body.summary ?? ''),
+        sourceRef: `operator:${authorized.session.userId}:review:${authorized.review.reviewId}`,
+      });
+    } else if (action === 'confirm_corporate_profile') {
+      if (body.confirmed !== true || typeof body.companyId !== 'string' || typeof body.companyName !== 'string') {
+        return NextResponse.json({ ok: false, error: 'operator_confirmation_required' }, { status: 400 });
+      }
+      await recordVerifiedCorporateGuestProfile({
+        accountId: authorized.accountId, guestId: authorized.guestId,
+        companyId: body.companyId, companyName: body.companyName,
+        source: 'operator_confirmed',
+        sourceRef: `operator:${authorized.session.userId}:review:${authorized.review.reviewId}`,
+      });
+    } else if (action === 'confirm_verified_channel') {
+      if (body.confirmed !== true || typeof body.channel !== 'string' || typeof body.externalRef !== 'string'
+          || !['telegram','vk','email','phone','whatsapp','max'].includes(body.channel)) {
+        return NextResponse.json({ ok: false, error: 'operator_confirmation_required' }, { status: 400 });
+      }
+      await recordGuestSeen({ accountId: authorized.accountId, guestId: authorized.guestId });
+      await recordVerifiedGuestChannelBinding({
+        accountId: authorized.accountId, guestId: authorized.guestId,
+        channel: body.channel as VerifiedChannel, externalRef: body.externalRef,
+        source: 'operator_confirmed',
         sourceRef: `operator:${authorized.session.userId}:review:${authorized.review.reviewId}`,
       });
     } else if (action === 'forget_all') {

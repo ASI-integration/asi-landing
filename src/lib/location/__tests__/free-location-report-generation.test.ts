@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LocationStandaloneReport } from '../standalone-report';
+import { generateFreeLocationReport } from '../location-report-engine';
 
 const mocks = vi.hoisted(() => ({
   cacheGetByAddress: vi.fn(),
+  cacheGet: vi.fn(),
   cacheSet: vi.fn(),
   geocodePlainAddressForMarket: vi.fn(),
   fetchOsmData: vi.fn(),
@@ -14,6 +16,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('../cache', () => ({
+  cacheGet: (...args: unknown[]) => mocks.cacheGet(...args),
   cacheGetByAddress: (...args: unknown[]) => mocks.cacheGetByAddress(...args),
   cacheSet: (...args: unknown[]) => mocks.cacheSet(...args),
 }));
@@ -102,6 +105,7 @@ const baseReport: LocationStandaloneReport = {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.cacheGetByAddress.mockResolvedValue(null);
+  mocks.cacheGet.mockResolvedValue(null);
   mocks.cacheSet.mockResolvedValue(undefined);
   mocks.geocodePlainAddressForMarket.mockResolvedValue({ result: { lat: 59.93, lon: 30.36 } });
   mocks.fetchOsmData.mockResolvedValue({
@@ -137,8 +141,39 @@ beforeEach(() => {
 });
 
 describe('generateFreeLocationReport', () => {
+  it('stores the EN free-report VZI and reuses it after independent RU geocoding returns the same coordinates', async () => {
+    await generateFreeLocationReport('Offline address', { locale: 'en' });
+    const analysis = mocks.cacheSet.mock.calls[0][2];
+    expect(analysis.vziV2Public).toBeDefined();
+    expect(mocks.buildAnalysis).toHaveBeenCalledWith(expect.anything(), 59.93, 30.36,
+      expect.objectContaining({ vziV2: expect.anything() }));
+    mocks.cacheGet.mockResolvedValueOnce({ freshness: 'fresh', entry: {
+      analysis, lat: 59.93, lon: 30.36, updatedAt: Date.now(), source: 'osm-overpass', elementsCount: 1,
+    } });
+    await generateFreeLocationReport('Offline address', { locale: 'ru' });
+    expect(mocks.cacheGetByAddress.mock.calls).toEqual([['Offline address', 'en'], ['Offline address', 'ru']]);
+    expect(mocks.fetchOsmData).toHaveBeenCalledOnce();
+    expect(mocks.buildLocationStandaloneReport).toHaveBeenLastCalledWith(expect.objectContaining({
+      analysis: expect.objectContaining({ vziV2Public: analysis.vziV2Public }),
+    }));
+  });
+
+  it('resolves the same unqualified text independently in each market', async () => {
+    mocks.geocodePlainAddressForMarket.mockImplementation(async (market: string) => ({
+      result: market === 'ru' ? { lat: 59.93, lon: 30.36 } : { lat: 40.71, lon: -74.01 },
+    }));
+    await Promise.all([
+      generateFreeLocationReport('Central Street, 12', { locale: 'ru' }),
+      generateFreeLocationReport('Central Street, 12', { locale: 'en' }),
+    ]);
+    expect(mocks.cacheGetByAddress).toHaveBeenCalledWith('Central Street, 12', 'ru');
+    expect(mocks.cacheGetByAddress).toHaveBeenCalledWith('Central Street, 12', 'en');
+    expect(mocks.cacheGet).toHaveBeenCalledWith(59.93, 30.36);
+    expect(mocks.cacheGet).toHaveBeenCalledWith(40.71, -74.01);
+    expect(mocks.fetchOsmData).toHaveBeenCalledTimes(2);
+  });
+
   it('creates, saves, loads, and returns a public-safe free report', async () => {
-    const { generateFreeLocationReport } = await import('../location-report-engine');
 
     const result = await generateFreeLocationReport('Санкт-Петербург, Невский проспект, 88');
 

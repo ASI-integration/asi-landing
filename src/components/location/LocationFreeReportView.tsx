@@ -5,7 +5,7 @@ import {
   buildFreeReportInterpretedContent,
   normalizeFreeReportFactors,
 } from '@/lib/location/free-report-content';
-import { publicScoreRange } from '@/lib/location/location-score-public';
+import { publicScoreRange, resolveVziV2Public } from '@/lib/location/location-score-public';
 
 function formatDateRu(iso: string): string {
   const d = new Date(iso);
@@ -29,6 +29,7 @@ export function LocationFreeReportView({ report }: { report: GeneratedFreeLocati
     score: report.score,
   });
   const evidenceBullets = content.demandSignalsRu;
+  const vzi = resolveVziV2Public({ vziV2Public: report.vziV2Public });
   const scoreRange = publicScoreRange(report.score ?? report.publicScore ?? null);
   const detailedReportHref = buildDashboardReportRequestHref({
     address: report.inputAddress,
@@ -74,7 +75,7 @@ export function LocationFreeReportView({ report }: { report: GeneratedFreeLocati
             <div className="rounded-2xl border border-slate-800/70 bg-slate-950/35 p-5">
               <p className="text-[11px] uppercase tracking-[0.22em] text-slate-500">Оценка</p>
               <p className="mt-2 text-3xl font-bold tabular-nums text-white">
-                {scoreRange?.labelRu ?? '—'}
+                {vzi?.labelRu ?? scoreRange?.labelRu ?? 'Недостаточно данных для оценки'}
               </p>
             </div>
           </div>

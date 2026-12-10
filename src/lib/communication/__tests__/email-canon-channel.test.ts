@@ -69,19 +69,18 @@ vi.mock('../classifier', () => ({
   SYSTEM_PROMPT: 'SYSTEM',
 }));
 
+// This fixture represents the already authenticated server adapter boundary;
+ // real scope lookup and spoofing denial are exercised in guest-long-term-memory-v1.
 vi.mock('../identity-binding', () => ({
-  bindIdentity: async () => ({
-    role: 'guest',
-    entityType: 'guest',
-    entityId: 'guest-email',
-    propertyId: null,
-    reservationId: null,
-    leadId: null,
-    confidence: 1,
-    status: 'resolved',
-    reason: 'email-test',
-    guestId: 'guest-email',
-  }),
+  bindIdentity: async (envelope: InboundMessageEnvelope, scope?: {accountId: string; authenticatedExternalRef: string}) => {
+    if (scope?.accountId !== 'fixture-owner-email' || scope.authenticatedExternalRef !== 'guest@example.com'
+        || envelope.channel !== 'email' || envelope.externalUserId !== scope.authenticatedExternalRef) {
+      return { role:'unknown', entityType:'unknown', status:'unresolved', confidence:0,
+        reason:'verified_account_channel_binding_required' };
+    }
+    return {role:'guest',entityType:'unknown',status:'resolved',confidence:1,
+      reason:'verified_account_channel_binding',guestId:'guest-email',accountId:scope.accountId};
+  },
 }));
 
 vi.mock('../context', () => ({
@@ -96,6 +95,7 @@ vi.mock('../context', () => ({
       role: 'guest',
       entityType: 'guest',
       entityId: 'guest-email',
+      accountId: 'fixture-owner-email',
       confidence: 1,
       status: 'resolved',
     },
@@ -164,7 +164,11 @@ vi.mock('@/lib/payments/factory', () => ({
 
 import { EmailAdapter } from '../channels/email';
 import { getCommunicationCanon, isCanonicalGuestCommunicationChannel } from '../communication-canon';
-import { processMessage } from '../orchestrator';
+import { processMessage as processAuthenticatedMessage } from '../orchestrator';
+
+function processMessage(envelope: InboundMessageEnvelope) {
+  return processAuthenticatedMessage(envelope, {accountId: 'fixture-owner-email', authenticatedExternalRef: 'guest@example.com'});
+}
 import { _resetForTesting as resetIdempotency } from '../idempotency';
 import { __resetAutonomousSessionStoreForTests } from '../conversation-session-store';
 import { __resetConversationSessionEngineForTests } from '../conversation-session-engine';

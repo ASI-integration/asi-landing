@@ -7,6 +7,7 @@ import { useSession } from '@/contexts/SessionContext';
 import type { PilotRolloutMetrics } from '@/lib/crm/pilot-rollout';
 import { readResponseJson } from '@/lib/safeResponseJson';
 import { ExceptionOnlySummary } from '@/components/booking-ops/ExceptionOnlySummary';
+import { RuPilotReportSummary } from './RuPilotReportSummary';
 
 function formatDateRu(iso: string | null) {
   if (!iso) return '—';
@@ -137,6 +138,8 @@ export default function DashboardPage() {
           </div>
         </div>
       </section>
+
+      {ruPilot?.report ? <RuPilotReportSummary report={ruPilot.report} /> : null}
 
       {isCrmOperator && pilotMetrics ? (
         <section className="rounded-xl border border-slate-200 bg-white p-7">

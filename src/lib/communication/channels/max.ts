@@ -6,6 +6,7 @@
  */
 
 import { createHash } from 'node:crypto';
+import { guardExternalEffect } from '@/lib/safety/no-external-effects';
 import { ChannelAdapter } from './base';
 import { CommunicationChannel, InboundMessageEnvelope } from '../types';
 import type { VoiceResponseDecision } from '../voice-response-policy';
@@ -66,6 +67,7 @@ export interface MaxWebhookMessage {
   user_id?: string | number;
   chat_id?: string | number;
   sender?: {
+    is_bot?: boolean;
     user_id?: string | number;
     id?: string | number;
   } | null;
@@ -74,6 +76,7 @@ export interface MaxWebhookMessage {
     id?: string | number;
   } | null;
   recipient?: {
+    chat_type?: 'chat' | 'channel' | 'dialog';
     chat_id?: string | number;
     user_id?: string | number;
   } | null;
@@ -141,6 +144,7 @@ export class MaxAdapter implements ChannelAdapter {
   }
 
   async sendMessage(to: string, content: string, metadata?: Record<string, unknown>): Promise<boolean> {
+    guardExternalEffect('max.sendMessage');
     const token = getMaxBotToken();
     if (!token) {
       console.error('[MaxAdapter] MAX_BOT_TOKEN is not configured');

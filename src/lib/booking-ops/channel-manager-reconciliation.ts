@@ -9,12 +9,14 @@ import { createHash, randomUUID } from 'node:crypto';
 import { supabase } from '@/lib/supabase';
 import { cancelReservation, getUnifiedAvailability, restoreReservation } from '@/lib/reservations/ledger';
 import { updateBookingOpsRecord } from './repository';
+import { withChannelImportWriteFence } from './channel-manager-write-fence';
 import {
   createBookingFromImportedChannelBooking,
   findSecretPath,
   getChannelManagerConnectionStatus,
   importChannelBookings,
   importChannelCalendar,
+  mutateChannelImportEntitiesForConnection,
   listChannelCalendarSnapshots,
   listChannelImportRuns,
   listImportedChannelBookings,
@@ -25,6 +27,7 @@ import {
 import { auditChannelImportAvailability } from './availability-overbooking-protection';
 import {
   acquireChannelLiveSyncGuard,
+  acquireImportPropertyLock,
   classifyBookingChange,
   hashCursorCheckpoint,
   normalizeExternalBookingStatus,
@@ -1071,8 +1074,17 @@ export function analyzeChannelReconciliationDrift(input: {
   for (const row of input.calendarRows) {
     const key = dayLookupKey(text(row.external_object_id), text(row.date));
     if (!key.includes('\0') || key.startsWith('\0') || key.endsWith('\0')) continue;
-    if (isCalendarPricingRow(row)) pricingInternal.set(key, row);
-    else calendarInternal.set(key, row);
+    const raw = row.raw_snapshot as Record<string, unknown> | null;
+    if (raw?.snapshot_kind === 'authoritative') {
+      const calendar = raw.calendar as Record<string, unknown> | null;
+      const pricing = raw.pricing as Record<string, unknown> | null;
+      if (calendar) calendarInternal.set(key, { ...row, min_stay: calendar.min_stay });
+      if (pricing) pricingInternal.set(key, { ...row, min_stay: pricing.min_stay });
+    } else if (isCalendarPricingRow(row)) {
+      pricingInternal.set(key, row);
+    } else {
+      calendarInternal.set(key, row);
+    }
   }
 
   for (const day of input.snapshot.calendar) {
@@ -2309,12 +2321,7 @@ async function applyOneSafeItem(input: {
             await markItemStatus(item.id, 'blocked', { safeMessage: revalidated.reason });
             return 'blocked';
           }
-          const { error } = await supabase.from('booking_channel_imported_bookings').update({
-            matched_booking_id: revalidated.bookingOpsRecordId,
-            match_status: 'matched',
-            updated_at: new Date().toISOString(),
-          }).eq('id', revalidated.importedBookingId).eq('connection_id', connection.id);
-          if (error) throw new Error(error.message);
+          await mutateChannelImportEntitiesForConnection(connection.id,'booking_channel_imported_bookings','update',[{id:revalidated.importedBookingId,import_run_id:importRunId,matched_booking_id:revalidated.bookingOpsRecordId,match_status:'matched',updated_at:new Date().toISOString()}],importRunId);
           await markItemStatus(item.id, 'applied');
           return 'applied';
         }
@@ -2836,6 +2843,10 @@ export async function runChannelManagerReconciliationRecovery(input: {
   }
 
   const connection = await requireConnection(input.connectionId);
+  // Preview remains available. A revisionless recovery snapshot must never override an authoritative ledger.
+  if (['avito','sutochno'].includes(connection.sourceId) && (connection.metadata.cm02OfflineWriteFence || connection.metadata.cm02OfflineInitial)) {
+    throw Object.assign(new Error('Для авторитетного подключения требуется повторный нормализованный импорт с ревизиями; автоматическое применение сверки отключено.'), {code:'authoritative_resync_required'});
+  }
   const schema = await probeChannelLiveCoreSchema(connection.id);
   if (!schema.reconciliationReady) {
     throw Object.assign(
@@ -2886,6 +2897,7 @@ export async function runChannelManagerReconciliationRecovery(input: {
   }
 
   let importRunId: string | null = null;
+  let propertyLease:Awaited<ReturnType<typeof acquireImportPropertyLock>>|undefined;
   let applied = 0;
   let skipped = 0;
   let blocked = 0;
@@ -2918,6 +2930,7 @@ export async function runChannelManagerReconciliationRecovery(input: {
       throw staleError;
     }
 
+    propertyLease=await acquireImportPropertyLock(scope,importRunId);
     const now = new Date().toISOString();
     const { error: modeError } = await supabase.from('booking_channel_reconciliation_runs').update({
       mode: 'apply',
@@ -2938,20 +2951,23 @@ export async function runChannelManagerReconciliationRecovery(input: {
     ));
 
     for (const item of actionable) {
-      const outcome = await applyOneSafeItem({
+      await propertyLease.renew();
+      const activeRunId=importRunId;const accountId=scope.accountId;const propertyId=scope.propertyId;
+      const outcome = await withChannelImportWriteFence({scope:{...scope,accountId,propertyId},runId:activeRunId},()=>applyOneSafeItem({
         connection,
-        importRunId,
-        scope: { accountId: scope.accountId, propertyId: scope.propertyId },
+        importRunId:activeRunId,
+        scope: { accountId, propertyId },
         snapshot,
         item,
-      });
+      }));
       if (outcome === 'applied') applied += 1;
       else if (outcome === 'skipped') skipped += 1;
       else if (outcome === 'blocked') blocked += 1;
       else failed += 1;
     }
 
-    await auditChannelImportAvailability(connection.id);
+    await propertyLease.renew();
+    await withChannelImportWriteFence({scope:{...scope,accountId:propertyLease.accountId},runId:importRunId},()=>auditChannelImportAvailability(connection.id));
 
     const finalItems = await loadReconciliationItems(run.id);
     const finalStatus: 'completed' | 'completed_with_blockers' | 'failed' = (
@@ -3048,6 +3064,7 @@ export async function runChannelManagerReconciliationRecovery(input: {
     // Only release lease separately when finalize/compensation already made the import run terminal.
     // Never release lease while leaving a running reconciliation import run (orphan guard).
     if (importRunId && leaseSafeToReleaseSeparately) {
+      await propertyLease?.release();
       await releaseChannelLiveSyncLease(connection.id, importRunId).catch(() => undefined);
     }
   }

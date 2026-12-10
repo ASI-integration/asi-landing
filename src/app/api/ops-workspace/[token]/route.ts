@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { workerCompletionEventType } from './worker-completion-event';
 import { NextRequest, NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
 import { durableEventId, recordAndProcessBookingEvent } from '@/lib/booking-ops/lifecycle-autopilot-service';
@@ -8,10 +9,6 @@ import { auditWorkerLinkAction } from '@/lib/booking-ops/secure-worker-links';
 const hash = (token: string) => createHash('sha256').update(token).digest('hex');
 const safeObject = (value: unknown) => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 type ExpectedScope = { accountId: string; propertyId: string };
-
-export function workerCompletionEventType(role: string, taskKey: string) {
-  return ({ cleaner: 'cleaner.task_completed', linen_worker: 'linen.task_completed', consumables: 'consumables.task_completed', inspector: taskKey.endsWith(':checkout:inspector') ? 'checkout.inspection_completed' : 'inspection.completed', maintenance_technician: 'maintenance.task_completed' }[role] ?? 'worker.task_completed');
-}
 
 async function load(token: string) {
   const link = await supabase.from('booking_ops_secure_task_links').select('id,task_id,actor_type,expires_at,revoked_at').eq('token_hash', hash(token)).maybeSingle();

@@ -51,7 +51,7 @@ export const PREMIUM_PDF_PAGES = {
   score: {
     eyebrow: 'Оценка локации',
     title: 'Балл и сильные стороны',
-    overallLabel: 'Итоговый балл',
+    overallLabel: 'Общая оценка локации',
     dimensionsTitle: 'Из чего складывается оценка',
     competitionTitle: 'Конкуренция рядом',
   },

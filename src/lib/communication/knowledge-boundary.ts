@@ -13,6 +13,7 @@ const topicPatterns: Array<[string, RegExp]> = [
   ['checkout_time', /выезд|выселен|check.?out/iu],
   ['address', /адрес|address|where.*apartment/iu],
   ['parking', /парков|parking/iu],
+  ['baby_crib', /детск.*кроват|кроватк|люльк|baby crib|cot for (?:a )?baby/iu],
   ['house_rules', /правил.*дом|house rules/iu],
 ];
 export function requestedCommunicationFacts(message: string): string[] {
@@ -53,7 +54,7 @@ export function canDeliverPreparedFacts(initial: PreparedKnowledgeReply, fresh: 
     });
 }type RuntimeInput = {
   message: string; channel: string; chatId: number; ru: boolean;
-  propertyId?: string; reservationId?: string; coverUnclassified?: boolean;
+  propertyId?: string; reservationId?: string; accountId?: string; guestId?: string; coverUnclassified?: boolean;
 };
 type KnowledgeDb = typeof supabase;
 type Row = Record<string, unknown>;
@@ -86,8 +87,11 @@ async function resolveRuntimeScope(input: RuntimeInput, db: KnowledgeDb): Promis
   if (property.error || !property.data) throw new Error('unavailable_knowledge_owner');
   const owned = row(property.data);
   if (owned.id !== propertyId) throw new Error('foreign_knowledge_owner');
-  return { accountId: id(owned.account_id), propertyId, bookingId,
-    guestId: id(booking.guest_id), sessionId: 'telegram:' + input.chatId };
+  const accountId = id(owned.account_id);
+  const guestId = id(booking.guest_id);
+  if ((input.accountId && input.accountId !== accountId)
+      || (input.guestId && input.guestId !== guestId)) throw new Error('foreign_knowledge_identity');
+  return { accountId, propertyId, bookingId, guestId, sessionId: 'telegram:' + input.chatId };
 }
 const sourceOrigins: Record<string, CommunicationFact['origin']> = {
   owner: 'manual', manager: 'manual', operator: 'manual', cleaner: 'manual',

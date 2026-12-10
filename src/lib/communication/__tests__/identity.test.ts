@@ -21,7 +21,9 @@ vi.mock('@/lib/supabase', () => ({
           return query;
         },
         maybeSingle: async () => ({
-          data: table === 'tg_contacts' ? matchingRows()[0] ?? null : null,
+          data: table === 'tg_contacts' ? matchingRows()[0] ?? null
+            : table === 'properties' && filters.some(([key, value]) => key === 'id' && value === 'property-1')
+              ? { account_id: 'account-a' } : null,
           error: null,
         }),
         upsert: async (payload: ContactRow) => {
@@ -153,6 +155,7 @@ describe('Identity Resolution', () => {
     vi.mocked(matchReservation).mockResolvedValue({
       status: 'matched',
       confidence: 0.95,
+      matchedVia: 'telegram_chat',
       reservationId: 'reservation-1',
       propertyId: 'property-1',
       guestId: 'guest-from-reservation',
@@ -162,10 +165,43 @@ describe('Identity Resolution', () => {
       role: 'guest',
       status: 'resolved',
       guestId: 'guest-from-reservation',
+      accountId: 'account-a',
       reservationId: 'reservation-1',
     });
     expect(contactStore.rows).toEqual([
       expect.objectContaining({ id: 'guest-from-reservation', telegram_id: '7777' }),
     ]);
   });
+
+  it('does not create a guest from an unverified reservation candidate', async () => {
+    vi.mocked(matchReservation).mockResolvedValue({
+      status: 'matched', confidence: 1, matchedVia: 'reference',
+      reservationId: 'reservation-1', propertyId: 'property-1', guestId: 'guest-from-reservation',
+    });
+    const identity = await bindIdentity(telegramEnvelope('7778'));
+    expect(identity.status).toBe('unresolved');
+    expect(identity.guestId).toBeUndefined();
+    expect(identity.reservationId).toBeUndefined();
+    expect(contactStore.rows).toHaveLength(0);
+  });
+
+  it('does not onboard a linked chat without a canonical property owner', async () => {
+    vi.mocked(matchReservation).mockResolvedValue({
+      status: 'matched', confidence: 0.95, matchedVia: 'telegram_chat',
+      reservationId: 'reservation-1', propertyId: 'unscoped-property', guestId: 'guest-from-reservation',
+    });
+    const identity = await bindIdentity(telegramEnvelope('7779'));
+    expect(identity.status).toBe('unresolved');
+    expect(identity.guestId).toBeUndefined();
+    expect(contactStore.rows).toHaveLength(0);
+  });
+
+  it('keeps another channel numeric chat identifier separate from Telegram', async () => {
+    await createOrMergeIdentity(telegramEnvelope('7770'), 'known-guest');
+    const identity = await resolveGuestIdentity({
+      channel: 'email', externalUserId: 'other@example.test', chatId: '7770', receivedAt: new Date(),
+    });
+    expect(identity).toBeNull();
+  });
+
 });

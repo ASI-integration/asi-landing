@@ -13,7 +13,10 @@ const tables: Record<string, Row[]> = {
 
 class Query {
   private filters: Array<(row: Row) => boolean> = [];
-  private operation: 'select' | 'insert' | 'update' = 'select';
+  private operation: 'select' | 'insert' | 'update' | 'upsert' = 'select';
+  private upsertRows: Row[] = [];
+  private conflictKeys: string[] = [];
+  private ignoreDuplicates = false;
   private payload: Row = {};
   private limitCount: number | null = null;
   private orderRules: Array<{ column: string; ascending: boolean }> = [];
@@ -23,6 +26,17 @@ class Query {
   select(): this { return this; }
   insert(payload: Row): this { this.operation = 'insert'; this.payload = payload; return this; }
   update(payload: Row): this { this.operation = 'update'; this.payload = payload; return this; }
+  upsert(payload: Row | Row[], options: { onConflict: string; ignoreDuplicates?: boolean }): this {
+    this.operation = 'upsert';
+    this.upsertRows = Array.isArray(payload) ? payload : [payload];
+    this.conflictKeys = options.onConflict.split(',');
+    this.ignoreDuplicates = options.ignoreDuplicates === true;
+    return this;
+  }
+  is(column: string, value: unknown): this {
+    this.filters.push(row => (row[column] ?? null) === value);
+    return this;
+  }
   eq(column: string, value: unknown): this {
     this.filters.push((row) => row[column] === value);
     return this;
@@ -57,6 +71,19 @@ class Query {
   }
 
   private executeMany(): { data: Row[]; error: Row | null } {
+    if (this.operation === 'upsert') {
+      const rows = tables[this.table] ?? (tables[this.table] = []);
+      const result: Row[] = [];
+      for (const payload of this.upsertRows) {
+        const existing = rows.find(row => this.conflictKeys.every(key => row[key] === payload[key]));
+        if (existing) {
+          if (!this.ignoreDuplicates) { Object.assign(existing, payload); result.push({ ...existing }); }
+        } else {
+          const row = { ...payload }; rows.push(row); result.push({ ...row });
+        }
+      }
+      return { data: result, error: null };
+    }
     if (this.operation === 'insert') {
       const rows = tables[this.table] ?? (tables[this.table] = []);
       if (
@@ -69,8 +96,9 @@ class Query {
       ) {
         return { data: [], error: { code: '23505', message: 'duplicate' } };
       }
-      rows.push({ ...this.payload });
-      return { data: [{ ...this.payload }], error: null };
+      const row = this.table === 'booking_ops_records' ? { automation_paused: false, ...this.payload } : { ...this.payload };
+      rows.push(row);
+      return { data: [{ ...row }], error: null };
     }
     if (this.operation === 'update') {
       const rows = this.filteredRows();
@@ -88,8 +116,26 @@ class Query {
 
 const sendMessage = vi.fn();
 
+const executions = new Map<string, string>();
+async function automationRpc(name: string, args: { p_booking: string; p_token: string }) {
+  if (name === 'g0_begin_automation') {
+    const row = tables.booking_ops_records.find(row => row.id === args.p_booking);
+    if (!row || row.automation_paused === true || executions.has(args.p_token)) {
+      return { data: false, error: { message: 'booking_automation_admission_uncertain' } };
+    }
+    executions.set(args.p_token, args.p_booking);
+    return { data: true, error: null };
+  }
+  if (name === 'g0_end_automation') {
+    if (executions.get(args.p_token) !== args.p_booking) return { data: false, error: null };
+    executions.delete(args.p_token);
+    return { data: true, error: null };
+  }
+  throw new Error('unexpected RPC: ' + name);
+}
+
 vi.mock('@/lib/supabase', () => ({
-  supabase: { from: (table: string) => new Query(table) },
+  supabase: { from: (table: string) => new Query(table), rpc: automationRpc },
 }));
 
 vi.mock('@/lib/telegram', () => ({
@@ -98,6 +144,11 @@ vi.mock('@/lib/telegram', () => ({
   sendTelegramMessage: sendMessage,
 }));
 
+vi.mock('../core-loop-initialization', () => ({
+  initializeBookingOpsCoreLoop: vi.fn(async () => ({
+    lifecycleInitialized: true, legalPaymentInitialized: true, physicalReadinessInitialized: true,
+  })),
+}));
 vi.mock('../property-knowledge', () => ({
   lookupPropertyKnowledge: vi.fn(async () => ({ knowledge: null, match: 'none' })),
   lookupPropertyKnowledgeBatch: vi.fn(async (items: Array<{ key: string }>) => new Map(
@@ -114,6 +165,7 @@ function createInput() {
     guestName: 'Тестовый гость',
     guestPhone: '+79990000000',
     guestTelegram: 'tg_900001',
+    accountId: 'account-test',
     propertyId: 'property-test',
     propertyLabel: 'Тестовые апартаменты',
     otaSource: 'manual',
@@ -145,6 +197,8 @@ describe('Booking Ops timeline', () => {
   beforeEach(() => {
     Object.values(tables).forEach((rows) => rows.splice(0));
     sendMessage.mockClear();
+    executions.clear();
+    tables.properties = [{ id: 'property-test', account_id: 'account-test' }];
   });
 
   it('records booking creation and automatic task creation', async () => {

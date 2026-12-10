@@ -132,16 +132,22 @@ describe('Telegram Guest Agent shadow mode focused phrases', () => {
   });
 
   it('does not let shadow mode replace the live decision', async () => {
-    vi.stubEnv('TELEGRAM_GUEST_AGENT_MODE', 'shadow');
-
-    const result = await decideCommunicationAutopilotResponseWithLlmRouter({
-      channel: 'telegram',
+    const input = {
+      channel: 'telegram' as const,
       messageText: 'куда машину приткнуть',
       context,
-      llmRouterProvider: shadowProvider(),
+    };
+    vi.stubEnv('TELEGRAM_GUEST_AGENT_MODE', 'off');
+    const live = await decideCommunicationAutopilotResponseWithLlmRouter({
+      ...input, llmRouterProvider: shadowProvider(),
     });
-
+    vi.stubEnv('TELEGRAM_GUEST_AGENT_MODE', 'shadow');
+    const result = await decideCommunicationAutopilotResponseWithLlmRouter({
+      ...input, llmRouterProvider: shadowProvider(),
+    });
     expect(result.metadata.guestAgentShadow?.agent.intent).toBe('parking');
-    expect(result.metadata.intent).not.toBe(result.metadata.guestAgentShadow?.agent.intent);
+    expect(result.metadata.guestAgentShadow?.final_live_intent).toBe(live.metadata.intent);
+    const { guestAgentShadow, ...metadata } = result.metadata;
+    expect({ ...result, metadata }).toEqual(live);
   });
 });

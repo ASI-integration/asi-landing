@@ -71,3 +71,44 @@ describe('conversation-session-engine', () => {
   });
 });
 
+
+describe('account and stay scoped guest session history',()=>{
+  const identity={role:'guest' as const,entityType:'reservation' as const,status:'resolved' as const,confidence:1,
+    accountId:'owner-A',guestId:'guest-1',propertyId:'property-1',reservationId:'booking-1'};
+  beforeEach(()=>__resetConversationSessionEngineForTests());
+  it('does not import legacy history or cross accounts for identical chat and guest IDs',()=>{
+    const env=makeEnvelope();
+    const old=getOrCreateConversationSession({envelope:env,identity:{...identity,accountId:undefined}});
+    appendSessionMessage({key:old.key,session:old.session,direction:'inbound',content:'legacy-private'});
+    const a=getOrCreateConversationSession({envelope:env,identity});
+    expect(a.session.memory.lastMessages).toEqual([]);
+    appendSessionMessage({key:a.key,session:a.session,direction:'inbound',content:'owner-A-private'});
+    const b=getOrCreateConversationSession({envelope:env,identity:{...identity,accountId:'owner-B'}});
+    expect(b.key).not.toBe(a.key);expect(b.session.memory.lastMessages).toEqual([]);
+    expect(getOrCreateConversationSession({envelope:env,identity}).session.memory.lastMessages[0].content).toBe('owner-A-private');
+    expect(a.session.propertyId).toBe(identity.propertyId);expect(a.session.reservationId).toBe(identity.reservationId);
+  });
+  it('isolates another stay, property and guest-only binding from current booking',()=>{
+    const env=makeEnvelope();
+    const a=getOrCreateConversationSession({envelope:env,identity});
+    appendSessionMessage({key:a.key,session:a.session,direction:'inbound',content:'booking-private'});
+    for(const i of [{...identity,reservationId:'booking-2'},{...identity,propertyId:'property-2'},
+      {...identity,propertyId:undefined,reservationId:undefined}]){
+      const b=getOrCreateConversationSession({envelope:env,identity:i});
+      expect(b.key).not.toBe(a.key);expect(b.session.memory.lastMessages).toEqual([]);
+    }
+  });
+  it('rejects attempts to persist a scoped session under another tenant or legacy key',()=>{
+    const env=makeEnvelope(),a=getOrCreateConversationSession({envelope:env,identity});
+    const b=getOrCreateConversationSession({envelope:env,identity:{...identity,accountId:'owner-B'}});
+    for(const key of [b.key,'telegram:guest-1']){
+      expect(()=>appendSessionMessage({key,session:a.session,direction:'inbound',content:'private'})).toThrow('conversation_session_scope_mismatch');
+    }
+    expect(getOrCreateConversationSession({envelope:env,identity:{...identity,accountId:'owner-B'}}).session.memory.lastMessages).toEqual([]);
+  });
+  it('does not trust inbound metadata for selecting a scoped memory key',()=>{
+    const env=makeEnvelope(),a=getOrCreateConversationSession({envelope:env,identity});
+    const b=getOrCreateConversationSession({envelope:{...env,metadata:{accountId:'owner-A',guestId:'guest-1',scopedMemoryKey:a.key}}});
+    expect(b.key).not.toBe(a.key);expect(b.session.scopedMemoryKey).toBeUndefined();
+  });
+});

@@ -4,33 +4,88 @@ import {
   BrandCard,
   BrandEyebrow,
   BrandHeadline,
+  BrandPrimaryCta,
   BrandSection,
   BrandShiro,
 } from '@/components/brand';
-import { ConnectCta, RU_CONNECT_HREF } from '@/components/ru/ConnectCta';
+import { ConnectCta, RU_CONNECT_HREF, RU_SPECIAL_OFFER_HREF } from '@/components/ru/ConnectCta';
+import { RuCommercialTimeline } from '@/components/ru/RuCommercialTimeline';
 import { RuComplianceFooter } from '@/components/ru/RuComplianceFooter';
 import { RuPublicNavHeader } from '@/components/ru/RuPublicNavHeader';
+import { RuAutomationStoryPreview } from '@/components/ru/RuAutomationStory';
+import { RuCommunicationDemo } from '@/components/ru/RuCommunicationDemo';
 
 export const metadata = RU_HOME_METADATA;
 
+const LOCATION_CHECK_HREF = '/ru/location-analysis?mode=residential#location-check';
+const LOCATION_SAMPLE_HREF = '/ru/location-report/sample';
+
 const HOME_NAV_LINKS = [
   { href: '/ru#capabilities', label: 'Что делает ASI' },
-  { href: '/ru#how-it-works', label: 'Как подключить' },
-  { href: '/ru#special-offer', label: 'Условия' },
+  { href: '/ru#how-it-works', label: 'Как это работает' },
+  { href: '/ru#location-precheck', label: 'Анализ локации' },
+  { href: `/ru${RU_SPECIAL_OFFER_HREF}`, label: 'Условия' },
 ] as const;
 
-const CAPABILITY_GROUPS = [
+const PLATFORM_PRIORITIES = [
   {
-    title: 'Ответы гостям',
-    body: 'ASI сама отвечает на частые вопросы гостей, опираясь на правила вашего объекта. А если ситуация нестандартная и нужно принять решение — система сразу передаёт диалог вам.',
+    title: 'Анализ локации',
+    badge: 'Работает сейчас',
+    badgeTone: 'working' as const,
+    body: 'Оцените адрес до вложений: спрос, окружение, конкуренты и риски. Удобно начинающим предпринимателям и действующим арендодателям.',
+    href: LOCATION_CHECK_HREF,
+    cta: 'Проверить локацию',
   },
   {
-    title: 'Готовность перед заездом',
-    body: 'Перед отправкой инструкций ASI учитывает статус уборки и отметки в чек-листе готовности документов и депозита. Пока нужные условия не подтверждены, инструкции для заезда не открываются.',
+    title: 'Коммуникации с гостями',
+    badge: 'Пилот',
+    badgeTone: 'working' as const,
+    body: 'ASI отвечает на типовые вопросы по данным объекта и передаёт человеку ситуации, где нужно решение. Это не отдельный чат-бот, а часть единой системы ведения объекта.',
+    href: RU_CONNECT_HREF,
+    cta: 'Подключить объект',
   },
   {
-    title: 'Рекомендация цены',
-    body: 'Предлагает рекомендованную цену с учётом сезона, срока до заезда, конкурентных предложений и данных о локации. Цена остаётся рекомендацией и не публикуется на площадках автоматически.',
+    title: 'Управление бронированиями',
+    badge: 'Тестируем · расширяем',
+    badgeTone: 'pilot' as const,
+    body: 'Координация календаря и статусов бронирований в связке с менеджером каналов — Bnovo, RealtyCalendar и другими сервисами. Полная автоматизация цены на площадках — в следующих релизах.',
+    href: '/ru/capabilities#roadmap',
+    cta: 'Дорожная карта',
+  },
+] as const;
+
+const ONE_DAY_WITH_ASI = [
+  {
+    time: 'Утро',
+    title: 'Новая бронь и контекст объекта',
+    status: 'Работает',
+    body: 'Система подтягивает данные объекта и готовит сценарии общения. Вы видите статус в личном кабинете.',
+    surface: 'Личный кабинет · подключение объекта',
+    surfaceHref: RU_CONNECT_HREF,
+  },
+  {
+    time: 'День',
+    title: 'Типовые вопросы гостей',
+    status: 'Работает',
+    body: 'Wi-Fi, парковка, заезд и правила — ASI отвечает по памятке. Нестандартные просьбы уходят человеку.',
+    surface: 'Пилот коммуникаций',
+    surfaceHref: '/ru/how-it-works#what-asi-does',
+  },
+  {
+    time: 'Перед заездом',
+    title: 'Проверка локации и доходности',
+    status: 'Работает',
+    body: 'Сравните потенциал адреса до покупки или перед масштабированием — отдельный публичный модуль ASI.',
+    surface: 'Экран анализа локации',
+    surfaceHref: LOCATION_CHECK_HREF,
+  },
+  {
+    time: 'Вечер',
+    title: 'Рекомендации по цене и каналам',
+    status: 'Следующие релизы',
+    body: 'Подсказки по цене и синхронизация объявлений — направления продукта, не обещаем как готовую часть пилота.',
+    surface: 'Фрагмент дорожной карты',
+    surfaceHref: '/ru/capabilities#roadmap',
   },
 ] as const;
 
@@ -64,6 +119,39 @@ const EXAMPLES = [
   },
 ] as const;
 
+function OneDayStatusBadge({ status }: { status: string }) {
+  const tone =
+    status === 'Работает'
+      ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
+      : status === 'Следующие релизы'
+        ? 'bg-asi-ivory text-asi-navy/70 border-asi-border'
+        : 'bg-amber-50 text-amber-950 border-amber-200';
+  return (
+    <span
+      className={`inline-block rounded-full border px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide ${tone}`}
+    >
+      {status}
+    </span>
+  );
+}
+
+function PriorityBadge({
+  label,
+  tone,
+}: {
+  label: string;
+  tone: 'working' | 'pilot';
+}) {
+  const classes =
+    tone === 'working'
+      ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
+      : 'bg-amber-50 text-amber-950 border-amber-200';
+  return (
+    <span className={`inline-block rounded-full border px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide ${classes}`}>
+      {label}
+    </span>
+  );
+}
 
 export default function HomeRu() {
   return (
@@ -74,7 +162,7 @@ export default function HomeRu() {
         showContacts={false}
         showLogin={false}
         mainLinks={HOME_NAV_LINKS}
-        primaryCta={{ href: RU_CONNECT_HREF, label: 'Войти / подключить' }}
+        primaryCta={{ href: RU_CONNECT_HREF, label: 'Подключиться' }}
       />
 
       <main>
@@ -84,24 +172,31 @@ export default function HomeRu() {
             <p className="text-sm font-semibold text-asi-gold-text">Один из продуктов ASI Global</p>
             <div className="mt-5 flex items-start justify-between gap-6">
               <BrandHeadline as="h1" className="text-[2.25rem] sm:text-5xl lg:text-[3.75rem] max-w-4xl !leading-[1.08]">
-                ASI сама ведёт рутину ваших объектов. От и до.
+                ASI сама ведёт рутину по вашим объектам. От и до.
               </BrandHeadline>
               <div className="hidden sm:block shrink-0 pt-2"><BrandShiro size={80} /></div>
             </div>
             <p className="mt-6 max-w-3xl text-base sm:text-xl text-asi-navy/75 leading-relaxed">
-              Сейчас управление объектами — это постоянное переключение: брони в одном месте, чаты с гостями в другом, задачи горничным в третьем.
+              Брони в одной вкладке, чаты с гостями в другой, задачи горничным в третьей — обычно управление объектами превращается в бесконечную переписку и контроль мелочей.
             </p>
             <p className="mt-4 max-w-3xl text-base sm:text-xl text-asi-navy/75 leading-relaxed">
-              <strong>ASI связывает эти процессы и ведет их сама:</strong> ответит гостю, проверит готовность объекта к заезду и согласует детали с площадками.
+              <strong>ASI объединяет эти процессы и ведёт их сама:</strong> отвечает гостям, проверяет готовность объекта к заезду и синхронизирует данные с площадками.
             </p>
             <p className="mt-4 text-lg sm:text-xl font-semibold">
-              Рутинную работу делает система. За человеком — только ключевые решения.
+              Рутину делает система. Вы принимаете только ключевые решения.
             </p>
+            <p className="mt-4 max-w-3xl text-base text-asi-navy/65 leading-relaxed">
+              Это целевая схема работы ASI Global, а не обещание, что все функции уже доступны. Сейчас — анализ локации и пилот коммуникаций; проверка готовности и синхронизация с площадками развиваются по мере проверки и подключения интеграций.
+            </p>
+            <div className="mt-5">
+              <Link href="/ru/how-it-works#automation-history" className="inline-flex text-base font-semibold text-asi-navy underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-asi-gold">Как это работает →</Link>
+            </div>
             <div className="mt-7 sm:mt-9">
-              <ConnectCta href={RU_CONNECT_HREF} />
+              <ConnectCta href={RU_CONNECT_HREF} title="ПОДКЛЮЧИТЬСЯ" description="Регистрация или вход, затем настройка объекта." />
             </div>
             <p className="mt-3 max-w-4xl text-[16px] sm:text-[18px] font-medium tracking-[-0.01em] text-asi-navy/80 leading-relaxed">
-              Сейчас — пилот: настраиваем доступные функции под ваш объект. Подключение и настройка — 0 ₽.
+              Без оплаты на старте. Сейчас — пилот: настраиваем доступные функции под ваш объект. Подключение и
+              настройка — 0 ₽.
             </p>
           </div>
         </section>
@@ -131,6 +226,46 @@ export default function HomeRu() {
           </div>
         </BrandSection>
 
+        {/* 2b. Анализ локации */}
+        <BrandSection variant="paper" id="location-precheck" className="scroll-mt-24 !py-12 sm:!py-16">
+          <BrandEyebrow>До вложений</BrandEyebrow>
+          <BrandHeadline className="text-3xl sm:text-5xl max-w-4xl !leading-tight">
+            Анализ локации до вложения денег
+          </BrandHeadline>
+          <p className="mt-6 max-w-3xl text-base sm:text-lg text-asi-navy/70 leading-relaxed">
+            Инструмент предварительной оценки объекта для начинающих и действующих предпринимателей. Проверьте
+            адрес на публичной странице — без дублирования аналитического модуля в других разделах сайта.
+          </p>
+          <div className="mt-10 grid gap-8 lg:grid-cols-[1.1fr,0.9fr]">
+            <div>
+              <BrandPrimaryCta href={LOCATION_CHECK_HREF}>Проверить локацию</BrandPrimaryCta>
+              <p className="mt-4 text-sm text-asi-navy/60 leading-relaxed max-w-xl">
+                Используется тот же модуль, что и на{' '}
+                <Link href="/ru/location-analysis" className="underline underline-offset-2">
+                  /ru/location-analysis
+                </Link>
+                . Подробный платный отчёт — в личном кабинете после входа.
+              </p>
+            </div>
+            <aside className="border border-asi-border bg-asi-ivory p-6 sm:p-7">
+              <p className="text-[10px] font-sans font-semibold uppercase tracking-[0.18em] text-asi-gold-text">
+                Пример экрана отчёта
+              </p>
+              <p className="mt-3 font-serif text-xl text-asi-navy leading-snug">
+                Посмотрите демонстрационный формат полного отчёта по локации.
+              </p>
+              <Link
+                href={LOCATION_SAMPLE_HREF}
+                className="mt-5 inline-flex text-sm font-semibold text-asi-navy underline underline-offset-2"
+              >
+                Открыть пример отчёта →
+              </Link>
+            </aside>
+          </div>
+        </BrandSection>
+
+        <RuAutomationStoryPreview />
+
         {/* 3. Первая CTA-плашка */}
         <section id="quick-connect-1" className="bg-asi-ivory px-5 sm:px-8 pb-12 sm:pb-14">
           <div className="max-w-6xl mx-auto">
@@ -157,6 +292,35 @@ export default function HomeRu() {
               </li>
             ))}
           </ol>
+
+          <div id="one-day-with-asi" className="mt-16 sm:mt-20 border-t border-asi-border pt-12 sm:pt-14">
+            <BrandEyebrow>Демонстрация</BrandEyebrow>
+            <BrandHeadline className="text-3xl sm:text-4xl max-w-3xl !leading-tight">
+              Один день с ASI
+            </BrandHeadline>
+            <p className="mt-5 max-w-2xl text-base text-asi-navy/65 leading-relaxed">
+              Описательная схема рабочего дня: что уже работает на объекте, что в тестовом режиме и что
+              запланировано в следующих релизах. Ссылки ведут на реальные экраны продукта.
+            </p>
+            <ol className="mt-10 space-y-0 border border-asi-border divide-y divide-asi-border">
+              {ONE_DAY_WITH_ASI.map((step) => (
+                <li key={step.title} className="grid gap-4 bg-asi-paper p-6 sm:p-7 sm:grid-cols-[8rem,1fr,11rem] sm:items-start">
+                  <p className="text-sm font-semibold uppercase tracking-[0.14em] text-asi-gold-text">{step.time}</p>
+                  <div>
+                    <OneDayStatusBadge status={step.status} />
+                    <h3 className="mt-2 font-serif text-xl text-asi-navy leading-snug">{step.title}</h3>
+                    <p className="mt-2 text-sm text-asi-navy/70 leading-relaxed">{step.body}</p>
+                  </div>
+                  <Link
+                    href={step.surfaceHref}
+                    className="text-sm font-semibold text-asi-navy underline underline-offset-2 decoration-asi-border hover:decoration-asi-navy"
+                  >
+                    {step.surface} →
+                  </Link>
+                </li>
+              ))}
+            </ol>
+          </div>
         </BrandSection>
 
         {/* 5. Вторая CTA-плашка */}
@@ -190,16 +354,25 @@ export default function HomeRu() {
         <BrandSection variant="paper" id="capabilities" className="scroll-mt-24 !py-12 sm:!py-16">
           <BrandEyebrow>Что ASI делает сегодня</BrandEyebrow>
           <BrandHeadline className="text-3xl sm:text-5xl max-w-4xl !leading-tight">
-            Что умеет пилотная версия ASI
+            Три приоритетных направления
           </BrandHeadline>
           <p className="mt-6 max-w-3xl text-base sm:text-lg text-asi-navy/70 leading-relaxed">
-            Система сама ведёт повторяемую работу объекта. Вы подключаетесь только там, где нужно нестандартное решение.
+            Сначала — оценка локации и коммуникации с гостями. Управление бронированиями развивается в связке с вашим
+            менеджером каналов. Система сама ведёт повторяемую работу объекта. Вы подключаетесь только там, где нужно
+            нестандартное решение.
           </p>
           <div className="mt-10 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-            {CAPABILITY_GROUPS.map((group) => (
-              <BrandCard key={group.title} className="p-7 sm:p-8">
-                <h3 className="font-serif text-2xl text-asi-navy leading-snug">{group.title}</h3>
-                <p className="mt-3 text-base text-asi-navy/70 leading-relaxed">{group.body}</p>
+            {PLATFORM_PRIORITIES.map((group) => (
+              <BrandCard key={group.title} className="p-7 sm:p-8 flex flex-col">
+                <PriorityBadge label={group.badge} tone={group.badgeTone} />
+                <h3 className="mt-4 font-serif text-2xl text-asi-navy leading-snug">{group.title}</h3>
+                <p className="mt-3 flex-1 text-base text-asi-navy/70 leading-relaxed">{group.body}</p>
+                <Link
+                  href={group.href}
+                  className="mt-5 text-sm font-semibold text-asi-navy underline underline-offset-2"
+                >
+                  {group.cta} →
+                </Link>
               </BrandCard>
             ))}
           </div>
@@ -242,6 +415,7 @@ export default function HomeRu() {
                 </div>
               ))}
             </div>
+            <RuCommunicationDemo voiceEnabled={process.env.COMM_PUBLIC_VOICE_DEMO_ENABLED==='1'} />
           </div>
         </BrandSection>
 
@@ -252,8 +426,13 @@ export default function HomeRu() {
             Условия для сообщества Ярослава Стригунова
           </BrandHeadline>
           <p className="mt-6 max-w-3xl text-base sm:text-lg text-asi-navy/70 leading-relaxed">
-            Сначала подключаем и настраиваем объект, затем даём 14 дней полноценного теста. Оплата начинается только если вы решаете продолжить.
+            Сначала бесплатно подключаем и настраиваем объект. Затем даём 14 дней полноценного теста.
+            У каждого объекта своя дата старта пробного периода — после подтверждения полной готовности. Оплата только
+            при добровольном продолжении, без автоматических списаний.
           </p>
+          <div className="mt-8">
+            <RuCommercialTimeline compact />
+          </div>
           <div className="mt-10 grid gap-px border border-asi-border bg-asi-border sm:grid-cols-2 lg:grid-cols-4">
             <div className="bg-asi-paper p-6">
               <p className="text-xs font-semibold uppercase tracking-[0.16em] text-asi-gold-text">Настройка</p>
@@ -267,16 +446,22 @@ export default function HomeRu() {
             </div>
             <div className="bg-asi-paper p-6">
               <p className="text-xs font-semibold uppercase tracking-[0.16em] text-asi-gold-text">После пилота</p>
-              <p className="mt-3 font-serif text-3xl text-asi-navy">1 000 ₽/объект</p>
-              <p className="mt-3 text-sm leading-relaxed text-asi-navy/65">Только если вы решаете продолжить работу с ASI.</p>
+              <p className="mt-3 font-serif text-3xl text-asi-navy">1 000 ₽/мес</p>
+              <p className="mt-3 text-sm leading-relaxed text-asi-navy/65">
+                За каждый подключённый объект — только при добровольном продолжении.
+              </p>
             </div>
             <div className="bg-asi-paper p-6">
               <p className="text-xs font-semibold uppercase tracking-[0.16em] text-asi-gold-text">Фиксация цены</p>
               <p className="mt-3 font-serif text-3xl text-asi-navy">12 месяцев</p>
-              <p className="mt-3 text-sm leading-relaxed text-asi-navy/65">Цена 1 000 ₽ за объект фиксируется на 12 месяцев.</p>
+              <p className="mt-3 text-sm leading-relaxed text-asi-navy/65">
+                Цена 1 000 ₽ за объект фиксируется на 12 месяцев. Свой старт пробного периода у каждого объекта.
+              </p>
             </div>
           </div>
-          <p className="mt-5 text-sm text-asi-navy/60">Никакого автоматического перехода на оплату.</p>
+          <p className="mt-5 text-sm text-asi-navy/60">
+            Никакого автоматического перехода на оплату. Без автоматических списаний.
+          </p>
         </BrandSection>
 
         {/* 9. Финальный CTA */}

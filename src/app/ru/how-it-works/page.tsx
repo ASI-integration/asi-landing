@@ -13,15 +13,52 @@ import { RU_CONNECT_HREF } from '@/components/ru/ConnectCta';
 import { RuBottomQuickLinks } from '@/components/ru/RuBottomQuickLinks';
 import { RuComplianceFooter } from '@/components/ru/RuComplianceFooter';
 import { RuPublicNavHeader } from '@/components/ru/RuPublicNavHeader';
+import { RuAutomationHistory, RuAutomationPrinciples, RuAutomationPhilosophy } from '@/components/ru/RuAutomationStory';
 
 export const metadata: Metadata = {
   title: 'Как работает ASI',
   description:
-    'ASI берёт на себя повторяющиеся вопросы гостей по данным объекта. Бесплатное подключение и 14 дней полноценной работы после готовности. Продолжение — только по вашему решению.',
+    'ASI Global: от автоматизации отдельных действий к согласованным рабочим циклам. Анализ локации, пилот коммуникаций и развитие управления объектами.',
 };
 
 const HOME_HREF = '/ru';
-const PRIMARY_CTA_LABEL = 'Подключить объект бесплатно';
+const PRIMARY_CTA_LABEL = 'Подключиться';
+const LOCATION_CHECK_HREF = '/ru/location-analysis?mode=residential#location-check';
+
+const ONE_DAY_WITH_ASI = [
+  {
+    time: '08:30',
+    title: 'Бронирование и данные объекта',
+    status: 'Работает',
+    detail: 'ASI опирается на правила, инструкции и статусы, которые вы передаёте при подключении.',
+    href: RU_CONNECT_HREF,
+    surface: 'Экран подключения',
+  },
+  {
+    time: '12:00',
+    title: 'Ответы гостям',
+    status: 'Работает',
+    detail: 'Типовые вопросы закрываются по памятке. Нестандартные ситуации передаются человеку.',
+    href: '#what-asi-does',
+    surface: 'Логика пилота коммуникаций',
+  },
+  {
+    time: '15:00',
+    title: 'Оценка локации нового адреса',
+    status: 'Работает',
+    detail: 'Публичный модуль анализа локации — до вложений и до подключения к пилоту.',
+    href: LOCATION_CHECK_HREF,
+    surface: 'Анализ локации',
+  },
+  {
+    time: '19:00',
+    title: 'Цены и каналы',
+    status: 'Следующие релизы',
+    detail: 'Рекомендации по цене и управление объявлениями — направления продукта вне текущего пилота.',
+    href: '#roadmap',
+    surface: 'Дорожная карта',
+  },
+] as const;
 
 const EXAMPLE_QUESTIONS = [
   '«Как подключиться к Wi-Fi?»',
@@ -99,21 +136,22 @@ export default function RuHowItWorksPage() {
                 Как работает ASI
               </p>
               <BrandHeadline as="h1" className="mt-8 text-4xl sm:text-5xl lg:text-[3.25rem]">
-                Управлять посуточными квартирами — не значит весь день сидеть в чатах
+                Вы развиваете бизнес. ASI берёт рутину на себя.
               </BrandHeadline>
               <BrandGoldRule className="mt-6 mb-6" />
               <p className="text-lg text-asi-navy/70 max-w-xl leading-relaxed">
-                ASI автоматизирует типовую рутину вокруг каждого объекта: берёт на себя однотипные
-                вопросы гостей, опирается на данные конкретного объекта и заданные сценарии и
-                оставляет человеку ситуации, где действительно нужно решение.
+                ASI Global — система, которая создаётся, чтобы закрывать весь рабочий цикл целиком. Она связывает сервисы, выполняет согласованные задачи и следит за результатом. Вы задаёте правила и занимаетесь бизнесом.
+              </p>
+              <p className="mt-4 text-base text-asi-navy/70 leading-relaxed max-w-xl">
+                Управлять посуточными квартирами — не значит весь день сидеть в чатах. Начинаем с анализа локации и пилота коммуникаций, остальные части рабочего цикла подключаем поэтапно.
               </p>
               <p className="mt-4 text-sm font-sans text-asi-navy/60 tracking-wide leading-relaxed max-w-xl">
                 Бесплатное подключение и настройка · 14 дней пилота отсчитываются только после полной
                 готовности · продолжение только по вашему решению
               </p>
               <div className="mt-9 flex flex-wrap gap-4">
-                <BrandPrimaryCta href={RU_CONNECT_HREF}>{PRIMARY_CTA_LABEL}</BrandPrimaryCta>
-                <BrandSecondaryCta href="#market-problem">Почему это важно</BrandSecondaryCta>
+                <BrandPrimaryCta href={RU_CONNECT_HREF}>Начать подключение</BrandPrimaryCta>
+                <BrandSecondaryCta href="#automation-history">Как это работает</BrandSecondaryCta>
               </div>
             </div>
 
@@ -137,6 +175,9 @@ export default function RuHowItWorksPage() {
             </div>
           </div>
         </section>
+
+        <RuAutomationHistory />
+        <RuAutomationPrinciples />
 
         {/* ── 2. Market problem ── */}
         <BrandSection variant="navy" id="market-problem">
@@ -209,6 +250,29 @@ export default function RuHowItWorksPage() {
               вообще требуют ручного контроля сотрудника.
             </p>
           </div>
+        </BrandSection>
+
+        {/* ── 4b. One day narrative ── */}
+        <BrandSection variant="ivory" id="one-day-with-asi">
+          <BrandEyebrow>Один день</BrandEyebrow>
+          <BrandHeadline className="text-3xl sm:text-5xl max-w-3xl">Один день с ASI</BrandHeadline>
+          <p className="mt-5 max-w-2xl text-asi-navy/70 leading-relaxed">
+            Схема рабочего дня на объекте: что уже работает, что доступно как публичный модуль и что относится к
+            следующим релизам. Это не CRM и не чат-бот — ASI ведёт единый процесс работы объекта.
+          </p>
+          <ol className="mt-10 space-y-0 border border-asi-border divide-y divide-asi-border max-w-3xl">
+            {ONE_DAY_WITH_ASI.map((step) => (
+              <li key={step.title} className="bg-asi-paper p-6 sm:p-7">
+                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-asi-gold-text">{step.time}</p>
+                <p className="mt-2 text-[11px] font-semibold uppercase tracking-wide text-asi-navy/55">{step.status}</p>
+                <h3 className="mt-2 font-serif text-xl text-asi-navy">{step.title}</h3>
+                <p className="mt-2 text-sm text-asi-navy/70 leading-relaxed">{step.detail}</p>
+                <div className="mt-4">
+                  <BrandSecondaryCta href={step.href}>{step.surface}</BrandSecondaryCta>
+                </div>
+              </li>
+            ))}
+          </ol>
         </BrandSection>
 
         {/* ── 5. Free setup ── */}
@@ -295,6 +359,8 @@ export default function RuHowItWorksPage() {
             Никакого автоматического перехода на оплату после пилота.
           </p>
         </BrandSection>
+
+        <RuAutomationPhilosophy />
 
         {/* ── 9. Final CTA ── */}
         <BrandSection variant="ivory">

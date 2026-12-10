@@ -18,6 +18,7 @@
  */
 
 import { NextResponse } from 'next/server';
+import { verifiedVkGuestScope } from '@/lib/communication/webhook-guest-scope';
 import { processMessage } from '@/lib/communication/orchestrator';
 import { VkCallbackPayload, VkAdapter, verifyVkWebhookSecret } from '@/lib/communication/channels/vk';
 
@@ -34,7 +35,8 @@ export async function POST(req: Request): Promise<Response> {
   }
 
   // VK includes the configured shared secret on callbacks, including confirmation.
-  if (!verifyVkWebhookSecret(payload)) {
+  if (!payload || !verifyVkWebhookSecret(payload) || !/^[1-9]\d*$/.test(process.env.VK_GROUP_ID ?? '')
+      || String(payload.group_id) !== process.env.VK_GROUP_ID) {
     console.warn('[vk:webhook] secret mismatch');
     return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   }
@@ -61,8 +63,12 @@ export async function POST(req: Request): Promise<Response> {
   }
 
   try {
+    const scope = verifiedVkGuestScope(payload);
+    if (!scope) return new Response('ok', { status: 200 });
     const envelope = await adapter.normalizeInbound(payload);
-    const result   = await processMessage(envelope);
+    if (envelope.externalUserId !== scope.authenticatedExternalRef
+        || envelope.chatId !== scope.authenticatedExternalRef) return new Response('ok', {status:200});
+    const result = await processMessage(envelope, scope);
 
     if (process.env.COMM_PIPELINE_DEBUG === '1') {
       console.log('[vk:webhook] processed', {

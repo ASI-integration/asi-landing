@@ -58,7 +58,7 @@ import {
 } from './conversation-session-store';
 import {
   recordGuestOperationalEvent,
-  resolveGuestMemoryAccountId,
+  resolveReviewGuestMemoryScope,
   type GuestMemoryEventType,
 } from './guest-long-term-memory';
 
@@ -353,13 +353,9 @@ export async function resolveOperatorHandoffWithReply(input: {
     chatId: Number.isFinite(chatId) ? chatId : undefined,
   });
   const closed = getEscalationReview(review.reviewId) ?? review;
-  const guestId = String(review.source?.guest_id ?? '').trim();
-  if (guestId && !sent.duplicatePrevented) {
-    const accountId = await resolveGuestMemoryAccountId({
-      accountId: review.accountId,
-      propertyId: review.propertyId,
-      reservationId: review.reservationId,
-    });
+  const memoryScope = sent.duplicatePrevented ? null : await resolveReviewGuestMemoryScope(review);
+  if (memoryScope) {
+    const { accountId, guestId } = memoryScope;
     const reason = String(review.escalationReason ?? '').toLowerCase();
     const eventType: GuestMemoryEventType = reason.includes('maintenance')
       ? 'maintenance_resolution'
@@ -370,7 +366,7 @@ export async function resolveOperatorHandoffWithReply(input: {
           : reason.includes('late_checkout')
             ? 'late_checkout_history'
             : 'operator_confirmed_resolution';
-    if (review.accountId && accountId === review.accountId) await recordGuestOperationalEvent({
+    await recordGuestOperationalEvent({
       accountId,
       guestId,
       type: eventType,

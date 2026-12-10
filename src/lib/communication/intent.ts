@@ -20,7 +20,7 @@ Output ONLY a JSON object in this exact format:
 Provide no other text or markdown.
 `;
 
-export async function detectIntent(text: string): Promise<IntentResult> {
+export async function detectIntent(text: string, options?: { deterministicOnly?: boolean }): Promise<IntentResult> {
   if (!text.trim()) {
     return { intent: IntentCategory.Unknown, confidence: 1.0 };
   }
@@ -33,7 +33,7 @@ export async function detectIntent(text: string): Promise<IntentResult> {
       (process.env.LLM_FALLBACK_API_KEY ?? '').trim(),
   );
 
-  if (!llmKeyPresent) {
+  if (options?.deterministicOnly === true || !llmKeyPresent) {
     const n = text.toLowerCase();
 
     // Access / check-in

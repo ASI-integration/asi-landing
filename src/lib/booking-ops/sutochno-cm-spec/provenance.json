@@ -1,0 +1,23 @@
+{
+  "title": "Sutochno.ru public Channel Manager and iCal occupancy contract",
+  "openapi": "3.0.3",
+  "specVersion": "2026-12-04.1",
+  "originalFilename": "official-public-contract.json",
+  "officialCatalog": "https://sutochno.ru/help/arendodateli/bronirovanie/channel-manager",
+  "officialPages": [
+    "https://sutochno.ru/help/arendodateli/bronirovanie/channel-manager",
+    "https://sutochno.ru/help/arendodateli/bronirovanie/synchro",
+    "https://sutochno.ru/help/arendodateli/bronirovanie/calendar"
+  ],
+  "mirrorOrigin": "https://sutochno.ru/help/arendodateli/bronirovanie/channel-manager",
+  "obtainedAt": "2026-12-04",
+  "sha256": "1f4645edb122d0e8594bccd2166fa475cc5f5bcf5b9960641f6a9c4a8f5790eb",
+  "pageSha256": {
+    "channel-manager.md": "3063bf0a6f9525a8df9f90b8d8d59bde10f5d1bb7e7d73a45a2a61ecdf4e93d8",
+    "synchro.md": "2ee9b54a30a8c1e775a9dccb7da96aa62b314210cebbd0e90ae190d83472c1f7",
+    "calendar.md": "aa1bac0c2eaacb48f954a62d1af43f527b78ec87244e2e16fd86c5b26da6d16f"
+  },
+  "officialPrimaryAvailable": true,
+  "officialPrimaryProbe": "GET https://sutochno.ru/help/arendodateli/bronirovanie/channel-manager, synchro and calendar returned public help pages on 2026-12-04. No Channel Manager OpenAPI, XML schema or partner HTTP contract is published. No request was sent to a live Sutochno booking API.",
+  "credibilityLimitation": "Pinned file is ASI's JSON Schema/OpenAPI encoding of public help pages plus RFC 5545 DATE occupancy. It is not a vendor Channel Manager API spec. Prices, min stay, room count and booking details are named as CM capabilities on the help page, but their wire format is unpublished. Those methods stay blocked until Sutochno provides an official partner contract and adds ASI to the Channel Manager whitelist."
+}

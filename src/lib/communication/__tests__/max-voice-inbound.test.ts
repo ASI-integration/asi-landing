@@ -21,7 +21,9 @@ import { processMaxVoiceUpdate } from '../max-voice-inbound';
 
 describe('MAX inbound voice', () => {
   beforeEach(() => {
+    process.env.ASI_MAX_ACCOUNT_ID='10000000-0000-4000-8000-000000000001';
     vi.unstubAllGlobals();
+    vi.stubEnv('ASI_SYNTHETIC_NO_SEND','');
     resetIdempotency();
     mockProcessMessage.mockReset();
     mockProcessMessage.mockResolvedValue({ outcome: 'replied', category: 'issue', escalation: null });
@@ -38,6 +40,7 @@ describe('MAX inbound voice', () => {
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     vi.unstubAllGlobals();
     delete process.env.MAX_BOT_TOKEN;
     delete process.env.MAX_VOICE_MAX_BYTES;
@@ -50,8 +53,8 @@ describe('MAX inbound voice', () => {
       update_id: 'event-voice-1',
       timestamp: 1787160000000,
       message: {
-        sender: { user_id: 'max-user-1' },
-        recipient: { chat_id: '99001' },
+        sender: { user_id: '112233', is_bot:false },
+        recipient: { chat_id: '99001', chat_type:'dialog' as const },
         timestamp: 1787160000000,
         body: {
           mid: 'max-mid-voice-1',
@@ -76,7 +79,7 @@ describe('MAX inbound voice', () => {
     );
     vi.stubGlobal('fetch', fetchMock);
 
-    const result = await processMaxVoiceUpdate(payload());
+    const result = await processMaxVoiceUpdate(payload(), {accountId:'10000000-0000-4000-8000-000000000001',authenticatedExternalRef:'112233'});
 
     expect(result).toEqual(
       expect.objectContaining({
@@ -93,10 +96,11 @@ describe('MAX inbound voice', () => {
       }),
     );
     expect(mockProcessMessage).toHaveBeenCalledTimes(1);
+    expect(mockProcessMessage.mock.calls[0][1]).toEqual({accountId:'10000000-0000-4000-8000-000000000001',authenticatedExternalRef:'112233'});
     expect(mockProcessMessage.mock.calls[0][0]).toEqual(
       expect.objectContaining({
         channel: 'max',
-        externalUserId: 'max-user-1',
+        externalUserId: '112233',
         chatId: '99001',
         messageText: 'Во сколько заезд?',
         metadata: expect.objectContaining({
@@ -121,8 +125,8 @@ describe('MAX inbound voice', () => {
     );
     vi.stubGlobal('fetch', fetchMock);
 
-    const first = await processMaxVoiceUpdate(payload('https://vu.okcdn.ru/audio/voice-1.mp3'));
-    const second = await processMaxVoiceUpdate(payload('https://vu.okcdn.ru/audio/voice-1.mp3'));
+    const first = await processMaxVoiceUpdate(payload('https://vu.okcdn.ru/audio/voice-1.mp3'), {accountId:'10000000-0000-4000-8000-000000000001',authenticatedExternalRef:'112233'});
+    const second = await processMaxVoiceUpdate(payload('https://vu.okcdn.ru/audio/voice-1.mp3'), {accountId:'10000000-0000-4000-8000-000000000001',authenticatedExternalRef:'112233'});
 
     expect(first.outcome).toBe('voice_transcript_processed');
     expect(second.outcome).toBe('duplicate');
@@ -132,10 +136,10 @@ describe('MAX inbound voice', () => {
   });
 
   it('does not fetch an untrusted media URL', async () => {
-    const fetchMock = vi.fn();
+    const fetchMock = vi.fn(async (_url: string) => new Response('{}', { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);
 
-    const result = await processMaxVoiceUpdate(payload('https://evil.example/audio.mp3'));
+    const result = await processMaxVoiceUpdate(payload('https://evil.example/audio.mp3'), {accountId:'10000000-0000-4000-8000-000000000001',authenticatedExternalRef:'112233'});
 
     expect(result.outcome).toBe('voice_fallback_sent');
     expect(mockTranscribe).not.toHaveBeenCalled();
@@ -144,17 +148,37 @@ describe('MAX inbound voice', () => {
     expect(fetchMock.mock.calls.some((call) => String(call[0]).includes('evil.example'))).toBe(false);
   });
 
+  it('does not send a rejected media fallback under NO_SEND even with MAX credentials', async () => {
+    vi.stubEnv('ASI_SYNTHETIC_NO_SEND','YES');
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const result = await processMaxVoiceUpdate(payload('https://evil.example/audio.mp3'), {accountId:'10000000-0000-4000-8000-000000000001',authenticatedExternalRef:'112233'});
+    expect(result).toEqual({outcome:'ignored',reason:'voice_fallback_not_sent'});
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(mockTranscribe).not.toHaveBeenCalled();
+  });
+
+  it('does not send a failed transcription fallback under NO_SEND', async () => {
+    vi.stubEnv('ASI_SYNTHETIC_NO_SEND','YES');
+    const fetchMock = vi.fn(async (_url: string) => new Response(new Uint8Array([1,2]), {status:200}));
+    vi.stubGlobal('fetch',fetchMock);
+    mockTranscribe.mockResolvedValue({ok:false,provider:'cloud_whisper'});
+    const result = await processMaxVoiceUpdate(payload(), {accountId:'10000000-0000-4000-8000-000000000001',authenticatedExternalRef:'112233'});
+    expect(result).toEqual({outcome:'ignored',reason:'voice_fallback_not_sent'});
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0][0])).toContain('vu.okcdn.ru');
+  });
+
   it('rejects oversized audio before STT', async () => {
     process.env.MAX_VOICE_MAX_BYTES = '4';
-    const fetchMock = vi.fn(async () =>
-      new Response(new Uint8Array([1, 2, 3, 4, 5]), {
-        status: 200,
-        headers: { 'Content-Type': 'audio/mpeg', 'Content-Length': '5' },
-      }),
-    );
+    const fetchMock = vi.fn(async (url: string) => String(url).includes('vu.okcdn.ru')
+      ? new Response(new Uint8Array([1, 2, 3, 4, 5]), {
+        status: 200, headers: { 'Content-Type': 'audio/mpeg', 'Content-Length': '5' },
+      })
+      : new Response('{}', { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);
 
-    const result = await processMaxVoiceUpdate(payload('https://vu.okcdn.ru/audio/too-big.mp3'));
+    const result = await processMaxVoiceUpdate(payload('https://vu.okcdn.ru/audio/too-big.mp3'), {accountId:'10000000-0000-4000-8000-000000000001',authenticatedExternalRef:'112233'});
 
     expect(result.outcome).toBe('voice_fallback_sent');
     expect(mockTranscribe).not.toHaveBeenCalled();

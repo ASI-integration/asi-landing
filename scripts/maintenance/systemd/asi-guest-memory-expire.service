@@ -1,0 +1,10 @@
+[Unit]
+Description=ASI guest-memory 24-calendar-month retention
+ConditionFileNotEmpty=/etc/asi-product/database.env
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/asi-product/database.env
+ExecStart=%h/.local/libexec/asi-guest-memory-expire
+TimeoutStartSec=150
+NoNewPrivileges=yes

@@ -1,3 +1,4 @@
+import {fixtureEntityMutation,fixturePropertyLease,fixtureManualLease,manualLeaseRpcNames} from './channel-manager-entity-fence-fixture';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 type Row = Record<string, any>;
@@ -207,12 +208,22 @@ function acquireLiveSyncGuardScopedInMemory(args: Record<string, unknown> = {}) 
   return { data: { success: true, run: { ...run } }, error: null };
 }
 
+vi.mock('../channel-import-transaction-runtime',()=>({runSutochnoImportTransaction:async(work:()=>Promise<unknown>)=>work()}));
 vi.mock('@/lib/supabase', () => ({
   supabase: {
     from: (...args: unknown[]) => supabaseFrom(...args),
-    rpc: (...args: unknown[]) => supabaseRpc(...args),
+    rpc: (...args: unknown[]) => args[0]==='booking_cm_mutate_import_entities_v1'?fixtureEntityMutation(rows,(args[1]??{}) as Row):manualLeaseRpcNames.includes(String(args[0]))?fixtureManualLease(rows,String(args[0]),(args[1]??{}) as Row):supabaseRpc(...args),
   },
 }));
+const { auditOverride } = vi.hoisted(() => ({ auditOverride: vi.fn() }));
+vi.mock('../availability-overbooking-protection', async importOriginal => {
+  const actual = await importOriginal<typeof import('../availability-overbooking-protection')>();
+  return {
+    ...actual,
+    auditChannelImportAvailability: (...args: Parameters<typeof actual.auditChannelImportAvailability>) =>
+      auditOverride(...args) ?? actual.auditChannelImportAvailability(...args),
+  };
+});
 vi.mock('../communication-auto-send-policy', () => ({
   canAutoSendCommunicationIntent,
   attachAutoSendDecisionMetadata: (metadata: Row, decision: unknown) => ({ ...metadata, auto_send_decision: decision }),
@@ -330,6 +341,20 @@ beforeEach(() => {
     delete: vi.fn(() => new Query(table, { deleteMode: true })),
   }));
   supabaseRpc.mockImplementation(async (fnName: string, args?: Record<string, unknown>) => {
+    if (['acquire_booking_ops_alert_run_lock', 'release_booking_ops_alert_run_lock', 'booking_cm_renew_live_lease_v1'].includes(fnName)) return fixturePropertyLease(rows,fnName,args??{});
+    if(fnName==='booking_cm_persist_availability_check_fenced_v1'){
+      const scope=args?.p_scope as Row;const value=args?.p_values as Row;
+      const connection=rows('booking_channel_manager_connections').find(row=>row.id===scope.connectionId);
+      const failure=validateConnectionScopeInMemory(scope.connectionId,{...scope,accountId:connection?.metadata?.accountId??null});if(failure)return failure;
+      const property=rows('properties').find(row=>row.id===scope.propertyId);
+      if(property?.account_id!==scope.accountId||(connection?.metadata?.accountId&&connection.metadata.accountId!==scope.accountId))return {data:null,error:{message:'canonical account mismatch'}};
+      if(connection?.metadata?.liveSyncLease?.runId!==args?.p_run_id||connection?.metadata?.liveSyncLease?.status!=='held'||value.account_id!==scope.accountId||(value.property_id&&value.property_id!==scope.propertyId))return {data:null,error:{message:'lease or scope lost'}};
+      const booking=value.booking_id?rows('booking_ops_records').find(row=>row.id===value.booking_id&&row.account_id===scope.accountId&&row.property_id===scope.propertyId):null;
+      if(value.booking_id&&!booking)return {data:null,error:{message:'booking scope lost'}};
+      rows('booking_overbooking_conflict_checks').push({...value});
+      if(booking)Object.assign(booking,{availability_status:value.status==='no_conflict'?'held':value.status==='missing_data'?'missing_data':value.status==='failed'?'blocked':'conflict',overbooking_risk_status:value.status,availability_summary:{status:value.status,check_id:value.id,blockers:value.blockers}});
+      return {data:value.id,error:null};
+    }
     if (fnName === 'channel_manager_set_live_sync_lease_scoped_v1') {
       return setLiveSyncLeaseInMemory(args ?? {});
     }
@@ -381,6 +406,49 @@ describe('Live Core initial sync calendar self-conflict regression', () => {
     expect(result.warnings.some((item) => /пересечен/i.test(item.message))).toBe(false);
   });
 
+  it('drops the pre-import missing-booking warning after successful creation', async () => {
+    const connection = await initializeChannelManagerConnection(PROPERTY_ID, 'manual', { accountId: ACCOUNT_ID });
+    processInboundBookingRequest.mockImplementationOnce(async () => {
+      rows('booking_ops_records').push({
+        id: BOOKING_OPS_ID, account_id: ACCOUNT_ID, property_id: 'prop-a', booking_id: 'book-1',
+        check_in_at: '2026-07-10', check_out_at: '2026-07-12', normalized_status: 'confirmed',
+      });
+      return { bookingId: BOOKING_OPS_ID, intakeStatus: 'processed' };
+    });
+    const result = await runChannelManagerInitialSync({ connectionId: connection.id, snapshot: twoNightSnapshot() });
+    expect(result.status).toBe('completed');
+    expect(processInboundBookingRequest).toHaveBeenCalledOnce();
+    expect(result.warnings).not.toContainEqual(expect.objectContaining({ type: 'booking_missing_in_asi' }));
+    expect(rows('booking_overbooking_conflict_checks')).toHaveLength(1);
+  });
+
+  it('keeps canonical cross-account blockers on retry without pre-audit writes', async () => {
+    const connection = await initializeChannelManagerConnection(PROPERTY_ID, 'manual', { accountId: ACCOUNT_ID });
+    rows('booking_ops_records').push({
+      id: BOOKING_OPS_ID, account_id: ACCOUNT_ID, property_id: 'prop-a', booking_id: 'book-1',
+      check_in_at: '2026-07-10', check_out_at: '2026-07-12', normalized_status: 'confirmed',
+    });
+    const first = await runChannelManagerInitialSync({ connectionId: connection.id, snapshot: twoNightSnapshot() });
+    expect(first.status).toBe('completed');
+    expect(rows('booking_overbooking_conflict_checks')).toHaveLength(1);
+    expect(supabaseRpc).toHaveBeenCalledWith('acquire_booking_ops_alert_run_lock', expect.objectContaining({
+      p_lock_scope: expect.stringMatching(/^channel-import:[a-f0-9]{64}$/),
+    }));
+    rows('booking_ops_records')[0].account_id = 'another-account';
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const result = await runChannelManagerInitialSync({ connectionId: connection.id, snapshot: twoNightSnapshot() });
+      expect(result.status).toBe('failed');
+      expect(result.warnings).toContainEqual(expect.objectContaining({ type: 'account_scope_mismatch', severity: 'blocker' }));
+      expect(rows('booking_channel_imported_bookings')[0].matched_booking_id).toBe(BOOKING_OPS_ID);
+    }
+    auditOverride.mockRejectedValueOnce(new Error('pre-audit unavailable'));
+    const failedAudit = await runChannelManagerInitialSync({ connectionId: connection.id, snapshot: twoNightSnapshot() });
+    expect(failedAudit.status).toBe('failed');
+    expect(failedAudit.warnings).toContainEqual(expect.objectContaining({ type: 'account_scope_mismatch', severity: 'blocker' }));
+    expect(auditOverride).toHaveBeenLastCalledWith(connection.id, { persist: false });
+    expect(processInboundBookingRequest).not.toHaveBeenCalled();
+  });
+
   it('still fails when a blocked calendar day overlaps the imported stay', async () => {
     const connection = await initializeChannelManagerConnection(PROPERTY_ID, 'manual');
     rows('booking_ops_records').push({
@@ -403,6 +471,18 @@ describe('Live Core initial sync calendar self-conflict regression', () => {
 
     expect(result.status).toBe('failed');
     expect(result.warnings.some((item) => item.type === 'availability_conflict' && item.severity === 'blocker')).toBe(true);
+  });
+
+  it('preserves confirmed pre-audit blockers when the final audit throws', async () => {
+    const connection = await initializeChannelManagerConnection(PROPERTY_ID, 'manual');
+    auditOverride.mockResolvedValueOnce([{ status: 'confirmed_conflict', safeSummary: 'confirmed before processing' }]);
+    auditOverride.mockRejectedValueOnce(new Error('final audit unavailable'));
+    const result = await runChannelManagerInitialSync({ connectionId: connection.id, snapshot: twoNightSnapshot() });
+    expect(result.status).toBe('failed');
+    expect(result.warnings).toContainEqual(expect.objectContaining({
+      type: 'availability_conflict', severity: 'blocker', message: 'confirmed before processing',
+    }));
+    expect(rows('booking_overbooking_conflict_checks')).toHaveLength(0);
   });
 
   it('still fails when another overlapping booking exists on the property', async () => {

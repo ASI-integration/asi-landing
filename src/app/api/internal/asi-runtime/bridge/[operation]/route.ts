@@ -1,4 +1,4 @@
-import { handleRuntimeBridgeChatRequest } from '../route';
+import { handleRuntimeBridgeChatRequest } from '../handler';
 import { RUNTIME_BRIDGE_CHAT_OPERATIONS } from '@/lib/asi-runtime/bridge-types';
 
 export const runtime = 'nodejs';

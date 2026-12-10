@@ -47,6 +47,7 @@ async function sendWithTimeout(
   url: string,
   body: Record<string, unknown>,
   attempt: number,
+  requireDeliveryReceipt = false,
 ): Promise<boolean> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), SEND_TIMEOUT_MS);
@@ -57,6 +58,7 @@ async function sendWithTimeout(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
       signal: controller.signal,
+      ...(requireDeliveryReceipt ? { redirect: 'error' as const } : {}),
     });
 
     const rawText = await res.text();
@@ -71,7 +73,10 @@ async function sendWithTimeout(
     const tgOk = parsed?.ok;
 
     // Telegram can return HTTP 200 with { ok:false, ... } for API-level errors.
-    const success = res.ok && tgOk !== false;
+    const messageId = parsed?.ok === true ? parsed.result?.message_id : undefined;
+    const success = res.ok && (requireDeliveryReceipt
+      ? typeof messageId === 'number' && Number.isSafeInteger(messageId) && messageId > 0
+      : tgOk !== false);
 
     if (outboundDebugEnabled()) {
       const desc =
@@ -131,8 +136,8 @@ async function sendWithTimeout(
   }
 }
 
-async function sendOnce(url: string, body: Record<string, unknown>): Promise<boolean> {
-  const ok = await sendWithTimeout(url, body, 1);
+async function sendOnce(url: string, body: Record<string, unknown>, requireDeliveryReceipt = false): Promise<boolean> {
+  const ok = await sendWithTimeout(url, body, 1, requireDeliveryReceipt);
   if (!ok) {
     console.error('[Telegram] Outbound send failed (single attempt); delivery layer controls retries');
   }
@@ -142,6 +147,7 @@ async function sendOnce(url: string, body: Record<string, unknown>): Promise<boo
 export type TelegramReplyLogContext = {
   /** Stable tag for logs: which code path produced this outbound (e.g. orchestrator:llm). */
   handler: string;
+  requireDeliveryReceipt?: boolean;
   update_id?: number;
   reply_markup?: Record<string, unknown>;
 };
@@ -193,7 +199,7 @@ export async function replyToTelegram(
         text_preview: safePreview(String(text ?? ''), 160),
       });
     }
-    return true;
+    return !logCtx?.requireDeliveryReceipt;
   }
 
   const TELEGRAM_BOT_TOKEN = getTelegramBotToken();
@@ -222,7 +228,7 @@ export async function replyToTelegram(
     text,
     disable_web_page_preview: true,
     reply_markup: logCtx?.reply_markup ?? { remove_keyboard: true },
-  });
+  }, logCtx?.requireDeliveryReceipt);
   console.info('[tg:latency] telegram.send', {
     chat_id: String(chatId),
     update_id: logCtx?.update_id ?? null,

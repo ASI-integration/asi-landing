@@ -1,8 +1,36 @@
+import { createHash } from 'node:crypto';
 import { supabase } from '@/lib/supabase';
 
 export const GUEST_MEMORY_MAX_PREFERENCES = 12;
 export const GUEST_MEMORY_MAX_EVENTS = 50;
 export const GUEST_MEMORY_CONTEXT_MAX_EVENTS = 3;
+export const GUEST_MEMORY_RETENTION_MONTHS = 24;
+
+/** Calendar-month horizon in UTC; clamp month-end/leap-day boundaries. */
+export function guestMemoryCutoff(now: Date = new Date()): Date {
+  if (!Number.isFinite(now.getTime())) throw new Error('invalid_memory_clock');
+  const cutoff = new Date(now.getTime());
+  const day = cutoff.getUTCDate();
+  cutoff.setUTCDate(1);
+  cutoff.setUTCMonth(cutoff.getUTCMonth() - GUEST_MEMORY_RETENTION_MONTHS);
+  const end = new Date(cutoff.getTime());
+  end.setUTCMonth(end.getUTCMonth() + 1, 0);
+  cutoff.setUTCDate(Math.min(day, end.getUTCDate()));
+  return cutoff;
+}
+
+export function isGuestMemoryFresh(value: unknown, now: Date = new Date()): boolean {
+  const ms = typeof value === 'string' ? Date.parse(value) : NaN;
+  return Number.isFinite(ms) && ms >= guestMemoryCutoff(now).getTime() && ms <= now.getTime();
+}
+
+export type CorporateGuestProfile = {
+  companyId: string;
+  companyName: string;
+  source: 'verified_booking' | 'operator_confirmed';
+  sourceRef: string;
+  verifiedAt: string;
+};
 
 export type GuestMemoryLanguage = 'ru' | 'en';
 export type GuestCommunicationMode = 'text' | 'voice';
@@ -36,6 +64,7 @@ export type GuestMemoryProfile = {
   firstSeenAt: string;
   lastSeenAt: string;
   lastStayAt: string | null;
+  corporateProfile?: CorporateGuestProfile;
 };
 
 export type GuestMemoryPreference = {
@@ -69,6 +98,7 @@ export type GuestLongTermMemory = {
 };
 
 export type RelevantGuestMemoryContext = {
+  corporateProfile?: CorporateGuestProfile;
   preferredLanguage: GuestMemoryLanguage | null;
   preferredCommunicationMode: GuestCommunicationMode | null;
   returningGuest: boolean;
@@ -120,47 +150,125 @@ function boundedText(value: unknown, max: number): string {
   return String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 }
 
+function exactIdentifier(value: unknown, max: number, field: string): string {
+  if (typeof value !== 'string' || !value || value.length > max || value.trim() !== value || /\s/u.test(value)) {
+    throw new Error(field + '_invalid');
+  }
+  return value;
+}
+
 function safeAccountId(value: unknown): string {
-  const accountId = boundedText(value, 120);
-  if (!accountId) throw new Error('account_id_required');
-  return accountId;
+  return exactIdentifier(value, 120, 'account_id');
 }
 
 function safeGuestId(value: unknown): string {
-  const guestId = boundedText(value, 120);
-  if (!guestId) throw new Error('guest_id_required');
-  return guestId;
+  return exactIdentifier(value, 120, 'guest_id');
 }
 
+type MemoryBindingEvidence = { channel: string; authenticatedExternalRef: string };
+
+// A server-asserted account alone is not authorization. Either canonical property/
+// reservation ownership or a fresh independently verified channel binding is required.
 export async function resolveGuestMemoryAccountId(input: {
   accountId?: string | null;
   propertyId?: string | null;
   reservationId?: string | null;
+  reservationSource?: 'telegram';
+  guestId?: string | null;
+  binding?: MemoryBindingEvidence;
   db?: SupabaseLike;
 }): Promise<string | null> {
   // accountId is a trusted server assertion, never a substitute for checking
   // any supplied canonical property/reservation evidence.
-  const explicit = boundedText(input.accountId, 120);
-  const owners: string[] = explicit ? [explicit] : [];
+  const explicit = input.accountId == null ? '' : input.accountId;
+  if (explicit && (typeof explicit !== 'string' || explicit.length > 120 || explicit.trim() !== explicit || /\s/u.test(explicit))) return null;
+  const owners: string[] = [];
   const db = input.db ?? (supabase as unknown as SupabaseLike);
   try {
     if (input.propertyId) {
       const row = await maybeOne(db.from('properties').select('account_id').eq('id', input.propertyId));
-      const accountId = boundedText(row?.account_id, 120);
-      if (!accountId) return null;
+      const accountId = safeAccountId(row?.account_id);
       owners.push(accountId);
     }
     if (input.reservationId) {
-      const row = await maybeOne(db.from('booking_ops_records').select('account_id,property_id').eq('id', input.reservationId));
-      const accountId = boundedText(row?.account_id, 120);
-      if (!accountId || (input.propertyId && row?.property_id !== input.propertyId)) return null;
-      owners.push(accountId);
+      // Telegram's reservation id is not Booking Ops' generated record id.
+      // Only a typed source with matching guest, property and account may use booking_id.
+      if (input.reservationSource === 'telegram') {
+        const guestId = safeGuestId(input.guestId);
+        if (!input.propertyId || !explicit || owners[0] !== explicit) return null;
+        const source = await maybeOne(db.from('tg_guest_reservations')
+          .select('id,property_id,guest_id').eq('id', input.reservationId));
+        if (!source || String(source.id) !== input.reservationId
+          || String(source.property_id) !== input.propertyId || String(source.guest_id) !== guestId) return null;
+        const row = await maybeOne(db.from('booking_ops_records')
+          .select('id,booking_id,account_id,property_id').eq('booking_id', input.reservationId)
+          .eq('account_id', explicit).eq('property_id', input.propertyId));
+        if (!row || !row.id || String(row.booking_id) !== input.reservationId
+          || row.account_id !== explicit || row.property_id !== input.propertyId) return null;
+        owners.push(safeAccountId(row.account_id));
+      } else {
+        const row = await maybeOne(db.from('booking_ops_records').select('account_id,property_id').eq('id', input.reservationId));
+        const accountId = safeAccountId(row?.account_id);
+        if (input.propertyId && row?.property_id !== input.propertyId) return null;
+        owners.push(accountId);
+      }
     }
-    return owners.length && owners.every((owner) => owner === owners[0]) ? owners[0] : null;
+    if(input.binding){
+      const account=safeAccountId(explicit),guest=safeGuestId(input.guestId);
+      const channel=input.binding.channel;
+      if(!['telegram','vk','email','phone','whatsapp','max'].includes(channel))return null;
+      const raw=exactIdentifier(input.binding.authenticatedExternalRef,320,'external_ref');
+      const hash=createHash('sha256').update(JSON.stringify([account,channel,channel==='email'?raw.toLowerCase():raw])).digest('hex');
+      const row=await maybeOne(db.from('guest_memory_channel_bindings').select('*').eq('account_id',account).eq('guest_id',guest).eq('channel',channel).eq('external_ref_hash',hash));
+      if(!row||row.account_id!==account||row.guest_id!==guest||row.channel!==channel||row.external_ref_hash!==hash||!isGuestMemoryFresh(row.verified_at))return null;
+      owners.push(account);
+    }
+    return owners.length && owners.every(owner=>owner===owners[0]&&(!explicit||owner===explicit)) ? owners[0] : null;
   } catch {
     // Missing, conflicting or unreadable evidence cannot authorize memory access.
     return null;
   }
+}
+
+/** Resolve persisted review provenance identically for read, edit and handoff. */
+export async function resolveReviewGuestMemoryScope(review: {
+  accountId?: string | null;
+  channel: string;
+  propertyId?: string | null;
+  reservationId?: string | null;
+  source?: Record<string, unknown> | null;
+}, db: SupabaseLike = supabase as unknown as SupabaseLike) {
+  const { accountId, propertyId, channel } = review;
+  const guestId = review.source?.guest_id;
+  const reservationId = review.reservationId;
+  if (!accountId || accountId === 'legacy' || !propertyId || !reservationId || typeof guestId !== 'string'
+      || !guestId || guestId.length > 120 || /\s/u.test(guestId)) return null;
+  const marker = review.source?.reservation_source;
+  if (marker != null && (marker !== 'telegram' || channel !== 'telegram')) return null;
+  if (review.source?.source === 'guest_lifecycle_v1') {
+    if (marker != null) return null;
+    try {
+      const owner = await resolveGuestMemoryAccountId({ accountId, propertyId, db });
+      if (owner !== accountId) return null;
+      const row = await maybeOne(db.from('booking_ops_records').select('id,booking_id,property_id,account_id')
+        .eq('id', reservationId).eq('account_id', accountId).eq('property_id', propertyId));
+      if (!row || row.id !== reservationId || row.account_id !== accountId || row.property_id !== propertyId
+          || typeof row.booking_id !== 'string' || !row.booking_id) return null;
+      const source = () => db.from('tg_guest_reservations').select('id,booking_id,property_id,guest_id')
+        .eq('property_id', propertyId).eq('guest_id', guestId);
+      const direct = await maybeOne(source().eq('id', row.booking_id));
+      const linked = await maybeOne(source().eq('booking_id', row.booking_id));
+      if (direct && linked && direct.id !== linked.id) return null;
+      const guest = direct ?? linked;
+      if (!guest || guest.property_id !== propertyId || guest.guest_id !== guestId
+          || (guest.id !== row.booking_id && guest.booking_id !== row.booking_id)) return null;
+      return { accountId, guestId };
+    } catch { return null; }
+  }
+  if (channel !== 'telegram') return null;
+  const owner = await resolveGuestMemoryAccountId({ accountId, propertyId, reservationId, guestId,
+    reservationSource: 'telegram', db });
+  return owner === accountId ? { accountId, guestId } : null;
 }
 
 function safeSourceRef(value: unknown): string | null {
@@ -201,16 +309,34 @@ async function responseData(query: any): Promise<any> {
 
 async function maybeOne(query: any): Promise<any | null> {
   const response = typeof query?.maybeSingle === 'function' ? await query.maybeSingle() : await query;
-  if (response?.error && response.error.code !== 'PGRST116') {
+  if (response?.error) {
     throw new Error(response.error.message ?? 'guest_memory_query_failed');
   }
   const data = response?.data ?? null;
-  return Array.isArray(data) ? data[0] ?? null : data;
+  return Array.isArray(data) ? (data.length === 1 ? data[0] : null) : data;
+}
+
+function corporateProfileFromRow(value: unknown, now: Date = new Date()): CorporateGuestProfile | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const row = value as Record<string, unknown>;
+  if (row.source !== 'verified_booking' && row.source !== 'operator_confirmed') return undefined;
+  if (!isGuestMemoryFresh(row.verifiedAt, now)) return undefined;
+  try {
+    return {
+      companyId: exactIdentifier(row.companyId, 120, 'company_id'),
+      companyName: assertSafeMemoryText(row.companyName, 160, 'company_name'),
+      source: row.source,
+      sourceRef: exactIdentifier(row.sourceRef, 160, 'corporate_source_ref'),
+      verifiedAt: String(row.verifiedAt),
+    };
+  } catch { return undefined; }
 }
 
 function profileFromRow(row: any): GuestMemoryProfile | null {
   if (!row?.guest_id) return null;
+  const corporateProfile = corporateProfileFromRow(row.corporate_profile);
   return {
+    ...(corporateProfile ? { corporateProfile } : {}),
     guestId: String(row.guest_id),
     preferredLanguage: row.preferred_language === 'ru' || row.preferred_language === 'en'
       ? row.preferred_language
@@ -257,14 +383,26 @@ function eventFromRow(row: any): GuestMemoryEvent | null {
   };
 }
 
-export function boundGuestLongTermMemory(memory: GuestLongTermMemory): GuestLongTermMemory {
+export function boundGuestLongTermMemory(memory: GuestLongTermMemory, now: Date = new Date()): GuestLongTermMemory {
   const preferences = memory.preferences
-    .filter((item) => PREFERENCE_KEYS.has(item.key))
+    .filter(item => PREFERENCE_KEYS.has(item.key) && isGuestMemoryFresh(item.updatedAt, now)
+      && !containsForbiddenGuestMemoryContent(item.value))
     .slice(0, GUEST_MEMORY_MAX_PREFERENCES);
   const events = memory.events
-    .filter((item) => EVENT_TYPES.has(item.type))
+    .filter(item => EVENT_TYPES.has(item.type) && isGuestMemoryFresh(item.occurredAt, now)
+      && !containsForbiddenGuestMemoryContent(item.summary))
     .slice(0, GUEST_MEMORY_MAX_EVENTS);
-  return { profile: memory.profile, preferences, events };
+  let profile: GuestMemoryProfile | null = null;
+  if (memory.profile && isGuestMemoryFresh(memory.profile.lastSeenAt, now)) {
+    const { corporateProfile, ...base } = memory.profile;
+    const validCorporate = corporateProfileFromRow(corporateProfile, now);
+    profile = {
+      ...base,
+      ...(isGuestMemoryFresh(base.lastStayAt, now) ? {} : { lastStayAt: null, stayCount: 0 }),
+      ...(validCorporate ? { corporateProfile: validCorporate } : {}),
+    };
+  }
+  return { profile, preferences, events };
 }
 
 export async function loadGuestLongTermMemory(
@@ -273,6 +411,9 @@ export async function loadGuestLongTermMemory(
 ): Promise<GuestLongTermMemory> {
   const accountId = safeAccountId(scope.accountId);
   const guestId = safeGuestId(scope.guestId);
+  const now=new Date();
+  const cutoff=guestMemoryCutoff(now).toISOString();
+  const upper=now.toISOString();
   const [profileRow, preferenceRows, eventRows] = await Promise.all([
     maybeOne(db.from('guest_memory_profiles').select('*').eq('account_id', accountId).eq('guest_id', guestId)),
     responseData(
@@ -281,6 +422,7 @@ export async function loadGuestLongTermMemory(
         .eq('account_id', accountId)
         .eq('guest_id', guestId)
         .eq('status', 'active')
+        .gte('updated_at',cutoff).lte('updated_at',upper)
         .order('updated_at', { ascending: false })
         .limit(GUEST_MEMORY_MAX_PREFERENCES),
     ),
@@ -290,14 +432,16 @@ export async function loadGuestLongTermMemory(
         .eq('account_id', accountId)
         .eq('guest_id', guestId)
         .eq('status', 'active')
+        .gte('occurred_at',cutoff).lte('occurred_at',upper)
         .order('occurred_at', { ascending: false })
         .limit(GUEST_MEMORY_MAX_EVENTS),
     ),
   ]);
+  const scoped = (row: any) => row?.account_id === accountId && row?.guest_id === guestId;
   return boundGuestLongTermMemory({
-    profile: profileFromRow(profileRow),
-    preferences: (Array.isArray(preferenceRows) ? preferenceRows : []).map(preferenceFromRow).filter(Boolean) as GuestMemoryPreference[],
-    events: (Array.isArray(eventRows) ? eventRows : []).map(eventFromRow).filter(Boolean) as GuestMemoryEvent[],
+    profile: scoped(profileRow) ? profileFromRow(profileRow) : null,
+    preferences: (Array.isArray(preferenceRows) ? preferenceRows : []).filter(scoped).map(preferenceFromRow).filter(Boolean) as GuestMemoryPreference[],
+    events: (Array.isArray(eventRows) ? eventRows : []).filter(scoped).map(eventFromRow).filter(Boolean) as GuestMemoryEvent[],
   });
 }
 
@@ -312,10 +456,22 @@ export async function recordGuestSeen(input: {
 }): Promise<void> {
   const db = input.db ?? (supabase as unknown as SupabaseLike);
   const source = input.source ?? 'deterministic_system';
+  const accountId = safeAccountId(input.accountId);
+  const guestId = safeGuestId(input.guestId);
+  const seenAt = input.seenAt ?? new Date().toISOString();
+  if (!isGuestMemoryFresh(seenAt)) throw new Error('guest_memory_seen_outside_retention');
+  const prior = await maybeOne(db.from('guest_memory_profiles').select('*').eq('account_id', accountId).eq('guest_id', guestId));
+  if (prior && (prior.account_id !== accountId || prior.guest_id !== guestId)) throw new Error('guest_memory_scope_conflict');
+  const expired = prior && !isGuestMemoryFresh(prior.last_seen_at);
   const record: Record<string, unknown> = {
-    account_id: safeAccountId(input.accountId),
-    guest_id: safeGuestId(input.guestId),
-    last_seen_at: input.seenAt ?? new Date().toISOString(),
+    account_id: accountId,
+    guest_id: guestId,
+    last_seen_at: prior && !expired && Date.parse(prior.last_seen_at) > Date.parse(seenAt) ? prior.last_seen_at : seenAt,
+    ...(expired ? {
+      first_seen_at: seenAt, preferred_language: null, preferred_language_source: null,
+      preferred_communication_mode: null, preferred_communication_mode_source: null,
+      stay_count: 0, last_stay_at: null, corporate_profile: null,
+    } : {}),
   };
   if (input.preferredLanguage === 'ru' || input.preferredLanguage === 'en') {
     record.preferred_language = input.preferredLanguage;
@@ -326,6 +482,30 @@ export async function recordGuestSeen(input: {
     record.preferred_communication_mode_source = source;
   }
   await responseData(db.from('guest_memory_profiles').upsert(record, { onConflict: 'account_id,guest_id' }));
+}
+
+/** Server-only confirmation from a verified booking or authorized operator.
+ * Company affiliation is not a personal identity or authorization credential.
+ */
+export async function recordVerifiedCorporateGuestProfile(input: GuestMemoryScope & {
+  companyId: string;
+  companyName: string;
+  source: 'verified_booking' | 'operator_confirmed';
+  sourceRef: string;
+  db?: SupabaseLike;
+}): Promise<CorporateGuestProfile> {
+  const db = input.db ?? (supabase as unknown as SupabaseLike);
+  const profile = corporateProfileFromRow({
+    companyId: input.companyId, companyName: input.companyName, source: input.source,
+    sourceRef: input.sourceRef, verifiedAt: new Date().toISOString(),
+  });
+  if (!profile) throw new Error('corporate_profile_verification_required');
+  const accountId = safeAccountId(input.accountId);
+  const guestId = safeGuestId(input.guestId);
+  await recordGuestSeen({ accountId, guestId, db });
+  await responseData(db.from('guest_memory_profiles').update({ corporate_profile: profile })
+    .eq('account_id', accountId).eq('guest_id', guestId));
+  return profile;
 }
 
 export async function upsertGuestPreference(input: {
@@ -353,6 +533,44 @@ export async function upsertGuestPreference(input: {
   }, { onConflict: 'account_id,guest_id,preference_key' }));
 }
 
+export async function recordVerifiedStay(input: {
+  accountId: string;
+  guestId: string;
+  occurredAt?: string;
+  bookingReference?: string | null;
+  sourceRef?: string | null;
+  summary?: string;
+  db?: SupabaseLike;
+}): Promise<{ stayCount: number }> {
+  const db = input.db ?? (supabase as unknown as SupabaseLike);
+  const accountId = safeAccountId(input.accountId);
+  const guestId = safeGuestId(input.guestId);
+  const occurredAt = input.occurredAt ?? new Date().toISOString();
+  if (!isGuestMemoryFresh(occurredAt)) throw new Error('guest_memory_stay_outside_retention');
+  const memory = await loadGuestLongTermMemory({ accountId, guestId }, db);
+  const stayCount = (memory.profile?.stayCount ?? 0) + 1;
+  await recordGuestSeen({ accountId, guestId, seenAt: occurredAt, db });
+  await responseData(db.from('guest_memory_profiles').upsert({
+    account_id: accountId,
+    guest_id: guestId,
+    stay_count: stayCount,
+    last_stay_at: occurredAt,
+    last_seen_at: occurredAt,
+  }, { onConflict: 'account_id,guest_id' }));
+  await recordGuestOperationalEvent({
+    accountId,
+    guestId,
+    type: 'booking_verified',
+    summary: input.summary ?? 'Подтверждённое бронирование',
+    source: 'verified_booking',
+    sourceRef: input.sourceRef,
+    bookingReference: input.bookingReference,
+    occurredAt,
+    db,
+  });
+  return { stayCount };
+}
+
 export async function recordGuestOperationalEvent(input: {
   accountId: string;
   guestId: string;
@@ -366,9 +584,11 @@ export async function recordGuestOperationalEvent(input: {
   db?: SupabaseLike;
 }): Promise<void> {
   if (!EVENT_TYPES.has(input.type)) throw new Error('unsupported_memory_event_type');
-  if (!SOURCES.has(input.source)) {
+  if (!SOURCES.has(input.source) || (input.source as string) === 'explicit_guest') {
     throw new Error('unverified_memory_event_source');
   }
+  const occurredAt = input.occurredAt ?? new Date().toISOString();
+  if (!isGuestMemoryFresh(occurredAt)) throw new Error('guest_memory_event_outside_retention');
   const db = input.db ?? (supabase as unknown as SupabaseLike);
   await responseData(db.from('guest_memory_events').insert({
     account_id: safeAccountId(input.accountId),
@@ -380,7 +600,7 @@ export async function recordGuestOperationalEvent(input: {
     source_ref: safeSourceRef(input.sourceRef),
     confidence: safeConfidence(input.confidence),
     status: 'active',
-    occurred_at: input.occurredAt ?? new Date().toISOString(),
+    occurred_at: occurredAt,
   }));
 }
 
@@ -432,6 +652,7 @@ export async function forgetGuestLongTermMemory(
 ): Promise<void> {
   const accountId = safeAccountId(scope.accountId);
   const guestId = safeGuestId(scope.guestId);
+  await responseData(db.from('guest_memory_channel_bindings').delete().eq('account_id', accountId).eq('guest_id', guestId));
   await responseData(db.from('guest_memory_preferences').delete().eq('account_id', accountId).eq('guest_id', guestId));
   await responseData(db.from('guest_memory_events').delete().eq('account_id', accountId).eq('guest_id', guestId));
   await responseData(db.from('guest_memory_profiles').delete().eq('account_id', accountId).eq('guest_id', guestId));
@@ -473,6 +694,8 @@ export function buildRelevantGuestMemoryContext(
     : bounded.events
   ).slice(0, GUEST_MEMORY_CONTEXT_MAX_EVENTS);
   return {
+    ...(bounded.profile?.corporateProfile && /corporat|company|business trip|invoice|командиров|организац|компани|корпоратив|сч[её]т/iu.test(text)
+      ? { corporateProfile: bounded.profile.corporateProfile } : {}),
     preferredLanguage: bounded.profile?.preferredLanguage ?? null,
     preferredCommunicationMode: bounded.profile?.preferredCommunicationMode ?? null,
     returningGuest: returnedAfterSessionWindow || (bounded.profile?.stayCount ?? 0) > 0,
@@ -599,7 +822,9 @@ export async function observeResolvedGuestInbound(input: {
   accountId?: string | null;
   propertyId?: string | null;
   reservationId?: string | null;
+  reservationSource?: 'telegram';
   guestId: string | null | undefined;
+  binding?: MemoryBindingEvidence;
   senderIdentity: string | null | undefined;
   messageText: string;
   language: GuestMemoryLanguage;
@@ -634,7 +859,9 @@ export async function loadRelevantGuestMemory(input: {
   accountId?: string | null;
   propertyId?: string | null;
   reservationId?: string | null;
+  reservationSource?: 'telegram';
   guestId: string | null | undefined;
+  binding?: MemoryBindingEvidence;
   requestText: string;
   db?: SupabaseLike;
 }): Promise<RelevantGuestMemoryContext | null> {

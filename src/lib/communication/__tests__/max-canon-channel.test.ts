@@ -223,6 +223,7 @@ describe('MAX canonical communication channel', () => {
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     vi.unstubAllGlobals();
   });
 
@@ -262,6 +263,7 @@ describe('MAX canonical communication channel', () => {
     process.env.MAX_BOT_TOKEN = 'max-token-1';
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);
+    vi.stubEnv('ASI_SYNTHETIC_NO_SEND', '');
 
     const adapter = new MaxAdapter();
     const sent = await adapter.sendMessage('max-chat-1', 'hello', { chat_id: 'max-chat-1', user_id: 'max-user-1' });

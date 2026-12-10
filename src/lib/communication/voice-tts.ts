@@ -1,4 +1,6 @@
-/** TTS wrapper: OpenAI-compatible relay/base URL, OpenAI, or ElevenLabs. */
+/** Product TTS wrapper. */
+import { productTtsManaged, productSaluteConfig } from './voice/product-salute-config';
+import { synthesizeProductSalute } from './voice/product-salute-tts';
 
 export type TtsProvider = 'relay' | 'openai' | 'elevenlabs';
 
@@ -83,6 +85,7 @@ function configuredProviderOrder(): TtsProvider[] {
 }
 
 export function isTtsConfigured(): boolean {
+  if (productTtsManaged()) return productSaluteConfig() !== null;
   return configuredProviderOrder().some(providerConfigured);
 }
 
@@ -336,6 +339,15 @@ async function generateViaProvider(provider: TtsProvider, text: string): Promise
 export async function generateSpeech(text: string): Promise<TtsGenerationResult> {
   if (!text.trim()) {
     return { audio: null, provider: 'none', format: 'opus', errorType: 'empty_text', attempts: [] };
+  }
+
+  if (productTtsManaged()) {
+    if (!productSaluteConfig()) return {audio:null,provider:'salutespeech',format:'wav',errorType:'salutespeech_not_configured',fallbackUsed:false};
+    try {
+      return { audio: await synthesizeProductSalute(text), provider: 'salutespeech', format: 'wav', fallbackUsed: false };
+    } catch {
+      return { audio: null, provider: 'salutespeech', format: 'wav', errorType: 'salutespeech_unavailable', fallbackUsed: false };
+    }
   }
 
   const providers = configuredProviderOrder();

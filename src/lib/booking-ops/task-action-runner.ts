@@ -1,3 +1,4 @@
+import { fetchTelegramDraftStatusesForRecord } from './readiness-server';
 import { getBookingOpsActionTemplateById } from './action-templates';
 import {
   guestNameForGuestFacingCopy,
@@ -8,7 +9,6 @@ import { requireBookingOpsRecordScope } from './repository';
 import {
   canCreateTelegramDraftForAction,
   computeBookingReadiness,
-  fetchTelegramDraftStatusesForRecord,
 } from './readiness';
 import {
   createTelegramDraftFromBookingOpsAction,

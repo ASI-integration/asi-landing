@@ -1,4 +1,5 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { currentImportTransaction } from './booking-ops/channel-import-transaction-access';
 
 let _supabase: SupabaseClient | null = null;
 
@@ -26,6 +27,8 @@ function getSupabase(): SupabaseClient {
 
 export const supabase = new Proxy({} as SupabaseClient, {
   get(_, prop) {
+    const tx=currentImportTransaction();
+    if(tx){tx.assertActive();if(prop==='from'||prop==='rpc')return tx.database[prop];return tx.fail(Error('import_tx_non_database_operation_denied'));}
     return getSupabase()[prop as keyof SupabaseClient];
   },
 });

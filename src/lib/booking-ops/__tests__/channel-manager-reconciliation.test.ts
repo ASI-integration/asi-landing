@@ -1,3 +1,4 @@
+import {fixtureEntityMutation,fixturePropertyLease,fixtureManualLease,manualLeaseRpcNames} from './channel-manager-entity-fence-fixture';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 
@@ -592,10 +593,11 @@ function failReconciliationCompensationInMemory(args: Record<string, unknown> = 
   };
 }
 
+vi.mock('../channel-import-transaction-runtime',()=>({runSutochnoImportTransaction:async(work:()=>Promise<unknown>)=>work()}));
 vi.mock('@/lib/supabase', () => ({
   supabase: {
     from: (...args: unknown[]) => supabaseFrom(...args),
-    rpc: (...args: unknown[]) => supabaseRpc(...args),
+    rpc: (...args: unknown[]) => args[0]==='booking_cm_mutate_import_entities_v1'?fixtureEntityMutation(rows,(args[1]??{}) as Row):manualLeaseRpcNames.includes(String(args[0]))?fixtureManualLease(rows,String(args[0]),(args[1]??{}) as Row):supabaseRpc(...args),
   },
 }));
 vi.mock('../communication-auto-send-policy', () => ({
@@ -823,6 +825,7 @@ function reconSnapshotFromState(overrides: Record<string, unknown> = {}) {
 beforeEach(() => {
   for (const key of Object.keys(tables)) tables[key] = [];
   rows('booking_owner_setup_profiles').push({ id: OWNER_ID });
+  rows('properties').push({id:'prop-a',account_id:ACCOUNT_ID},{id:'prop-b',account_id:ACCOUNT_ID});
   rows('booking_property_setup_profiles').push({
     id: PROPERTY_ID,
     owner_setup_id: OWNER_ID,
@@ -887,6 +890,16 @@ beforeEach(() => {
   }));
 
   supabaseRpc.mockImplementation(async (fnName: string, args?: Record<string, unknown>) => {
+    if (['acquire_booking_ops_alert_run_lock','booking_cm_renew_live_lease_v1','release_booking_ops_alert_run_lock'].includes(fnName)) {
+      const key=String(args?.p_lock_scope??'');const owner=String(args?.p_owner_id??'');
+      const locks=rows('booking_ops_alert_run_locks');const old=locks.find(r=>r.lock_scope===key);const now=Date.now();
+      const valid=Boolean(old&&old.owner_id===owner&&Number(old.expires_at)>now);
+      if(fnName==='release_booking_ops_alert_run_lock'){if(old?.owner_id===owner)locks.splice(locks.indexOf(old),1);return {data:true,error:null};}
+      if(fnName==='booking_cm_renew_live_lease_v1'&&!valid)return {data:false,error:null};
+      if(old&&Number(old.expires_at)>now&&old.owner_id!==owner)return {data:false,error:null};
+      const value={lock_scope:key,owner_id:owner,expires_at:now+900000};if(old)Object.assign(old,value);else locks.push(value);
+      return {data:true,error:null};
+    }
     if (fnName === 'channel_manager_live_core_schema_state') {
       return { data: { ...SCHEMA_READY_PAYLOAD }, error: null };
     }

@@ -1,5 +1,6 @@
+import {fixtureEntityMutation,fixturePropertyLease,fixtureManualLease,manualLeaseRpcNames,fixtureAvitoInitialNights} from './channel-manager-entity-fence-fixture';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 type Row = Record<string, any>;
 const {
@@ -451,10 +452,13 @@ function completeIncrementalReplayInMemory(args: Record<string, unknown> = {}) {
   };
 }
 
+// Legacy RPC simulation; actual transaction boundary is tested on migrated PG
+// by channel-manager-domain-transaction.pg.integration.test.ts.
+vi.mock('../channel-import-transaction-runtime',()=>({runSutochnoImportTransaction:async(work:()=>Promise<unknown>)=>work()}));
 vi.mock('@/lib/supabase', () => ({
   supabase: {
     from: (...args: unknown[]) => supabaseFrom(...args),
-    rpc: (...args: unknown[]) => supabaseRpc(...args),
+    rpc: (...args: unknown[]) => args[0]==='booking_cm_mutate_import_entities_v1'?fixtureEntityMutation(rows,(args[1]??{}) as Row):manualLeaseRpcNames.includes(String(args[0]))?fixtureManualLease(rows,String(args[0]),(args[1]??{}) as Row):supabaseRpc(...args),
   },
 }));
 vi.mock('../communication-auto-send-policy', () => ({
@@ -593,6 +597,7 @@ function committedCheckpoint(): string | null {
 beforeEach(() => {
   for (const key of Object.keys(tables)) tables[key] = [];
   forceCommitFailure.value = false;
+  rows('properties').push({ id: 'prop-a', account_id: ACCOUNT_ID }, { id: 'prop-b', account_id: ACCOUNT_ID });
   rows('booking_owner_setup_profiles').push({ id: OWNER_ID });
   rows('booking_property_setup_profiles').push({
     id: PROPERTY_ID,
@@ -654,12 +659,14 @@ beforeEach(() => {
   }));
 
   supabaseRpc.mockImplementation(async (fnName: string, args?: Record<string, unknown>) => {
+    if(fnName==='booking_cm_fill_avito_initial_nights_v1')return fixtureAvitoInitialNights(rows,args??{});
     if (fnName === 'channel_manager_live_core_schema_state') {
       return { data: { ...SCHEMA_READY_PAYLOAD }, error: null };
     }
     if (fnName === 'channel_manager_live_scope_guard_state_v1') {
       return { data: { scopedConnectionWritesReady: true }, error: null };
     }
+    if (['acquire_booking_ops_alert_run_lock', 'release_booking_ops_alert_run_lock', 'booking_cm_renew_live_lease_v1'].includes(fnName)) return fixturePropertyLease(rows,fnName,args??{});
     if (fnName === 'channel_manager_set_live_sync_lease_scoped_v1') {
       return setLiveSyncLeaseInMemory(args ?? {});
     }
@@ -671,6 +678,43 @@ beforeEach(() => {
     }
     if (fnName === 'channel_manager_update_import_run_scoped_v1') {
       return updateImportRunScopedInMemory(args ?? {});
+    }
+    if(fnName==='booking_cm_publish_offline_fence_v1'){
+      const scope=args?.p_scope as Row;const failure=validateConnectionScopeInMemory(scope.connectionId,scope);if(failure)return failure;
+      const c=rows('booking_channel_manager_connections').find(row=>row.id===scope.connectionId)!;const next=args?.p_fence as Row;const prior=c.metadata.cm02OfflineWriteFence;
+      if(c.metadata.liveSyncLease?.runId!==args?.p_run_id||c.metadata.liveSyncLease?.status!=='held'||(prior&&(prior.scope!==next.scope||prior.revision>next.revision||(prior.revision===next.revision&&JSON.stringify(prior)!==JSON.stringify(next)))))return {data:null,error:{message:'stale or lost lease'}};
+      c.metadata={...c.metadata,cm02OfflineWriteFence:next};return {data:{...c},error:null};
+    }
+    if (fnName === 'booking_cm_replace_calendar_atomic_v1'||fnName==='booking_cm_replace_sutochno_import_atomic_v1') {
+      const expected = args?.p_expected_scope as Row;
+      const scopeFailure = validateConnectionScopeInMemory(String(args?.p_connection_id), expected);
+      if (scopeFailure) return scopeFailure;
+      const stored = rows('booking_channel_manager_connections').find(row => row.id === args?.p_connection_id)!;
+      if (JSON.stringify(stored.metadata.cm02OfflineWriteFence) !== JSON.stringify(args?.p_expected_fence)
+        || stored.metadata.liveSyncLease?.runId !== args?.p_run_id) {
+        return { data: null, error: { message: 'scope or lease changed' } };
+      }
+      const target = rows('booking_channel_calendar_snapshots');
+      const incoming = args?.p_rows as Row[];
+      const sameScope = (row: Row) => row.connection_id === stored.id && row.provider === stored.provider
+        && row.external_object_id === args?.p_external_object_id
+        && row.date >= String(args?.p_date_from) && row.date <= String(args?.p_date_to);
+      const replacement = incoming.map(row => {
+        const old = target.find(prior => sameScope(prior) && prior.date === row.date);
+        return { ...old, ...row, id: old?.id ?? randomUUID(), connection_id: stored.id, provider: stored.provider,
+          import_run_id: args?.p_run_id, external_object_id: args?.p_external_object_id };
+      });
+      if(fnName==='booking_cm_replace_sutochno_import_atomic_v1'){
+        const incomingBookings=args?.p_bookings as Row[];
+        const bookings=rows('booking_channel_imported_bookings');
+        for(const row of incomingBookings){
+          const old=bookings.find(x=>x.connection_id===stored.id&&x.external_booking_id===row.external_booking_id);
+          const next={...old,...(row.snapshot_absent?{status:'cancelled',snapshot_absence_revision:(args?.p_expected_fence as Row).revision}:row),id:old?.id??randomUUID(),connection_id:stored.id,provider:stored.provider,import_run_id:args?.p_run_id,snapshot_revision:(args?.p_expected_fence as Row).revision,match_status:old?.match_status??'unmatched',raw_snapshot:row};
+          if(old)Object.assign(old,next);else bookings.push(next);
+        }
+      }
+      target.splice(0, target.length, ...target.filter(row => !sameScope(row)), ...replacement);
+      return { data: true, error: null };
     }
     if (fnName === 'channel_manager_complete_incremental_replay_scoped_v1') {
       return completeIncrementalReplayInMemory(args ?? {});
@@ -767,6 +811,130 @@ beforeEach(() => {
 });
 
 describe('Channel Manager Live Incremental Sync v1', () => {
+  it.each(['avito', 'sutochno'] as const)('protects the %s offline listing and date coverage across revisions', async source => {
+    const connection = await initializeChannelManagerConnection(PROPERTY_ID, 'other', {
+      accountId: ACCOUNT_ID, cm02SourceId: source,
+    });
+    const stored = rows('booking_channel_manager_connections').find(row => row.id === connection.id)!;
+    Object.assign(stored, { provider_account_ref: 'offline-provider-account' });
+    Object.assign(stored.metadata, { cm02ExternalObjectId: 'ext-1' });
+    const config = {
+      source, accountId: ACCOUNT_ID, connectionId: connection.id,
+      providerAccountRef: 'offline-provider-account', access: { kind: 'normalized_export' as const },
+      mappings: [{ externalObjectId: 'ext-1', propertySetupId: PROPERTY_ID }],
+    };
+    const snapshot = {
+      format: 'asi-normalized-export-v1', source, providerAccountRef: 'offline-provider-account',
+      sourceRevision: 1,
+      objects: [{ externalObjectId: 'ext-1', status: 'active' }], bookings: [],
+      calendar: ['10', '11', '12', '13'].map(day => ({ externalObjectId: 'ext-1', date: '2026-07-' + day, availabilityStatus: 'blocked' })),
+      pricing: ['10', '11', '12', '13'].map(day => ({ externalObjectId: 'ext-1', date: '2026-07-' + day, priceMinor: 123400, currency: 'RUB' })),
+    };
+    const initial = await runChannelManagerInitialSync({ connectionId: connection.id, providerImport: { config, snapshot } });
+    expect(initial.status).toBe('completed');
+    const before = rows('booking_channel_calendar_snapshots');
+    before.push({ ...before[0], id: 'foreign-listing', external_object_id: source + ':other' });
+    before.push({ ...before[0], id: 'foreign-connection', connection_id: 'other-connection' });
+    const authoritativeOfflineSnapshot = {
+      dateFrom: '2026-07-10', dateTo: '2026-07-12',
+      snapshot: { ...snapshot, sourceRevision: 2, calendar: [snapshot.calendar[0]], pricing: [snapshot.pricing[1]] },
+    };
+    const initialCalendar = structuredClone(before);
+    const actualRpc = supabaseRpc.getMockImplementation()!;
+    supabaseRpc.mockImplementation(async (name: string, args?: Record<string, unknown>) => {
+      if (name === 'booking_cm_replace_calendar_atomic_v1'||name==='booking_cm_replace_sutochno_import_atomic_v1') return { data: null, error: { message: 'database transaction rolled back' } };
+      return actualRpc(name,args);
+    });
+    try {
+      const failed = await runChannelManagerIncrementalSync({connectionId:connection.id,authoritativeOfflineSnapshot});
+      expect(failed).toMatchObject({status:'failed',cursorCommitted:false});
+      expect(rows('booking_channel_calendar_snapshots')).toEqual(initialCalendar);
+    } finally { supabaseRpc.mockImplementation(actualRpc); }
+    const result = await runChannelManagerIncrementalSync({ connectionId: connection.id, authoritativeOfflineSnapshot });
+    expect(result.status).not.toBe('failed');
+    expect(result.cursorCommitted).toBe(true);
+    const retained = rows('booking_channel_calendar_snapshots');
+    expect(retained).toEqual(expect.arrayContaining([
+      expect.objectContaining({ date: '2026-07-10', availability_status: 'blocked', price_amount: null }),
+      expect.objectContaining({ date: '2026-07-11', availability_status: 'unknown', price_amount: 1234 }),
+      expect.objectContaining({ date: '2026-07-13', availability_status: 'blocked', price_amount: 1234 }),
+      expect.objectContaining({ id: 'foreign-listing' }),
+      expect.objectContaining({ id: 'foreign-connection' }),
+    ]));
+    expect(retained.some(row => row.date === '2026-07-12')).toBe(false);
+    const replay = await runChannelManagerIncrementalSync({ connectionId: connection.id, authoritativeOfflineSnapshot });
+    expect(replay).toMatchObject({ status: 'completed', replayed: true, committedCursor: result.committedCursor });
+    const newer = { ...authoritativeOfflineSnapshot, snapshot: {
+      ...authoritativeOfflineSnapshot.snapshot, sourceRevision: 3,
+      calendar: [snapshot.calendar[2]],
+      bookings: [{ externalBookingId: 'newer-booking', externalObjectId: 'ext-1',
+        checkInDate: '2026-07-11', checkOutDate: '2026-07-12', status: 'confirmed' }],
+    } };
+    expect((await runChannelManagerIncrementalSync({ connectionId: connection.id, authoritativeOfflineSnapshot: newer })).cursorCommitted).toBe(true);
+    const concurrent = { ...newer, snapshot: { ...newer.snapshot, sourceRevision: 4 } };
+    const simultaneous = await Promise.all([
+      runChannelManagerIncrementalSync({ connectionId: connection.id, authoritativeOfflineSnapshot: concurrent }),
+      runChannelManagerIncrementalSync({ connectionId: connection.id, authoritativeOfflineSnapshot: concurrent }),
+    ]);
+    expect(simultaneous.filter(run => run.cursorCommitted && !run.replayed)).toHaveLength(1);
+    const newestRows = structuredClone(rows('booking_channel_calendar_snapshots'));
+    expect(rows('booking_channel_imported_bookings')).toContainEqual(expect.objectContaining({
+      external_booking_id: source + ':newer-booking', status: 'confirmed',
+    }));
+    const newestBookings = structuredClone(rows('booking_channel_imported_bookings'));
+    for (const invalid of [authoritativeOfflineSnapshot,
+      { ...concurrent, snapshot: { ...concurrent.snapshot, calendar: [] } },
+      { ...newer, snapshot: { ...newer.snapshot, sourceRevision: undefined } },
+      { ...newer, snapshot: { ...newer.snapshot, sourceRevision: 4, providerAccountRef: 'other-account' } }]) {
+      const rejected = await runChannelManagerIncrementalSync({ connectionId: connection.id, authoritativeOfflineSnapshot: invalid });
+      expect(rejected).toMatchObject({ status: 'failed', cursorCommitted: false });
+      expect(rows('booking_channel_calendar_snapshots')).toEqual(newestRows);
+      expect(rows('booking_channel_imported_bookings')).toEqual(newestBookings);
+    }
+    expect(cancelReservation).not.toHaveBeenCalled();
+    const rev6 = { ...concurrent, snapshot: { ...concurrent.snapshot, sourceRevision: 6, calendar: [] } };
+    forceCommitFailure.value = true;
+    const failedNew = await runChannelManagerIncrementalSync({connectionId:connection.id,authoritativeOfflineSnapshot:rev6});
+    expect(failedNew).toMatchObject({status:'failed',cursorCommitted:false});
+    expect(rows('booking_channel_manager_connections').find(row=>row.id===connection.id)?.metadata.cm02OfflineWriteFence)
+      .toMatchObject({revision:6,kind:'incremental'});
+    const afterFailure = structuredClone(rows('booking_channel_calendar_snapshots'));
+    forceCommitFailure.value = false;
+    const stale = await runChannelManagerIncrementalSync({connectionId:connection.id,authoritativeOfflineSnapshot:{...concurrent,snapshot:{...concurrent.snapshot,sourceRevision:5}}});
+    expect(stale).toMatchObject({status:'failed',cursorCommitted:false});
+    expect(rows('booking_channel_calendar_snapshots')).toEqual(afterFailure);
+    const exactRetry = await runChannelManagerIncrementalSync({connectionId:connection.id,authoritativeOfflineSnapshot:rev6});
+    expect(exactRetry.cursorCommitted).toBe(true);
+    // Initial import mutates rows before reconciliation. A failed newer initial
+    // run must fence both older initial and incremental exports.
+    const rev8 = {...snapshot, sourceRevision:8,
+      pricing:[{...snapshot.pricing[0], priceMinor:876500}]};
+    const baseRpc = supabaseRpc.getMockImplementation()!;
+    supabaseRpc.mockImplementation(async (fnName: string, args?: Record<string, unknown>) => {
+      if (fnName === 'channel_manager_update_import_run_scoped_v1'
+        && (args?.p_patch as Row | undefined)?.metadata?.liveCoreStage === 'reconcile_properties') {
+        return {data:null,error:{message:'injected failure after calendar writes'}};
+      }
+      return baseRpc(fnName,args);
+    });
+    let failedInitial;
+    try {
+      failedInitial = await runChannelManagerInitialSync({connectionId:connection.id,providerImport:{config,snapshot:rev8}});
+    } finally { supabaseRpc.mockImplementation(baseRpc); }
+    expect(failedInitial.status).toBe('failed');
+    expect(rows('booking_channel_manager_connections').find(row=>row.id===connection.id)?.metadata.cm02OfflineWriteFence)
+      .toMatchObject({revision:8,kind:'initial'});
+    const initialRows = structuredClone(rows('booking_channel_calendar_snapshots'));
+    expect(initialRows).toContainEqual(expect.objectContaining({connection_id:connection.id,date:'2026-07-10',price_amount:8765}));
+    expect((await runChannelManagerInitialSync({connectionId:connection.id,providerImport:{config,snapshot:{...snapshot,sourceRevision:7}}})).status).toBe('failed');
+    expect((await runChannelManagerIncrementalSync({connectionId:connection.id,authoritativeOfflineSnapshot:{...concurrent,snapshot:{...concurrent.snapshot,sourceRevision:7}}})).status).toBe('failed');
+    expect(rows('booking_channel_calendar_snapshots')).toEqual(initialRows);
+    const initialRetry = await runChannelManagerInitialSync({connectionId:connection.id,providerImport:{config,snapshot:rev8}});
+    expect(initialRetry.status).toMatch(/^completed(?:_with_warnings)?$/);
+    expect(initialRetry.counters.failed).toBe(0);
+    expect(rows('booking_channel_manager_connections').find(row=>row.id===connection.id)?.metadata.cm02OfflineInitial).toMatchObject({revision:8});
+  });
+
   describe('schema readiness v2', () => {
     it('probes v2 fields via RPC and fails closed on partial readiness', async () => {
       setChannelLiveCoreSchemaStateOverride(null);

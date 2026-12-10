@@ -24,7 +24,7 @@ import Stripe from 'stripe';
 const TEST_KEY_PREFIX = 'sk_test_';
 
 function isOnboardingEnabledFlag(env: Readonly<Record<string, string | undefined>>): boolean {
-  return env.STRIPE_ONBOARDING_ENABLED === 'true';
+  return env.NODE_ENV !== 'production' && env.STRIPE_ONBOARDING_ENABLED === 'true';
 }
 
 export function resolveGuestAutopilotStripeSecretKey(
@@ -50,6 +50,7 @@ let cachedClient: Stripe | null | undefined;
 
 /** Returns null (feature unavailable) rather than throwing when unconfigured. */
 export function getGuestAutopilotStripeClient(): Stripe | null {
+  if (process.env.NODE_ENV === 'production') return null;
   if (cachedClient !== undefined) return cachedClient;
   const key = resolveGuestAutopilotStripeSecretKey();
   cachedClient = key ? new Stripe(key) : null;

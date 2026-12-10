@@ -1,11 +1,12 @@
 import { supabase } from '@/lib/supabase';
 import {
   emptyTimestamps,
+  isPilotReportForState,
   type RuCommercialPilotState,
   type RuCommercialPilotStatus,
   type RuCommercialPilotTimestamps,
 } from './lifecycle';
-import type { OwnershipProbe, ReadinessProbe, RuCommercialPilotStore } from './service';
+import type { OwnershipProbe, ReadinessProbe, RuCommercialPilotStore, PilotMetricsProbe } from './service';
 import { isOperationallyReadyForPilotProperty } from '@/lib/ops-v17/service';
 
 type LifecycleRow = {
@@ -19,6 +20,7 @@ type LifecycleRow = {
   pilot_completed_at: string | null;
   report_ready_at: string | null;
   continuation_decided_at: string | null;
+  report_json?: unknown;
 };
 
 function parseTs(value: string | null): Date | null {
@@ -41,12 +43,11 @@ function rowToState(row: LifecycleRow): RuCommercialPilotState {
     reportReadyAt: parseTs(row.report_ready_at),
     continuationDecidedAt: parseTs(row.continuation_decided_at),
   };
-  return {
-    accountId: row.account_id,
-    propertyId: row.property_id,
-    status: row.status,
-    timestamps,
+  const state: RuCommercialPilotState = {
+    accountId: row.account_id, propertyId: row.property_id, status: row.status, timestamps,
   };
+  if (isPilotReportForState(state, row.report_json)) state.report = row.report_json;
+  return state;
 }
 
 function stateToRow(state: RuCommercialPilotState): Omit<LifecycleRow, never> & {
@@ -63,6 +64,7 @@ function stateToRow(state: RuCommercialPilotState): Omit<LifecycleRow, never> & 
     pilot_completed_at: toIso(state.timestamps.pilotCompletedAt),
     report_ready_at: toIso(state.timestamps.reportReadyAt),
     continuation_decided_at: toIso(state.timestamps.continuationDecidedAt),
+    ...(state.report ? { report_json: state.report } : {}),
     updated_at: new Date().toISOString(),
   };
 }
@@ -136,3 +138,39 @@ export function emptyLifecycleState(
 ): RuCommercialPilotState {
   return { accountId, propertyId, status, timestamps: emptyTimestamps() };
 }
+
+
+/** Account already resolved from authenticated membership. Recheck property ownership,
+ * lifecycle scope, and the persisted report contract before exposing a snapshot. */
+export async function readOwnedPilotReport(accountId: string, propertyId: string) {
+  if (!await supabaseOwnsProperty(accountId, propertyId)) return null;
+  const state = await createSupabaseRuCommercialPilotStore().get(accountId, propertyId);
+  if (!state || state.accountId !== accountId || state.propertyId !== propertyId
+      || !['report_ready','continued','stopped'].includes(state.status)
+      || !isPilotReportForState(state, state.report)) return null;
+  return state.report;
+}
+
+/** Exact aggregate counts only. No guest PII and no cross-tenant records. */
+export const supabasePilotMetrics: PilotMetricsProbe = async ({ accountId, propertyId, start, end }) => {
+  const booking = supabase.from('booking_ops_records').select('id', { count: 'exact', head: true })
+    .eq('account_id', accountId).eq('property_id', propertyId)
+    .neq('source_type', 'owner_block').neq('source_type', 'maintenance_block')
+    .gte('created_at', start).lt('created_at', end);
+  const conversations = supabase.from('conversations').select('id', { count: 'exact', head: true })
+    .eq('account_id', accountId).eq('property_id', propertyId).eq('participant_type', 'guest')
+    .gte('created_at', start).lt('created_at', end);
+  const turns = (role: 'user' | 'assistant' | 'operator') =>
+    supabase.from('message_turns').select('id,conversations!inner(id)', { count: 'exact', head: true })
+      .eq('account_id', accountId).eq('conversations.account_id', accountId)
+      .eq('conversations.property_id', propertyId).eq('conversations.participant_type', 'guest')
+      .eq('role', role).gte('created_at', start).lt('created_at', end);
+  const rows = await Promise.all([booking, conversations, turns('user'), turns('assistant'), turns('operator')]);
+  const counts = rows.map(row => {
+    if (row.error || typeof row.count !== 'number' || !Number.isSafeInteger(row.count) || row.count < 0)
+      throw new Error('pilot_report_metrics_unavailable');
+    return row.count;
+  });
+  return { bookingRecordsCreated: counts[0], guestConversationsCreated: counts[1],
+    guestUserTurns: counts[2], guestAssistantTurns: counts[3], guestOperatorTurns: counts[4] };
+};

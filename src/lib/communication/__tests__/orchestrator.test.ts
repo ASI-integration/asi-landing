@@ -4,6 +4,21 @@ import { ProcessOutcome, TelegramUpdate, IntentCategory, EscalationReason } from
 
 // ─── Mocks ────────────────────────────────────────────────────────────────────
 
+const verifiedRoutingFixture = vi.hoisted(() => ({ chatId: null as string | null }));
+vi.mock('../identity-binding', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../identity-binding')>();
+  return { ...actual, bindIdentity: async (...args: Parameters<typeof actual.bindIdentity>) => {
+    const [envelope] = args;
+    if (verifiedRoutingFixture.chatId && envelope.channel === 'telegram'
+        && envelope.chatId === verifiedRoutingFixture.chatId) return {
+      role: 'guest' as const, entityType: 'reservation' as const,
+      guestId: 'verified-fixture-guest', accountId: 'account-a',
+      propertyId: 'prop_A', reservationId: 'res_test', entityId: 'res_test',
+      confidence: 1, status: 'resolved' as const, reason: args[1] ? 'verified_account_channel_binding' : 'verified_fixture_reservation',
+    };
+    return actual.bindIdentity(...args);
+  } };
+});
 const knowledgeLoader = vi.hoisted(() => ({
   failed: false,
   prepared: null as import("../knowledge-boundary").PreparedKnowledgeReply | null,
@@ -147,6 +162,7 @@ describe('processUpdate', () => {
     mockCreatePaymentRequest.mockClear();
     knowledgeLoader.failed = false;
     knowledgeLoader.prepared = null;
+    verifiedRoutingFixture.chatId = null;
   });
 
   it('replies to a valid message and returns Replied outcome', async () => {
@@ -171,6 +187,7 @@ describe('processUpdate', () => {
   });
 
   it('sends the LLM reply path does not handle urgent lock issues', async () => {
+    verifiedRoutingFixture.chatId = '42';
     mockLLM.mockResolvedValue('LLM: issue acknowledged');
     const result = await processUpdate(makeUpdate('problem with the lock'));
     expect(result.outcome).toBe(ProcessOutcome.Replied);
@@ -204,6 +221,7 @@ describe('processUpdate', () => {
   });
 
   it('routes a property-knowledge query failure to a visible operator escalation without mock data', async () => {
+    verifiedRoutingFixture.chatId = '93119812';
     knowledgeLoader.failed = true;
 
     const result = await processMessage({
@@ -228,6 +246,7 @@ describe('processUpdate', () => {
     'Где ключи?', 'Уборка закончена?', 'Когда выезд?', 'Мой договор подписан?',
     'А завтра?', 'А можно раньше?', 'Пришлите это ещё раз', 'Есть ли фен?'])(
     'Wave 2: missing authoritative facts never become a guest assertion: %s', async (messageText) => {
+      verifiedRoutingFixture.chatId = '93119812';
       const result = await processMessage({
         channel: 'telegram', chatId: '93119812', externalUserId: '567508', messageText,
         receivedAt: new Date(), update_id: nextUpdateId++,
@@ -375,6 +394,7 @@ describe('processUpdate', () => {
   });
 
   it('blocks normal automation on subsequent turns while session is escalated', async () => {
+    verifiedRoutingFixture.chatId = '42';
     mockDetectIntent.mockResolvedValueOnce({ intent: IntentCategory.Unknown, confidence: 0.4 });
     await processUpdate(makeUpdate('first message triggers escalation'));
     expect(listEscalationReviews({ status: 'pending' }).length).toBe(1);
@@ -476,5 +496,67 @@ describe('processUpdate', () => {
     mockSendMessage.mockResolvedValue(false);
     const result = await processUpdate(makeUpdate('check-in tomorrow'));
     expect(result.outcome).toBe(ProcessOutcome.Error);
+  });
+});
+
+describe('protected processMessage staged entry',()=>{
+  const scope={sessionId:'00000000-0000-4000-8000-000000000001',verifiedReservation:true,audioConsent:true,
+    purpose:'regular' as const,llm:{provider:'deepseek' as const,model:'deepseek-flash',rateId:'fixture-llm'}};
+  const verified={accountId:'account-a',authenticatedExternalRef:'42'};
+  function envelope(messageText='Здравствуйте, я очень устал с дороги.'){
+    return {channel:'telegram' as const,chatId:'42',externalUserId:'42',messageText,receivedAt:new Date(),update_id:nextUpdateId++};
+  }
+  function setup(){
+    const verifyFinanceBinding=vi.fn(async()=>true);
+    const authorizeOnce=vi.fn(async(r:import('../voice/paid-provider-admission').AdmissionRequest)=>({
+      allowed:true,request_id:r.requestId,request_hash:r.requestHash,currency:'RUB',maximum_micros:50000,
+      provider:'deepseek',model:'deepseek-flash',operation:'llm',
+    }));
+    const dispatchOnce=vi.fn(async()=>({
+      intent:'casual',domainZone:'adjacent',safeToAnswer:true,suggestedReply:'Понимаю. Чем могу помочь?',
+      escalationRequired:false,reason:'safe',confidence:0.95,
+    }));
+    const dependencies={authorizeOnce,dispatchOnce,readEngineHold:vi.fn(async()=>false),permitStage:vi.fn(async()=>true)};
+    const turn={scope,language:'ru' as const,inputMode:'voice' as const,dependencies,verifyFinanceBinding};
+    return {turn,verifyFinanceBinding,authorizeOnce,dispatchOnce};
+  }
+  beforeEach(()=>{
+    _resetForTesting();__resetAutonomousSessionStoreForTests();__resetConversationSessionEngineForTests();__resetEscalationReviewStoreForTests();
+    verifiedRoutingFixture.chatId='42';knowledgeLoader.failed=false;knowledgeLoader.prepared=null;
+    mockSendMessage.mockClear().mockResolvedValue(true);mockReplyToTelegram.mockClear();
+    mockLLM.mockClear();mockDetectIntent.mockClear().mockResolvedValue({intent:IntentCategory.GeneralQuestion,confidence:0.9});
+    mockCreatePaymentRequest.mockClear();
+  });
+  it('rejects missing verified scope, mismatched private chat, no consent and command before any grant or delivery',async()=>{
+    for(const [e,v,patch] of [[envelope(),undefined,{}],[{...envelope(),chatId:'43'},verified,{}],
+      [envelope(),verified,{scope:{...scope,audioConsent:false}}],[envelope('/reset_session'),verified,{}]] as const){
+      const h=setup();
+      expect(await processMessage(e,v,{...h.turn,...patch})).toMatchObject({outcome:ProcessOutcome.Error,errorDetail:'protected_guest_scope_unavailable'});
+      expect(h.verifyFinanceBinding).not.toHaveBeenCalled();expect(h.authorizeOnce).not.toHaveBeenCalled();
+    }
+    expect(mockSendMessage).not.toHaveBeenCalled();expect(mockLLM).not.toHaveBeenCalled();
+  });
+  it('requires exact account, property, reservation, guest and financial session binding before legacy business logic',async()=>{
+    const h=setup(),e=envelope();h.verifyFinanceBinding.mockResolvedValue(false);
+    expect(await processMessage(e,verified,h.turn)).toMatchObject({outcome:ProcessOutcome.Error,errorDetail:'protected_guest_scope_unavailable'});
+    expect(h.verifyFinanceBinding).toHaveBeenCalledWith({sessionId:scope.sessionId,accountId:'account-a',
+      guestId:'verified-fixture-guest',propertyId:'prop_A',reservationId:'res_test',channel:'telegram',
+      authenticatedExternalRef:'42',updateId:e.update_id});
+    expect(h.authorizeOnce).not.toHaveBeenCalled();expect(mockDetectIntent).not.toHaveBeenCalled();
+    expect(mockLLM).not.toHaveBeenCalled();expect(mockSendMessage).not.toHaveBeenCalled();
+  });
+  it('runs existing guest flow with deterministic intent and no direct legacy LLM or legacy voice',async()=>{
+    const h=setup(),e=envelope();
+    const result=await processMessage({...e,metadata:{voice_response_decision:{shouldSendVoice:true},sender_identity:'owner',
+      inboundIdempotencyAlreadyMarked:true,providerMessageId:'untrusted'}},verified,h.turn);
+    expect(h.verifyFinanceBinding).toHaveBeenCalled();
+    expect(result.outcome).toBe(ProcessOutcome.Replied);
+    expect(mockDetectIntent).toHaveBeenCalledWith(e.messageText,{deterministicOnly:true});
+    expect(mockLLM).not.toHaveBeenCalled();expect(mockCreatePaymentRequest).not.toHaveBeenCalled();
+    expect(h.dispatchOnce.mock.calls.length).toBeLessThanOrEqual(1);
+    expect(mockSendMessage).toHaveBeenCalled();
+    for(const [to,,metadata] of mockSendMessage.mock.calls){
+      expect(to).toBe('42');expect(metadata?.voice_response_decision).toBeUndefined();
+    }
   });
 });

@@ -64,7 +64,8 @@ vi.mock('@/lib/booking-ops/lifecycle-autopilot-service', () => ({
 }));
 vi.mock('@/lib/booking-ops/secure-worker-links', () => ({ auditWorkerLinkAction: mocks.audit }));
 
-import { PATCH, workerCompletionEventType } from '../route';
+import { PATCH } from '../route';
+import { workerCompletionEventType } from '../worker-completion-event';
 
 describe('secure worker workspace completion events', () => {
   beforeEach(() => {

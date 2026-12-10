@@ -605,6 +605,8 @@ export async function markAccessReady(
   expectedScope?: ExpectedScope,
 ): Promise<CheckinExecutionSnapshot> {
   const record = await loadRecord(bookingId, expectedScope);
+  const legalGuard = await shouldBlockCheckinInstructions(record.id, expectedScope);
+  if (legalGuard.block) throw new Error(legalGuard.reason ?? 'checkin_legal_or_physical_readiness_blocked');
   await assertCheckinReadiness(record.id, expectedScope);
   const gateResult = await completeGate(record.id, 'property_ready', {
     source: 'checkin_execution_autopilot_v1',
@@ -663,6 +665,8 @@ export async function markGuestCheckedIn(
   expectedScope?: ExpectedScope,
 ): Promise<CheckinExecutionSnapshot> {
   const record = await loadRecord(bookingId, expectedScope);
+  const legalGuard = await shouldBlockCheckinInstructions(record.id, expectedScope);
+  if (legalGuard.block) throw new Error(legalGuard.reason ?? 'checkin_legal_or_physical_readiness_blocked');
   await assertCheckinReadiness(record.id, expectedScope);
   const now = new Date().toISOString();
   const gateResult = await completeGate(record.id, 'guest_checked_in', {

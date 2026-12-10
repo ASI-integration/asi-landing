@@ -1,4 +1,6 @@
 import * as fs from 'fs';
+import { randomUUID } from 'node:crypto';
+import { communicationMemoryKey } from './reliability';
 import * as path from 'path';
 import type { CommunicationChannel } from './types';
 import {
@@ -43,7 +45,7 @@ const MAX_TIMELINE = 10;
  * Falls back to in-memory-only when the filesystem is unavailable.
  */
 class FileSessionStore implements SessionStore {
-  private cache = new Map<number, AutonomousConversationSession>();
+  private cache = new Map<number|string, AutonomousConversationSession>();
   private fsAvailable: boolean;
 
   constructor() {
@@ -60,19 +62,37 @@ class FileSessionStore implements SessionStore {
     }
   }
 
-  private filePath(chatId: number): string {
-    return path.join(SESSION_DIR, `asi-sess-${chatId}.json`);
+  private filePath(key: number|string): string {
+    if(typeof key==='number')return path.join(SESSION_DIR,`asi-sess-${key}.json`);
+    const dir=path.join(SESSION_DIR,'asi-autonomous-scoped-v1');
+    try{fs.mkdirSync(dir,{mode:0o700});}catch(e){if((e as NodeJS.ErrnoException).code!=='EEXIST')throw e;}
+    const st=fs.lstatSync(dir);
+    if(!st.isDirectory()||st.isSymbolicLink()||(st.mode&0o077)!==0||
+      (typeof process.getuid==='function'&&st.uid!==process.getuid()))throw Error('private_autonomous_store_required');
+    return path.join(dir,key+'.json');
   }
 
   get(chatId: number): AutonomousConversationSession | undefined {
-    if (this.cache.has(chatId)) return this.cache.get(chatId);
+    const key=communicationMemoryKey(chatId);
+    if (this.cache.has(key)) return structuredClone(this.cache.get(key)!);
     if (!this.fsAvailable) return undefined;
     try {
-      const raw = fs.readFileSync(this.filePath(chatId), 'utf-8');
+      let raw:string;
+      const file=this.filePath(key);
+      if(typeof key==='string'){
+        const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
+        try{
+          const st=fs.fstatSync(fd);
+          if(!st.isFile()||st.size>2*1024*1024||(st.mode&0o077)!==0||
+             (typeof process.getuid==='function'&&st.uid!==process.getuid()))return undefined;
+          raw=fs.readFileSync(fd,'utf-8');
+        }finally{fs.closeSync(fd);}
+      }else raw=fs.readFileSync(file,'utf-8');
       const session = JSON.parse(raw) as AutonomousConversationSession;
+      if(session.chat_id!==chatId||session.scoped_memory_key!==(typeof key==='string'?key:undefined))return undefined;
       // Ensure timeline field exists for sessions written before this version
       if (!Array.isArray(session.timeline)) session.timeline = [];
-      this.cache.set(chatId, session);
+      this.cache.set(key, structuredClone(session));
       return session;
     } catch {
       return undefined;
@@ -80,10 +100,19 @@ class FileSessionStore implements SessionStore {
   }
 
   set(chatId: number, session: AutonomousConversationSession): void {
-    this.cache.set(chatId, session);
+    const key=communicationMemoryKey(chatId);
+    if(session.chat_id!==chatId||(session.scoped_memory_key!==undefined&&session.scoped_memory_key!==key))
+      throw Error('autonomous_session_scope_mismatch');
+    const stored=structuredClone({...session,scoped_memory_key:typeof key==='string'?key:undefined});
+    this.cache.set(key,stored);
     if (!this.fsAvailable) return;
     try {
-      fs.writeFileSync(this.filePath(chatId), JSON.stringify(session), 'utf-8');
+      const file=this.filePath(key);
+      if(typeof key==='string'){
+        const temp=file+'.'+randomUUID()+'.tmp';
+        try{fs.writeFileSync(temp,JSON.stringify(stored),{encoding:'utf-8',mode:0o600,flag:'wx'});fs.renameSync(temp,file);}
+        finally{try{fs.unlinkSync(temp);}catch{/* renamed */}}
+      }else fs.writeFileSync(file,JSON.stringify(stored),'utf-8');
     } catch {
       // Non-fatal: in-process cache still serves within this warm lambda instance.
     }

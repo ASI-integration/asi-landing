@@ -70,19 +70,18 @@ vi.mock('../classifier', () => ({
   SYSTEM_PROMPT: 'SYSTEM',
 }));
 
+// This fixture represents the already authenticated server adapter boundary;
+ // real scope lookup and spoofing denial are exercised in guest-long-term-memory-v1.
 vi.mock('../identity-binding', () => ({
-  bindIdentity: async () => ({
-    role: 'guest',
-    entityType: 'guest',
-    entityId: 'guest-vk',
-    propertyId: null,
-    reservationId: null,
-    leadId: null,
-    confidence: 1,
-    status: 'resolved',
-    reason: 'vk-test',
-    guestId: 'guest-vk',
-  }),
+  bindIdentity: async (envelope: InboundMessageEnvelope, scope?: {accountId: string; authenticatedExternalRef: string}) => {
+    if (scope?.accountId !== 'fixture-owner-vk' || scope.authenticatedExternalRef !== '112233'
+        || envelope.channel !== 'vk' || envelope.externalUserId !== scope.authenticatedExternalRef) {
+      return { role:'unknown', entityType:'unknown', status:'unresolved', confidence:0,
+        reason:'verified_account_channel_binding_required' };
+    }
+    return {role:'guest',entityType:'unknown',status:'resolved',confidence:1,
+      reason:'verified_account_channel_binding',guestId:'guest-vk',accountId:scope.accountId};
+  },
 }));
 
 vi.mock('../context', () => ({
@@ -97,6 +96,7 @@ vi.mock('../context', () => ({
       role: 'guest',
       entityType: 'guest',
       entityId: 'guest-vk',
+      accountId: 'fixture-owner-vk',
       confidence: 1,
       status: 'resolved',
     },
@@ -163,7 +163,11 @@ vi.mock('@/lib/payments/factory', () => ({
   }),
 }));
 
-import { processMessage } from '../orchestrator';
+import { processMessage as processAuthenticatedMessage } from '../orchestrator';
+
+function processMessage(envelope: InboundMessageEnvelope) {
+  return processAuthenticatedMessage(envelope, {accountId: 'fixture-owner-vk', authenticatedExternalRef: '112233'});
+}
 import { _resetForTesting as resetIdempotency } from '../idempotency';
 import { __resetAutonomousSessionStoreForTests } from '../conversation-session-store';
 import { __resetConversationSessionEngineForTests } from '../conversation-session-engine';

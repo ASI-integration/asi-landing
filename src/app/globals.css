@@ -192,4 +192,131 @@
   .premium-location-report-pdf .premium-pdf-page + .premium-pdf-page {
     margin-top: 0;
   }
+
+  /* Use the report grids at the printable A4 width, independent of screen breakpoints. */
+  .premium-location-report-pdf [class~="sm:grid-cols-2"],
+  .premium-location-report-pdf [class~="lg:grid-cols-2"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .premium-location-report-pdf [class~="sm:grid-cols-3"] {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .premium-location-report-pdf [class~="lg:grid-cols-5"] {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+
+  .premium-location-report-pdf [class~="sm:col-span-2"],
+  .premium-location-report-pdf [class~="lg:col-span-2"] {
+    grid-column: span 2 / span 2;
+  }
+
+  .premium-location-report-pdf [class~="lg:col-span-3"] {
+    grid-column: span 3 / span 3;
+  }
+
+  .premium-location-report-pdf [class~="sm:flex-row"] {
+    flex-direction: row;
+  }
+
+  .premium-location-report-pdf [class~="sm:items-end"] {
+    align-items: flex-end;
+  }
+
+  .premium-location-report-pdf [class~="sm:justify-between"] {
+    justify-content: space-between;
+  }
+
+  /* Keep section pagination and compact vertical spacing in print only. */
+  .premium-location-report-pdf .premium-pdf-page:not(.premium-pdf-cover) .premium-pdf-page-inner {
+    display: block;
+  }
+
+  .premium-location-report-pdf .premium-pdf-page-inner > header {
+    padding-bottom: 0.75rem;
+  }
+
+  .premium-location-report-pdf .premium-pdf-page-inner > header + div {
+    margin-top: 1rem;
+  }
+
+  .premium-location-report-pdf .premium-pdf-page-inner > footer {
+    margin-top: 1rem;
+    padding-top: 0.5rem;
+  }
+
+  .premium-location-report-pdf .premium-pdf-page-inner > .space-y-6 > :not([hidden]) ~ :not([hidden]) {
+    margin-top: 0.75rem;
+  }
+
+  .premium-location-report-pdf .premium-pdf-avoid-break.p-6 {
+    padding: 1rem;
+  }
+
+  .premium-location-report-pdf .premium-pdf-avoid-break.p-6 > .mt-4 {
+    margin-top: 0.625rem;
+  }
+
+  .premium-location-report-pdf .premium-pdf-avoid-break ul.space-y-3\.5 > :not([hidden]) ~ :not([hidden]) {
+    margin-top: 0.375rem;
+  }
+
+  /* Tighten the gaps between urban-development entries while retaining their type size. */
+  .premium-location-report-pdf .premium-pdf-page[data-page="7"] .premium-pdf-avoid-break.p-4 {
+    padding: 0.75rem;
+  }
+
+  .premium-location-report-pdf .premium-pdf-page[data-page="7"] ul.space-y-2 > :not([hidden]) ~ :not([hidden]) {
+    margin-top: 0.25rem;
+  }
+  /* Use the printable width for the six future-development cards.
+     Preserve reading order and text size; only the print grid changes. */
+  .premium-location-report-pdf .premium-pdf-development-slots {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 0.5rem;
+  }
+
+  .premium-location-report-pdf .premium-pdf-development-slots > [data-development-slot] {
+    grid-column: span 2 / span 2;
+  }
+
+  .premium-location-report-pdf .premium-pdf-development-slots > [data-development-slot="businessClusters"] {
+    grid-column: span 4 / span 4;
+  }
+
+  .premium-location-report-pdf .premium-pdf-development-slots > [data-development-slot="procurementEarly"] {
+    grid-column: span 6 / span 6;
+  }
+
+  .premium-location-report-pdf .premium-pdf-development-slots ul {
+    margin-top: 0.5rem;
+  }
+
+  /* The urban section has the longest variable-length text. Reclaim
+     whitespace before considering an extra page; never clip or shrink text. */
+  .premium-location-report-pdf .premium-pdf-page[data-page="7"] .premium-pdf-page-inner > header + div {
+    margin-top: 0.5rem;
+  }
+
+  .premium-location-report-pdf .premium-pdf-page[data-page="7"] .premium-pdf-page-inner > footer {
+    margin-top: 0.5rem;
+  }
+
+  .premium-location-report-pdf .premium-pdf-page[data-page="7"] .premium-pdf-page-inner > .space-y-6 > :not([hidden]) ~ :not([hidden]) {
+    margin-top: 0.5rem;
+  }
+
+  .premium-location-report-pdf .premium-pdf-page[data-page="7"] .premium-pdf-avoid-break.p-4 {
+    padding: 0.5rem;
+  }
+
+  .premium-location-report-pdf .premium-pdf-page[data-page="7"] .premium-pdf-avoid-break.p-6 {
+    padding: 0.75rem;
+  }
+
+  .premium-location-report-pdf .premium-pdf-development-slots {
+    gap: 0.375rem;
+  }
+
 }

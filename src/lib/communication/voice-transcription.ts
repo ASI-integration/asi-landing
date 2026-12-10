@@ -1,3 +1,4 @@
+import type { DialogueLanguage } from './voice/dialogue-languages';
 /**
  * Voice transcription for Telegram voice/audio messages.
  *
@@ -35,6 +36,7 @@ export type TelegramVoiceTranscriptionResult =
   | {
       ok: true;
       text: string;
+      language?: DialogueLanguage;
       provider: SttAttemptResult['provider'];
       usedFallback: boolean;
       filename: string;
@@ -306,7 +308,7 @@ export async function transcribeVoiceMessageDetailed(
         fallback_reason: 'stt_failed',
       });
       // Geo-block is deterministic; retries won't help and just delay the operator-review path.
-      if (stt.fail?.geoBlocked) {
+      if (stt.provider === 'cloud_whisper' || stt.provider === 'salutespeech' || stt.fail?.geoBlocked) {
         return sttFailureResult(stt, {
           filename,
           mimeType: resolvedMimeType,
@@ -347,6 +349,7 @@ export async function transcribeVoiceMessageDetailed(
     return {
       ok: true,
       text: stt.text,
+      ...(stt.language ? { language: stt.language } : {}),
       provider: stt.provider,
       usedFallback: stt.usedFallback,
       filename,

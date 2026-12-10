@@ -7,6 +7,7 @@
  */
 
 import { NextResponse } from 'next/server';
+import { verifiedMaxGuestScope } from '@/lib/communication/webhook-guest-scope';
 import { processMessage } from '@/lib/communication/orchestrator';
 import { processMaxVoiceUpdate } from '@/lib/communication/max-voice-inbound';
 import {
@@ -35,6 +36,7 @@ export async function POST(req: Request): Promise<Response> {
     return NextResponse.json({ error: 'invalid_json' }, { status: 400 });
   }
 
+  if (!payload || typeof payload !== 'object') return NextResponse.json({error:'invalid_payload'},{status:400});
   const eventType = maxWebhookEventType(payload);
   if (eventType !== 'message_created') {
     return NextResponse.json({ ok: true, ignored: true, reason: 'unsupported_event' }, { status: 200 });
@@ -45,8 +47,10 @@ export async function POST(req: Request): Promise<Response> {
   }
 
   try {
+    const scope = verifiedMaxGuestScope(payload);
+    if (!scope) return NextResponse.json({ok:true,ignored:true,reason:'unverified_scope'}, {status:200});
     if (maxWebhookAudioAttachment(payload)) {
-      const result = await processMaxVoiceUpdate(payload);
+      const result = await processMaxVoiceUpdate(payload, scope);
       if (process.env.COMM_PIPELINE_DEBUG === '1') {
         console.log('[max:webhook] voice_processed', { outcome: result.outcome });
       }
@@ -54,7 +58,8 @@ export async function POST(req: Request): Promise<Response> {
     }
 
     const envelope = await adapter.normalizeInbound(payload);
-    const result = await processMessage(envelope);
+    if (envelope.externalUserId !== scope.authenticatedExternalRef) return NextResponse.json({ok:true,ignored:true,reason:'sender_mismatch'});
+    const result = await processMessage(envelope, scope);
     if (process.env.COMM_PIPELINE_DEBUG === '1') {
       console.log('[max:webhook] processed', {
         outcome: result.outcome,

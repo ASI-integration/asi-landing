@@ -2,6 +2,10 @@ import { claimStandardPilotEntitlement } from './entitlement';
 import {
   applyBeginSetup,
   applyCompletePilot,
+  applyReportReady,
+  applyContinuationDecision,
+  completedPilotWindow,
+  type RuCommercialPilotMetrics,
   applyDeriveReady,
   applyStartPilot,
   createApplicationState,
@@ -31,12 +35,18 @@ export type OwnershipProbe = (accountId: string, propertyId: string) => Promise<
 export type RuCommercialPilotClock = () => Date;
 export type PilotEntitlementClaimProbe = (input: { accountId: string; propertyId: string; startedAt: Date }) => Promise<{ ok: true; reused: boolean } | { ok: false; reason: 'standard_pilot_already_used' }>;
 
+export type PilotReportScope = { accountId: string; propertyId: string; start: string; end: string };
+export type PilotMetricsProbe = (scope: PilotReportScope) => Promise<RuCommercialPilotMetrics>;
+export type ContinuationEntitlementProbe = (accountId: string, propertyId: string) => Promise<boolean>;
+
 export type RuCommercialPilotServiceDeps = {
   store: RuCommercialPilotStore;
   isReadinessSatisfied: ReadinessProbe;
   ownsProperty: OwnershipProbe;
   now?: RuCommercialPilotClock;
   claimPilotEntitlement?: PilotEntitlementClaimProbe;
+  readPilotMetrics?: PilotMetricsProbe;
+  hasContinuationEntitlement?: ContinuationEntitlementProbe;
 };
 
 function requireOwned(
@@ -187,4 +197,53 @@ export async function completePilot(
   const now = (deps.now ?? (() => new Date()))();
   const result = applyCompletePilot(current, now);
   return persistTransition(deps, current, result, (latest) => applyCompletePilot(latest, now));
+}
+
+
+/** Server reads metrics in the canonical window, then CAS stores the report and status together. */
+export async function generatePilotReport(
+  deps: RuCommercialPilotServiceDeps, accountId: string, propertyId: string,
+): Promise<RuCommercialPilotTransitionResult> {
+  const denied = requireOwned(await deps.ownsProperty(accountId, propertyId));
+  if (denied) return denied;
+  const current = await deps.store.get(accountId, propertyId);
+  if (!current) return { ok: false, reason: 'lifecycle_not_found' };
+  let metrics: RuCommercialPilotMetrics | null = null;
+  if (current.status === 'pilot_completed') {
+    const window = completedPilotWindow(current);
+    if (!window) return { ok: false, reason: 'pilot_window_invalid' };
+    if (!deps.readPilotMetrics) return { ok: false, reason: 'pilot_report_metrics_unavailable' };
+    try {
+      metrics = await deps.readPilotMetrics({ accountId, propertyId, ...window });
+    } catch {
+      return { ok: false, reason: 'pilot_report_metrics_unavailable' };
+    }
+    const stillOwned = requireOwned(await deps.ownsProperty(accountId, propertyId));
+    if (stillOwned) return stillOwned;
+  }
+  const now = (deps.now ?? (() => new Date()))();
+  const result = applyReportReady(current, metrics, now);
+  return persistTransition(deps, current, result, latest => applyReportReady(latest, metrics, now));
+}
+
+export async function decidePilotContinuation(
+  deps: RuCommercialPilotServiceDeps, accountId: string, propertyId: string, decision: 'continued' | 'stopped',
+): Promise<RuCommercialPilotTransitionResult> {
+  const denied = requireOwned(await deps.ownsProperty(accountId, propertyId));
+  if (denied) return denied;
+  const current = await deps.store.get(accountId, propertyId);
+  if (!current) return { ok: false, reason: 'lifecycle_not_found' };
+  let verified = false;
+  if (decision === 'continued' && current.status === 'report_ready') {
+    try {
+      verified = (await deps.hasContinuationEntitlement?.(accountId, propertyId)) === true;
+    } catch {
+      return { ok: false, reason: 'continuation_entitlement_unverified' };
+    }
+    const stillOwned = requireOwned(await deps.ownsProperty(accountId, propertyId));
+    if (stillOwned) return stillOwned;
+  }
+  const now = (deps.now ?? (() => new Date()))();
+  const result = applyContinuationDecision(current, decision, verified, now);
+  return persistTransition(deps, current, result, latest => applyContinuationDecision(latest, decision, verified, now));
 }

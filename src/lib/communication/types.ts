@@ -26,6 +26,8 @@ export interface Conversation {
 
 export type ConversationSession = {
   sessionId: string;
+  /** Internal hashed account/guest/stay memory namespace. */
+  scopedMemoryKey?: string;
   actorId?: string;
   role: Role;
   propertyId?: string;
@@ -265,6 +267,8 @@ export type ReservationPropertyLinkingStateV1 = {
 };
 
 export interface IdentityResolution {
+  /** Canonical tenant from verified server-side channel binding. */
+  accountId?: string;
   role: Role;
   entityType: 'reservation' | 'property' | 'lead' | 'unknown';
   entityId?: string;
@@ -519,6 +523,7 @@ export interface SessionTimelineEntry {
 
 export interface AutonomousConversationSession {
   chat_id: number;
+  scoped_memory_key?: string;
   /** Channel this session was created on. Needed for outbound routing. */
   channel?: CommunicationChannel;
   role: AutonomousSessionRole;
@@ -603,6 +608,8 @@ export interface ProcessResult {
   chat_id?: number;
   category?: MessageCategory;
   escalation?: EscalationEvent;
+  /** Deterministic local response; no paid voice generation is authorized. */
+  voiceTextOnly?: boolean;
   /**
    * Optional: included for RU Telegram verification / dry-run harnesses.
    * In production replies are still sent via the channel adapter.
@@ -615,6 +622,8 @@ export interface ProcessResult {
 // ─── Phase 2 ──────────────────────────────────────────────────────────────────
 
 export interface ReservationMatchResult {
+  /** Only a durable chat linkage is strong enough for automatic onboarding. */
+  matchedVia?: 'telegram_chat' | 'reference' | 'candidate';
   status: 'matched' | 'ambiguous' | 'unmatched';
   reservationId?: string;
   propertyId?: string;

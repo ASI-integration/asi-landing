@@ -219,10 +219,11 @@ export function buildPremiumPdfViewModel(doc: GeneratedLocationReportDocument): 
   const urbanNoLiveData =
     urban != null && urban.score === 0 && (urban.contributingSignals?.length ?? 0) === 0;
 
+  const vziV2Public = doc.freeSummary.vziV2Public;
   const overallScore =
     str?.suitabilityScore ??
     unified?.overallScore ??
-    doc.freeSummary.publicScore ??
+    (vziV2Public ? null : doc.freeSummary.publicScore) ??
     null;
 
   const competitionSection = standalone?.sections.find(s => s.id === 'competition');
@@ -308,7 +309,9 @@ export function buildPremiumPdfViewModel(doc: GeneratedLocationReportDocument): 
       title: PREMIUM_PDF_COVER.title,
       subtitle: PREMIUM_PDF_COVER.subtitle,
       reportKindLabel: doc.reportMode === 'paid' ? 'Полный отчёт' : 'Краткий обзор',
-      disclaimerRu: PREMIUM_PDF_COVER.disclaimerRu,
+      disclaimerRu: vziV2Public
+        ? `${PREMIUM_PDF_COVER.disclaimerRu} ${vziV2Public.labelRu}. ${vziV2Public.explanationRu} Общая оценка локации — отдельный показатель, не ВЗИ.`
+        : PREMIUM_PDF_COVER.disclaimerRu,
       score: numberField(overallScore, 0),
       recommendationLabel: textField(
         str?.recommendationLabelRu ?? premiumPaid?.executiveSummary.headlineRu ?? null,
@@ -317,7 +320,9 @@ export function buildPremiumPdfViewModel(doc: GeneratedLocationReportDocument): 
     },
     summary: {
       conclusion: textField(
-        str?.executiveConclusionRu ?? summary?.verdict ?? doc.freeSummary.conclusionRu,
+        vziV2Public
+          ? `${vziV2Public.labelRu}. ${vziV2Public.explanationRu}`
+          : str?.executiveConclusionRu ?? summary?.verdict ?? doc.freeSummary.conclusionRu,
         'Здесь будет главный вывод по локации после полного расчёта.',
       ),
       strengths: summaryStrengths,

@@ -44,7 +44,8 @@ import { POST as vkWebhook } from '@/app/api/vk/webhook/route';
 import { POST as maxWebhook } from '@/app/api/max/webhook/route';
 import { POST as phoneWebhook } from '@/app/api/phone/webhook/route';
 import { POST as yookassaWebhook } from '@/app/api/webhooks/yookassa/route';
-import { createPaymentRequest } from '@/lib/payments/factory';
+import { createPaymentRequest, getProvider } from '@/lib/payments/factory';
+import * as externalEffects from '@/lib/safety/no-external-effects';
 import { _resetPaymentDb } from '@/lib/payments/db';
 import {
   _resetEventLogs,
@@ -59,6 +60,7 @@ const ENV_KEYS = [
   'WHATSAPP_APP_SECRET',
   'VK_CALLBACK_SECRET',
   'VK_CONFIRMATION_CODE',
+  'VK_GROUP_ID',
   'MAX_WEBHOOK_SECRET',
   'PHONE_WEBHOOK_SECRET',
   'YOOKASSA_ENABLED',
@@ -94,6 +96,7 @@ describe('Wave 0 protected route boundaries', () => {
 
   it('requires the VK callback secret before returning the confirmation code', async () => {
     process.env.VK_CONFIRMATION_CODE = 'vk-confirmation';
+    process.env.VK_GROUP_ID = '7';
     const withoutSecret = await vkWebhook(new Request('http://localhost/api/vk/webhook', {
       method: 'POST',
       body: JSON.stringify({ type: 'confirmation', group_id: 7 }),
@@ -176,21 +179,32 @@ describe('Wave 0 durable payment integrity', () => {
       created_at: '2026-09-10T10:00:00.000Z',
       updated_at: '2026-09-10T10:00:00.000Z',
     };
-    const maybeSingle = vi.fn().mockResolvedValue({ data: row, error: null });
     const query: Record<string, unknown> = {};
-    for (const method of ['select', 'eq', 'in', 'order', 'limit']) {
-      query[method] = vi.fn(() => query);
-    }
-    query.maybeSingle = maybeSingle;
+    for (const method of ['select', 'eq', 'in', 'insert']) query[method] = vi.fn(() => query);
+    query.single = vi.fn().mockResolvedValue({data:null,error:{code:'23505'}});
+    query.limit = vi.fn().mockResolvedValue({data:[row],error:null});
     const from = vi.fn(() => query);
     _setPaymentsSupabaseForTesting({ from } as never);
 
-    const recovered = await createPaymentRequest({ amount: 9999, currency: 'USD', chatId: 'chat-42' });
-    const cached = await createPaymentRequest({ amount: 8888, currency: 'USD', chatId: 'chat-42' });
-
-    expect(recovered).toMatchObject({ id: 'pay-before-restart', amount: 1250, status: 'pending' });
-    expect(cached.id).toBe('pay-before-restart');
-    expect(from).toHaveBeenCalledTimes(1);
+    const terms={amount:1250,currency:'USD',chatId:'chat-42',serviceType:'late_checkout'};
+    // Exercise only the local factory entry point. Keep the synthetic no-send
+    // flag unchanged and fail immediately if either provider I/O path is called.
+    const actualGuard = externalEffects.guardExternalEffect;
+    const guard = vi.spyOn(externalEffects, 'guardExternalEffect').mockImplementation(boundary => {
+      if (boundary !== 'payments.createPaymentRequest') actualGuard(boundary);
+    });
+    const create = vi.spyOn(getProvider('stripe'), 'createPaymentLink').mockRejectedValue(new Error('unexpected_provider_io'));
+    const reconcile = vi.spyOn(getProvider('stripe'), 'reconcileClaim').mockRejectedValue(new Error('unexpected_provider_io'));
+    try {
+      const recovered = await createPaymentRequest(terms);
+      const cached = await createPaymentRequest(terms);
+      await expect(createPaymentRequest({...terms,amount:8888})).rejects.toThrow('active_payment_terms_conflict');
+      expect(recovered).toMatchObject({ id: 'pay-before-restart', amount: 1250, status: 'pending' });
+      expect(cached.id).toBe('pay-before-restart');
+      expect(query.insert).toHaveBeenCalledTimes(3);
+      expect(create).not.toHaveBeenCalled();
+      expect(reconcile).not.toHaveBeenCalled();
+    } finally { reconcile.mockRestore(); create.mockRestore(); guard.mockRestore(); }
   });
 
   it('deduplicates webhook and confirmation claims through Supabase after memory reset', async () => {

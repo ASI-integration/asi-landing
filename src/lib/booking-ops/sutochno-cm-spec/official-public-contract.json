@@ -1,0 +1,137 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Sutochno.ru public Channel Manager and iCal occupancy contract",
+    "version": "2026-12-04.1",
+    "description": "ASI encoding of official public Sutochno.ru help pages fetched on 2026-12-04. This is not a vendor OpenAPI. No unpublished Channel Manager HTTP API, host-cabinet scraping API, or Travelpayouts affiliate search API is included."
+  },
+  "x-asi-source-pages": [
+    "https://sutochno.ru/help/arendodateli/bronirovanie/channel-manager",
+    "https://sutochno.ru/help/arendodateli/bronirovanie/synchro",
+    "https://sutochno.ru/help/arendodateli/bronirovanie/calendar"
+  ],
+  "x-asi-unpublished-methods": [
+    "rest_list_objects",
+    "rest_get_bookings",
+    "rest_write_prices",
+    "rest_write_availability",
+    "rest_write_min_stay",
+    "rest_write_room_count",
+    "rest_finance_payouts",
+    "host_cabinet_scraping",
+    "travelpayouts_affiliate_search",
+    "hourly_occupancy"
+  ],
+  "x-asi-official-channel-managers": [
+    "RealtyCalendar.ru",
+    "Shelter Cloud (FrontDesk24.ru)",
+    "Бронируй Онлайн",
+    "LitePMS.ru",
+    "Агаст (OtelMS.com)",
+    "Контур.Отель",
+    "Bnovo.ru",
+    "CLOFFHotel.ru",
+    "TravelLine.ru",
+    "BookingLite.ru",
+    "Otelix.pro",
+    "Wubook"
+  ],
+  "paths": {
+    "/ical/export": {
+      "get": {
+        "operationId": "getExportCalendar",
+        "summary": "Unique Sutochno.ru iCal export URL of occupied dates. Public help documents iCal occupancy import/export; it does not document prices, guest contacts, or payouts.",
+        "parameters": [
+          {
+            "name": "objectId",
+            "in": "query",
+            "required": true,
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "RFC 5545 calendar. DATE values only. DTEND is exclusive.",
+            "content": {
+              "text/calendar": {
+                "schema": { "type": "string" },
+                "example": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Sutochno//Occupancy//RU\r\nCALSCALE:GREGORIAN\r\nBEGIN:VEVENT\r\nUID:busy-20261210@sutochno.example\r\nDTSTART;VALUE=DATE:20261210\r\nDTEND;VALUE=DATE:20261212\r\nSTATUS:CONFIRMED\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ical/import-feed": {
+      "put": {
+        "operationId": "publishImportCalendar",
+        "summary": "ASI-hosted iCal feed that a host pastes into Sutochno.ru import. Sutochno pulls occupied dates; this is not a REST write to api.sutochno.ru.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/IcalOccupancyDocument" },
+              "example": {
+                "prodid": "-//Sutochno//Occupancy//RU",
+                "calscale": "GREGORIAN",
+                "events": [
+                  {
+                    "uid": "busy-20261210@sutochno.example",
+                    "dtstart": "2026-12-10",
+                    "dtend": "2026-12-12",
+                    "status": "CONFIRMED"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Feed accepted in the offline simulator. Live writes stay disabled." }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "IcalOccupancyDocument": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["prodid", "events"],
+        "properties": {
+          "prodid": { "type": "string", "minLength": 1 },
+          "calscale": { "type": "string", "enum": ["GREGORIAN"] },
+          "events": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/IcalVEvent" }
+          }
+        }
+      },
+      "IcalVEvent": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["uid", "dtstart", "dtend"],
+        "properties": {
+          "uid": { "type": "string", "minLength": 1, "maxLength": 190 },
+          "dtstart": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+          "dtend": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+          "status": { "type": "string", "enum": ["CONFIRMED", "CANCELLED", "TENTATIVE"] },
+          "summary": { "type": "string", "maxLength": 200 }
+        }
+      },
+      "SyncKeyBinding": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["objectId", "propertyId", "objectKind", "syncKey"],
+        "properties": {
+          "objectId": { "type": "string", "minLength": 1 },
+          "propertyId": { "type": "string", "minLength": 1 },
+          "hotelId": { "type": ["string", "null"] },
+          "objectKind": { "type": "string", "enum": ["apartment", "hotel_category"] },
+          "syncKey": { "type": "string", "minLength": 8, "maxLength": 128 },
+          "publishedOnSutochno": { "type": "boolean" }
+        }
+      }
+    }
+  }
+}
