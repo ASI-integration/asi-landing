@@ -14,6 +14,7 @@ import { RuComplianceFooter } from '@/components/ru/RuComplianceFooter';
 import { RuPublicNavHeader } from '@/components/ru/RuPublicNavHeader';
 import { RuAutomationStoryPreview } from '@/components/ru/RuAutomationStory';
 import { RuCommunicationDemo } from '@/components/ru/RuCommunicationDemo';
+import { RuJuliaAssistant } from '@/components/ru/RuJuliaAssistant';
 
 export const metadata = RU_HOME_METADATA;
 
@@ -200,6 +201,8 @@ export default function HomeRu() {
             </p>
           </div>
         </section>
+
+        <RuJuliaAssistant />
 
         {/* 2. Масштабирование */}
         <BrandSection variant="ivory" id="coordination" className="scroll-mt-24 !pt-4 sm:!pt-5 !pb-10 sm:!pb-12">
