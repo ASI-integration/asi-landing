@@ -11,9 +11,15 @@ const render = () => renderToStaticMarkup(React.createElement(HomeRu));
 describe('RU owner connection journey — approved 2026-09-21', () => {
   it('renders the approved problem-to-action flow in order', () => {
     const html = render();
-    expect(html).toContain('ASI сама ведёт рутину ваших объектов. От и до.');
+    expect(html).toContain('Сквозное управление недвижимостью');
+    expect(html).toContain('id="residential"');
+    expect(html).toContain('id="commercial"');
+    expect(html).toContain('id="maria"');
+    expect(html).toContain('id="automation-story-preview"');
+    expect(html).toContain('<details');
     const sections = [
       'coordination',
+      'location-precheck',
       'quick-connect-1',
       'how-it-works',
       'quick-connect-2',
@@ -26,7 +32,7 @@ describe('RU owner connection journey — approved 2026-09-21', () => {
     expect(positions.every((position) => position > 0)).toBe(true);
     expect(positions).toEqual([...positions].sort((a, b) => a - b));
 
-    const steps = html.slice(html.indexOf('id="how-it-works"'), html.indexOf('id="quick-connect-2"'));
+    const steps = html.slice(html.indexOf('id="how-it-works"'), html.indexOf('id="one-day-with-asi"'));
     expect(steps.match(/<h3/g)).toHaveLength(4);
     expect(steps).toContain('Bnovo');
     expect(steps).toContain('RealtyCalendar');
@@ -35,31 +41,36 @@ describe('RU owner connection journey — approved 2026-09-21', () => {
 
   it('keeps scaling and comparison hierarchy consistent and highlights the staffing outcome', () => {
     const html = render();
-    expect(html).toContain('Больше объектов не значит больше чистой прибыли');
+    expect(html).toContain('Больше объектов не обязательно означает больше чистой прибыли');
     expect(html).toContain('Почему обычных сервисов уже недостаточно');
-    expect(html).toContain('1–2 человека вместо раздутого штата');
-    expect(html).toContain('управление 100+ объектами');
+    expect(html).toContain('Меньше повторяемой работы');
+    expect(html).not.toContain('управление 100+ объектами');
     expect(html).toContain('эффектом Рингельмана');
   });
 
-  it('keeps the hero CTA microcopy concise, readable, and close to scaling', () => {
+  it('shows two directions and exactly one Maria conversation entry in the first fold', () => {
     const html = render();
-    const hero = html.slice(0, html.indexOf('id="coordination"'));
-    expect(hero).toContain(
-      'Сейчас — пилот: настраиваем доступные функции под ваш объект. Подключение и настройка — 0 ₽.',
-    );
-    expect(hero).not.toContain('Здесь — ASI для жилой и посуточной недвижимости');
-    expect(hero).toContain('text-[16px] sm:text-[18px]');
-    expect(hero).toContain('pb-2 sm:pb-3');
-    expect(html).toContain('!pt-4 sm:!pt-5');
+    const hero = html.slice(0, html.indexOf('<details'));
+    expect(hero).toContain('Жилая недвижимость');
+    expect(hero).toContain('Коммерческая недвижимость');
+    expect(hero).toContain('/brand/asi-global-maria.webp');
+    expect(hero).toContain('/brand/asi-global-maria-mobile.webp');
+    expect(hero).toContain('без отдельной платы в подписке');
+    expect(hero).toContain('в разработке');
+    expect(hero).toContain('https://app.asi-global.ru/julia-v8/guest');
+    expect(hero).toContain('/ru/early-access');
+    expect(hero).toContain('Живой голосовой диалог проходит финальную проверку.');
+    expect(hero).toContain('Открыть демо-интерфейс Марии');
+    expect(hero).toContain('https://app.asi-global.ru/owner?lang=ru&amp;vertical=platform');
+    expect(hero).not.toContain('<iframe');
+    expect(html.match(/data-testid="maria-conversation"/g)).toHaveLength(1);
   });
 
-  it('routes all four wide CTAs directly to the connection flow', () => {
+  it('preserves the remaining wide CTAs and connection flow', () => {
     const html = render();
     const wideActions = html.match(/<a[^>]*data-testid="start-connection"[^>]*>/g) ?? [];
-    expect(wideActions).toHaveLength(4);
-    expect(wideActions[0]).toContain('href="https://app.asi-global.ru/owner?lang=ru&amp;vertical=platform"');
-    for (const action of wideActions.slice(1)) expect(action).toContain(`href="${RU_CONNECT_HREF}"`);
+    expect(wideActions).toHaveLength(3);
+    for (const action of wideActions) expect(action).toContain(`href="${RU_CONNECT_HREF}"`);
 
     expect(html).toContain('id="special-offer"');
     expect(html).not.toContain('id="pricing"');
@@ -78,21 +89,24 @@ describe('RU owner connection journey — approved 2026-09-21', () => {
       '12 месяцев',
       'Никакого автоматического перехода на оплату',
       'полной готовности объекта',
+      'Анализ локации до вложения денег',
+      'Один день с ASI',
     ])
       expect(html).toContain(term);
   });
 
   it('retains truthful capability boundaries and combines capabilities with examples', () => {
     const html = render();
-    expect(html).toContain('Сейчас — пилот');
-    expect(html).toContain('Система сама ведёт повторяемую работу объекта');
-    expect(html).toContain('не публикуется на площадках автоматически');
-    expect(html).toContain('система сразу передаёт диалог вам');
+    expect(html).toContain('Пилот');
+    expect(html).toContain('Цель — автоматизировать повторяемую работу объекта');
+    expect(html).toContain('направление развития');
+    expect(html).toContain('передаёт человеку ситуации, где нужно решение');
     expect(html).toContain('Как это выглядит на практике');
     expect(html).not.toContain('id="guest-communication"');
     expect(html).not.toContain('id="principle"');
     expect(html).not.toContain('id="example"');
-    expect(html).toContain('Shiro');
+    expect(html.slice(0, html.indexOf('<details'))).not.toContain('Shiro');
+    expect(html).toContain('Shiro — официальный маскот бренда ASI Global');
     expect(html).toContain('bg-asi-ivory');
     expect(html).not.toMatch(/95%|99%|полностью автономн|заменяет сотрудников|автоматическая синхронизация/);
   });
@@ -100,7 +114,7 @@ describe('RU owner connection journey — approved 2026-09-21', () => {
   it('links the pilot capabilities to the ASI Global ecosystem roadmap', () => {
     const html = render();
     const capabilities = html.slice(html.indexOf('id="capabilities"'), html.indexOf('id="special-offer"'));
-    for (const title of ['Ответы гостям', 'Готовность перед заездом', 'Рекомендация цены']) {
+    for (const title of ['Анализ локации', 'Коммуникации с гостями', 'Управление бронированиями', 'Менеджер каналов ASI']) {
       expect(capabilities).toContain(title);
     }
     expect(capabilities).toContain('href="/ru/capabilities"');
