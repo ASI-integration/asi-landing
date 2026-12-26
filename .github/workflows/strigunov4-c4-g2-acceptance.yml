@@ -1,0 +1,40 @@
+name: Strigunov4 read-only G2 acceptance
+on:
+  workflow_dispatch:
+    inputs:
+      reviewed:
+        description: Approved JSON with release, artifactSha256, unitHash, pid, invocation and sourcePr
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  issues: read
+
+concurrency:
+  group: strigunov4-staging-nine-sql-apply
+  cancel-in-progress: false
+
+jobs:
+  protected_g2_operator:
+    if: >-
+      github.repository == 'ASI-integration/asi-landing' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.event_name == 'workflow_dispatch' && github.actor_id == '207600140' &&
+      github.actor == github.triggering_actor && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    environment: staging
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify operator before and after login
+        env:
+          REVIEWED: ${{ inputs.reviewed }}
+          APPROVED_MANIFEST: ${{ vars.BEGET_G2_MANIFEST_SHA256 }}
+          G2_ACCOUNT: ${{ vars.BEGET_G2_WITNESS_USER }}
+          G2_KEY: ${{ secrets.BEGET_G2_WITNESS_PRIVATE_KEY }}
+          READ_TOKEN: ${{ github.token }}
+        run: python3 -IB scripts/strigunov4/protected_g2_acceptance.py

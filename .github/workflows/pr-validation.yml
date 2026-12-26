@@ -37,10 +37,14 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
-          node-version: 20
+          node-version: '22.24.0'
           cache: npm
+      - name: Check release toolchain
+        run: |
+          test "$(node -v)" = v22.24.0
+          test "$(npm -v)" = 10.9.9
 
       - name: Draft release-envelope model (no authority)
         run: node --test scripts/agent-os/__tests__/release-envelope-proposal.test.mjs scripts/agent-os/__tests__/release-envelope-witness.test.mjs
@@ -475,9 +479,13 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
-          node-version: 20
+          node-version: '22.24.0'
+      - name: Check release toolchain
+        run: |
+          test "$(node -v)" = v22.24.0
+          test "$(npm -v)" = 10.9.9
       - name: Validate demo release milestones and PR scope
         if: ${{ success() }}
         timeout-minutes: 5
@@ -529,10 +537,14 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
-          node-version: 20
+          node-version: '22.24.0'
           cache: npm
+      - name: Check release toolchain
+        run: |
+          test "$(node -v)" = v22.24.0
+          test "$(npm -v)" = 10.9.9
 
       - name: Install deps
         run: npm ci
