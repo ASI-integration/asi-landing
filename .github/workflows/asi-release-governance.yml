@@ -40,7 +40,11 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
-          node-version: 20
+          node-version: '22.24.0'
+      - name: Check release toolchain
+        run: |
+          test "$(node -v)" = v22.24.0
+          test "$(npm -v)" = 10.9.9
       - name: Verify current milestone, changed paths and owner exceptions
         env:
           GITHUB_TOKEN: ${{ github.token }}

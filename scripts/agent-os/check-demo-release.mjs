@@ -31,6 +31,10 @@ export const OWNER_BASELINE_PATHS = new Set([
 export const GOVERNANCE = new Set([
   CONTRACT, ...OWNER_BASELINE_PATHS, 'scripts/agent-os/check-demo-release.mjs',
   'scripts/agent-os/__tests__/demo-release.test.mjs',
+  '.github/workflows/strigunov4-c4-g2-acceptance.yml',
+  'scripts/strigunov4/protected_g2_acceptance.py',
+  'scripts/strigunov4/beget_g2_operator_witness.py',
+  'scripts/strigunov4/protected_c4_unit_apply.py',
   '.github/workflows/pr-validation.yml',
   '.github/workflows/asi-release-governance.yml',
   'docs/agent-os/WORKFLOW.md', 'docs/agent-os/DEFINITION_OF_DONE.md',
@@ -1219,17 +1223,21 @@ export function requiredApproval({contract, changed, prNumber, prBody, headSha})
 }
 export async function verifyStageRuns(contract, token, reader) {
   const verified = new Set();
-  // Only the independently approved, protected physical repair path is accepted
-  // at this stage. Other stage workflows require a separately reviewed contract.
+  // Dedicated protected workflows only. G1 is never G2 evidence.
   const allowed = new Map([['S4-G1', {
     workflow: '.github/workflows/strigunov4-c4-unit-apply.yml',
     job: 'protected_c4_unit_apply',
+  }], ['S4-G2', {
+    workflow: '.github/workflows/strigunov4-c4-g2-acceptance.yml',
+    job: 'protected_g2_operator',
   }]]);
   for (const stage of contract.stages) {
     if (stage.status !== 'ACCEPTED') continue;
     must((token || reader) && SHA.test(stage.acceptanceSha), 'ACCEPTANCE_SHA_REQUIRED');
     const expected = allowed.get(stage.id);
     must(expected, 'STAGE_ACCEPTANCE_WORKFLOW_NOT_APPROVED');
+    const g2 = stage.id === 'S4-G2';
+    if (g2) must(Array.isArray(stage.proof) && stage.proof.length === 1, 'G2_SINGLE_RUN_REQUIRED');
     for (const proof of stage.proof) {
       const match = typeof proof === 'string' &&
         /^https:\/\/github\.com\/ASI-integration\/asi-landing\/actions\/runs\/([0-9]+)$/.exec(proof);
@@ -1242,6 +1250,10 @@ export async function verifyStageRuns(contract, token, reader) {
         run.head_branch === 'main' && run.path === expected.workflow &&
         run.event === 'workflow_dispatch' && run.run_attempt === 1,
         'ACCEPTANCE_UNVERIFIED_RUN');
+      if (g2) must(Number.isSafeInteger(run.id) && run.id > 0 && String(run.id) === match[1] &&
+        run.actor?.id === OWNER_ID && run.actor?.type === 'User' &&
+        run.triggering_actor?.id === OWNER_ID && run.triggering_actor?.type === 'User',
+        'G2_OWNER_DISPATCH_REQUIRED');
       const approvals = await get(uri+'/approvals','ACCEPTANCE_APPROVALS_UNAVAILABLE');
       must(Array.isArray(approvals) && approvals.some(a =>
         a.user?.id === OWNER_ID && a.state === 'approved' &&
@@ -1253,6 +1265,16 @@ export async function verifyStageRuns(contract, token, reader) {
         jobs.jobs.some(j => j.name === expected.job &&
           j.status === 'completed' && j.conclusion === 'success'),
         'ACCEPTANCE_NO_REQUIRED_JOB');
+      if (g2) {
+        const witnesses = jobs.jobs.filter(j => j.name === expected.job);
+        const [j] = witnesses;
+        must(witnesses.length === 1 && j.run_id === run.id &&
+          (!('head_sha' in j) || j.head_sha === stage.acceptanceSha) &&
+          (!('run_attempt' in j) || j.run_attempt === 1) && Array.isArray(j.steps) &&
+          j.steps.filter(s => s.name === 'Verify operator before and after login').length === 1 &&
+          j.steps.some(s => s.name === 'Verify operator before and after login' &&
+            s.status === 'completed' && s.conclusion === 'success'), 'G2_WITNESS_STEP_REQUIRED');
+      }
       verified.add(proof);
     }
   }
@@ -1303,6 +1325,25 @@ export async function main(options = {}) {
   must(event.repository?.full_name === REPO && pr?.number === event.number, 'PR_REPOSITORY');
   must(pr.base?.ref === 'main' && pr.head?.repo?.full_name === REPO, 'PR_SOURCE');
   const changed = prChanges(pr.base.sha, pr.head.sha, repoRoot);
+  // A protected-base check must also verify a proposed G2 transition. Read
+  // only a bounded JSON blob by object ID, never a program from the PR.
+  if (changed.includes(CONTRACT) && (nativeContext || process.env.GITHUB_EVENT_NAME === 'pull_request_target')) {
+    const proposed = JSON.parse(execFileSync('git',
+      ['-c', 'core.hooksPath=/dev/null', 'cat-file', 'blob', pr.head.sha + ':' + CONTRACT],
+      {cwd:repoRoot, encoding:'utf8', timeout:5000, maxBuffer:1000000,
+        env:{PATH:process.env.PATH,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null'}}));
+    const nextG2 = proposed.stages?.[1];
+    must(nextG2?.id === 'S4-G2', 'G2_STAGE_REQUIRED');
+    if (nextG2.status === 'ACCEPTED' && release.stages[1].status !== 'ACCEPTED') {
+      must(changed.length === 1 && status.nextStage === 'S4-G2', 'G2_SEPARATE_TRANSITION');
+      const transition = structuredClone(release);
+      Object.assign(transition.stages[1], {status:'ACCEPTED',
+        proof:nextG2.proof, acceptanceSha:nextG2.acceptanceSha});
+      must(JSON.stringify(transition) === JSON.stringify(proposed), 'G2_TRANSITION_ONLY');
+      const verifiedG2 = await verifyStageRuns({stages:[nextG2]}, token, reader);
+      validateContract(proposed, trackedFiles(repoRoot), new Set([...verifiedRuns, ...verifiedG2]));
+    }
+  }
   const baseHasContract = (() => {
     try {
       execFileSync('git', ['cat-file', '-e', pr.base.sha + ':' + CONTRACT], { cwd: repoRoot, stdio: 'ignore' });
