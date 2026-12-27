@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { safeLoginRedirect } from '@/lib/auth-redirect';
 import crypto from 'crypto';
 import { getSession, isSessionSecretConfigured } from '@/lib/auth';
 import { getGoogleOAuthRedirectUri, safeAuthRedirectPath } from '@/lib/auth/app-url';
@@ -26,13 +27,17 @@ function googleAuthUrl(params: Record<string, string>): string {
 export async function GET(req: Request) {
   const clientId = (process.env.GOOGLE_CLIENT_ID || process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || '').trim();
   const clientSecret = (process.env.GOOGLE_CLIENT_SECRET || '').trim();
-  const debug = new URL(req.url).searchParams.get('debug') === '1';
-  const plan = new URL(req.url).searchParams.get('plan');
-  const redirectPath = safeAuthRedirectPath(new URL(req.url).searchParams.get('redirect'));
+  const params = new URL(req.url).searchParams;
+  const loginOnly = params.get('intent') === 'login';
+  const entry = loginOnly ? '/login' : '/connect';
+  const debug = !loginOnly && params.get('debug') === '1';
+  const plan = loginOnly ? null : params.get('plan');
+  const target = params.get('redirect');
+  const redirectPath = loginOnly ? safeLoginRedirect(target) : safeAuthRedirectPath(target);
   const googleRedirectUri = getGoogleOAuthRedirectUri();
 
   if (!clientId || !clientSecret) {
-    const url = new URL('/connect', getRequestOrigin(req));
+    const url = new URL(entry, getRequestOrigin(req));
     url.searchParams.set('redirect', redirectPath);
     url.searchParams.set('google_error', 'not_configured');
     if (debug) url.searchParams.set('debugGoogle', '1');
@@ -40,7 +45,7 @@ export async function GET(req: Request) {
   }
 
   if (!isSessionSecretConfigured()) {
-    const url = new URL('/connect', getRequestOrigin(req));
+    const url = new URL(entry, getRequestOrigin(req));
     url.searchParams.set('redirect', redirectPath);
     url.searchParams.set('google_error', 'session_not_configured');
     if (debug) url.searchParams.set('debugGoogle', '1');
@@ -56,6 +61,7 @@ export async function GET(req: Request) {
     return NextResponse.redirect(new URL(redirectPath, origin));
   }
   session.googleOauthState = state;
+  session.googleOauthLoginOnly = loginOnly;
   session.googleOauthPlan = plan;
   session.googleOauthRedirect = redirectPath;
   await session.save();

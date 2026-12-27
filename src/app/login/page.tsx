@@ -1,21 +1,39 @@
 'use client';
 
-import { useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { Suspense, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { useGoogleSignIn } from '@/components/OnboardingPageContent';
 import Link from 'next/link';
 import { useTranslation } from '@/i18n/useTranslation';
 import { safeLoginRedirect } from '@/lib/auth-redirect';
 
 export default function LoginPage() {
+  return <Suspense><LoginForm /></Suspense>;
+}
+
+function LoginForm() {
   const router = useRouter();
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
+  const params = useSearchParams();
+  const destination = safeLoginRedirect(params.get('redirect'));
+  const ru = locale === 'ru';
+  const fallback = ru
+    ? 'Не удалось войти через Google. Войдите по почте и паролю.'
+    : 'Google sign-in failed. Sign in with your email and password.';
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [googleError, setGoogleError] = useState(params.has('google_error') ? 'google_login_failed' : '');
+  const {
+    googleReady, googleConfigLoading, googleOAuthMode, gsiButtonHostRef,
+    emailRequestPendingRef, gisRequestPendingRef, handleGoogle,
+  } = useGoogleSignIn({ mode: 'existing', afterAuthRedirect: destination, setLoading, setError: setGoogleError });
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading || emailRequestPendingRef.current || gisRequestPendingRef.current) return;
+    setGoogleError('');
     setError('');
 
     if (!email.trim() || !password) {
@@ -23,6 +41,7 @@ export default function LoginPage() {
       return;
     }
 
+    emailRequestPendingRef.current = true;
     setLoading(true);
     try {
       const res = await fetch('/api/auth/login', {
@@ -31,15 +50,15 @@ export default function LoginPage() {
         body: JSON.stringify({ email: email.trim(), password }),
       });
       const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || t('signup.errorGeneric'));
+      if (!res.ok || data?.ok !== true) {
+        setError(data?.error || t('signup.errorGeneric'));
         return;
       }
-      const params = new URLSearchParams(window.location.search);
-      router.push(safeLoginRedirect(params.get('redirect')));
+      router.push(destination);
     } catch {
       setError(t('signup.errorGeneric'));
     } finally {
+      emailRequestPendingRef.current = false;
       setLoading(false);
     }
   };
@@ -58,7 +77,33 @@ export default function LoginPage() {
           {t('login.subtitle')}
         </p>
 
-        <form onSubmit={handleSubmit} className="mt-8 space-y-4">
+        {googleReady && (
+          <div className="mt-7">
+            {googleOAuthMode === 'gis' ? (
+              <div className="flex min-h-11 justify-center" inert={loading}>
+                <div ref={gsiButtonHostRef} className="w-full max-w-[400px] min-w-0" />
+              </div>
+            ) : (
+              <button type="button" disabled={loading} onClick={() => { setError(''); handleGoogle(); }}
+                className="w-full rounded-lg border border-slate-300 bg-white px-4 py-3 font-medium text-slate-900 hover:bg-slate-50 disabled:opacity-60">
+                {ru ? 'Войти через Google' : 'Sign in with Google'}
+              </button>
+            )}
+            <div className="mt-5 flex items-center gap-3 text-sm text-slate-500">
+              <span className="h-px flex-1 bg-slate-200" />
+              {ru ? 'или по почте' : 'or use email'}
+              <span className="h-px flex-1 bg-slate-200" />
+            </div>
+          </div>
+        )}
+        {googleError ? <p role="alert" className="mt-3 text-sm text-red-700">{fallback}</p> :
+          !googleConfigLoading && !googleReady && (
+            <p className="mt-4 text-center text-sm text-slate-600" role="status">
+              {ru ? 'Google сейчас недоступен. Войдите по почте.' : 'Google is unavailable. Use email to sign in.'}
+            </p>
+          )}
+
+        <form onSubmit={handleSubmit} className="mt-5 space-y-4">
           <div>
             <label htmlFor="email" className="block text-sm font-medium text-slate-700 mb-1">
               {t('signup.emailLabel')}
@@ -112,7 +157,7 @@ export default function LoginPage() {
           <p className="text-center text-sm text-slate-500">
             {t('login.signUpPrompt')}{' '}
             <Link
-              href={`/connect${typeof window !== 'undefined' && window.location.search ? window.location.search : ''}`}
+              href={`/connect${params.size ? `?${params}` : ''}`}
               className="text-slate-900 font-medium hover:underline"
             >
               {t('cta.startTrial')}

@@ -4,7 +4,9 @@ import { OAuth2Client } from 'google-auth-library';
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
 import { supabase } from '@/lib/supabase';
-import { getSession } from '@/lib/auth';
+import { getSession, isSessionSecretConfigured } from '@/lib/auth';
+import { existingGoogleAccount } from '@/lib/auth/google-existing';
+import { safeLoginRedirect } from '@/lib/auth-redirect';
 import { getGoogleOAuthRedirectUri, safeAuthRedirectPath } from '@/lib/auth/app-url';
 import { ensureAccountForUser } from '@/lib/accounts';
 
@@ -56,14 +58,18 @@ export async function GET(req: Request) {
   const url = new URL(req.url);
   const code = url.searchParams.get('code') || '';
   const state = url.searchParams.get('state') || '';
-  const debug = url.searchParams.get('debug') === '1';
+  const session = isSessionSecretConfigured() ? await getSession() : null;
+  const loginOnly = session?.googleOauthLoginOnly === true;
+  const debug = !loginOnly && url.searchParams.get('debug') === '1';
   const googleRedirectUri = getGoogleOAuthRedirectUri();
 
   const origin = getRequestOrigin(req);
-  let redirectPath = '/dashboard';
+  const redirectPath = loginOnly
+    ? safeLoginRedirect(session?.googleOauthRedirect ?? null)
+    : safeAuthRedirectPath(session?.googleOauthRedirect);
   const fail = (reason: string) => {
-    const u = new URL('/connect', origin);
-    u.searchParams.set('google_error', reason);
+    const u = new URL(loginOnly ? '/login' : '/connect', origin);
+    u.searchParams.set('google_error', loginOnly ? 'login_failed' : reason);
     u.searchParams.set('redirect', redirectPath);
     if (debug) u.searchParams.set('debugGoogle', '1');
     return NextResponse.redirect(u);
@@ -82,13 +88,12 @@ export async function GET(req: Request) {
     hasCookieHeader: Boolean(req.headers.get('cookie')),
   });
 
-  if (!code || !state) return fail('missing_params');
+  if (!session) return fail('session_not_configured');
 
   const clientId = (process.env.GOOGLE_CLIENT_ID || process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || '').trim();
   const clientSecret = (process.env.GOOGLE_CLIENT_SECRET || '').trim();
   if (!clientId || !clientSecret) return fail('not_configured');
 
-  const session = await getSession();
   console.info('[GoogleOAuth][callback] session pre-check', {
     hasUserId: Boolean(session.userId),
     hasExpectedState: Boolean(session.googleOauthState),
@@ -96,12 +101,13 @@ export async function GET(req: Request) {
 
   const expectedState = session.googleOauthState;
   const plan = session.googleOauthPlan;
-  redirectPath = safeAuthRedirectPath(session.googleOauthRedirect);
   session.googleOauthState = undefined;
+  session.googleOauthLoginOnly = undefined;
   session.googleOauthPlan = undefined;
   session.googleOauthRedirect = undefined;
   await session.save();
 
+  if (!code || !state) return fail('missing_params');
   if (!expectedState || expectedState !== state) return fail('bad_state');
 
   try {
@@ -130,8 +136,12 @@ export async function GET(req: Request) {
       .maybeSingle();
     if (lookupErr) throw lookupErr;
 
+    if (loginOnly && ((session.userId && session.userId !== existing?.id) ||
+        !await existingGoogleAccount(payload, clientId, existing))) return fail('login_failed');
+
     let userId = existing?.id as string | undefined;
     if (!userId) {
+      if (loginOnly) return fail('login_failed');
       const passwordHash = await bcrypt.hash(randomPassword(), 10);
       const { data: created, error: createErr } = await supabase
         .from('users')
@@ -149,12 +159,10 @@ export async function GET(req: Request) {
     await session.save();
 
     console.info('[GoogleOAuth][callback] session created', {
-      userId,
-      email,
       hasCookieHeaderAfterSave: Boolean(req.headers.get('cookie')),
     });
 
-    await ensureAccountForUser(
+    if (!loginOnly) await ensureAccountForUser(
       { userId: userId!, email, selectedPlan: plan, ...(await getIsRuHost() ? { ruCommercial: true } : { deferTrial: true }) }
     );
 
@@ -165,6 +173,7 @@ export async function GET(req: Request) {
     });
     return NextResponse.redirect(new URL(redirectPath, origin));
   } catch (err) {
+    if (loginOnly) return fail('login_failed');
     console.error('[GoogleOAuth][callback]', err);
     if (debug) {
       const u = new URL('/connect', origin);

@@ -8,6 +8,7 @@ export type SessionData = {
   // OAuth transient state (must not be relied on long-term)
   googleOauthState?: string;
   googleOauthPlan?: unknown;
+  googleOauthLoginOnly?: boolean;
   googleOauthRedirect?: string;
 };
 
