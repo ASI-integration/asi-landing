@@ -12,7 +12,7 @@ import { RU_CONNECT_HREF } from '@/components/ru/ConnectCta';
 import { RU_PUBLIC_ORIGIN } from '@/config/publicOrigins';
 
 vi.mock('next/navigation', () => ({ usePathname: () => '/ru' }));
-const ownerLink = 'href="https://app.asi-global.ru/owner?lang=ru&amp;vertical=platform"';
+const ownerLink = 'href="https://app.asi-global.ru/login?redirect=%2Fdashboard"';
 const render = () => renderToStaticMarkup(React.createElement(HomeRu));
 
 describe('RU showcase — application, setup and owner access', () => {
@@ -285,6 +285,7 @@ describe('Six-page ASI residential showcase', () => {
       expect(pilot[0]).toContain('href="/ru/early-access"');
       expect(html.match(/href="\/ru\/early-access"/g)).toHaveLength(1);
       expect(html.split(ownerLink)).toHaveLength(2);
+      expect(html).not.toContain('https://app.asi-global.ru/owner');
       expect(html.match(/<header\b[\s\S]*?<\/header>/)?.[0]).toContain(ownerLink);
       expect(html).toContain('>Войти в кабинет<');
       expect(html).not.toMatch(/href="\/(?:api\/)?owner[/?"]|Войти \/ подключиться/);

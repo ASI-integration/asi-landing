@@ -69,7 +69,7 @@ describe('RU-02/RU-03 closed-beta spine + pilot boundary', () => {
     expect(home).toContain('<StrShowcaseHeader />');
     expect(showcase).toContain("primaryCta={{ href: STR_OWNER_HREF, label: 'Войти в кабинет' }}");
     expect(showcase).toContain('showLogin={false}');
-    expect(config).toContain("STR_OWNER_HREF = 'https://app.asi-global.ru/owner?lang=ru&vertical=platform'");
+    expect(config).toContain("STR_OWNER_HREF = 'https://app.asi-global.ru/login?redirect=%2Fdashboard'");
     expect(home).toContain('<ConnectCta {...SETUP_CTA} />');
 
     expect(ruNavMainLinks).toContainEqual({ href: '/ru/early-access', label: 'Пилот' });

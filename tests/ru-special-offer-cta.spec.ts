@@ -32,7 +32,7 @@ test.describe('RU homepage connection CTA click-through (read-only)', () => {
     expect(home?.status() ?? 0).toBeLessThan(400);
 
     await expect(page.locator('#special-offer')).toBeVisible();
-    const owner = 'https://app.asi-global.ru/owner?lang=ru&vertical=platform';
+    const owner = 'https://app.asi-global.ru/login?redirect=%2Fdashboard';
     const header = page.locator('header');
     const menu = header.getByRole('button', { name: 'Открыть меню' });
     const mobile = await menu.isVisible();
@@ -41,6 +41,7 @@ test.describe('RU homepage connection CTA click-through (read-only)', () => {
     await expect(ownerLink).toHaveCount(1);
     await expect(ownerLink).toBeVisible();
     await expect(ownerLink).toHaveAttribute('href', owner);
+    await expect(header.locator('a[href^="https://app.asi-global.ru/owner"]')).toHaveCount(0);
     if (mobile) await header.getByRole('button', { name: 'Закрыть меню' }).click();
 
     const apply = page.getByRole('link', { name: 'Подключить первый объект', exact: true });
