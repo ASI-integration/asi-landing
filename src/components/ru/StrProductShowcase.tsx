@@ -1,18 +1,15 @@
 import Link from 'next/link';
 import type { Metadata } from 'next';
 import { BrandHeadline, BrandPrimaryCta, BrandSection } from '@/components/brand';
-import { RU_CONNECT_HREF } from '@/components/ru/ConnectCta';
 import { RuPublicNavHeader } from '@/components/ru/RuPublicNavHeader';
 import { RuComplianceFooter } from '@/components/ru/RuComplianceFooter';
 import { RuCommercialTimeline } from '@/components/ru/RuCommercialTimeline';
 import { StrCommercialOffer } from '@/components/ru/StrCommercialOffer';
 import { RU_PUBLIC_ORIGIN } from '@/config/publicOrigins';
-import { MARIA_CONVERSATION_HREF, STR_DEMO_HREF, STR_NAV_LINKS, STR_PRODUCTS, strProductHref, type StrProduct } from '@/config/strProductShowcase';
+import { MARIA_CONVERSATION_HREF, STR_OWNER_HREF, STR_DEMO_HREF, STR_NAV_LINKS, STR_PRODUCTS, strProductHref, type StrProduct } from '@/config/strProductShowcase';
+import styles from './StrShowcase.module.css';
 
-// Sign-in and first-time registration use the same self-service route on main.
-export function StrShowcaseHeader({
-  primaryCta = { href: RU_CONNECT_HREF, label: 'Подключиться' },
-}: { primaryCta?: { href: string; label: string } }) {
+export function StrShowcaseHeader() {
   return (
     <RuPublicNavHeader
       density="landing"
@@ -20,28 +17,42 @@ export function StrShowcaseHeader({
       showContacts
       showLogin={false}
       mainLinks={STR_NAV_LINKS}
-      primaryCta={{ href: primaryCta.href, label: `Войти / ${primaryCta.label.toLowerCase()}` }}
+      primaryCta={{ href: STR_OWNER_HREF, label: 'Войти в кабинет' }}
     />
   );
 }
 
 export function MariaShowcase({ question }: { question?: string }) {
   return (
-    <section id="maria" aria-labelledby="maria-title" className="mx-auto max-w-3xl text-center scroll-mt-24">
+    <section id="maria" aria-labelledby="maria-title" className={styles.maria}>
       <picture>
         <source media="(max-width: 640px)" srcSet="/brand/asi-global-maria-mobile.webp" />
-        <img src="/brand/asi-global-maria.webp" alt="Мария — виртуальный представитель ASI Global" width={1200} height={900} className="mx-auto block w-full max-w-[30rem] h-auto rounded-xl shadow-sm" />
+        <img src="/brand/asi-global-maria.webp" alt="Мария, виртуальный представитель ASI Global" width={1200} height={900} fetchPriority="high" />
       </picture>
-      <h2 id="maria-title" className="mt-3 font-serif text-2xl sm:text-3xl text-asi-navy">Мария</h2>
-      <p className="mt-1 text-sm sm:text-base text-asi-navy/75">Виртуальный представитель ASI Global. {question ? 'Обсудите свой объект и этот продукт.' : 'Спросите, как система сработает именно на ваших квартирах.'}</p>
-      {question && <p className="mt-3 text-base font-medium text-asi-navy">«{question}»</p>}
-      <a href={MARIA_CONVERSATION_HREF} data-testid="maria-conversation" aria-label="Открыть диалог с Марией" className="mx-auto mt-3 flex w-fit min-h-11 flex-col items-center gap-1 font-semibold text-asi-navy focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-asi-gold">
-        <span className="grid h-16 w-16 place-items-center rounded-full bg-asi-navy text-white">
-          <svg width="29" height="29" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M9 22h6"/></svg>
-        </span>
-        Поговорить с Марией
-      </a>
-      <p className="mt-1 text-xs sm:text-sm text-asi-navy/70">Откроется живой текстовый диалог — без регистрации и звонков. Голосовой режим сейчас проходит проверку.</p>
+      <div className={styles.mariaBody}>
+        <div className={styles.identity}>
+          <h2 id="maria-title">Мария</h2>
+          <span>Ваш консультант ASI Global</span>
+        </div>
+        <p className={styles.greeting}>
+          {question ? (
+            <>Здравствуйте! Вот о чём меня можно спросить.<br />«{question}»</>
+          ) : (
+            'Здравствуйте! Расскажите, сколько у вас квартир и как вы сейчас ими управляете. Покажу, какие задачи ASI может взять на себя.'
+          )}
+        </p>
+        <a href={MARIA_CONVERSATION_HREF} data-testid="maria-conversation" className={styles.talk}>
+          <span className={styles.mic} aria-hidden="true">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7">
+              <rect x="9" y="2" width="6" height="13" rx="3" />
+              <path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M9 22h6" />
+            </svg>
+          </span>
+          <span>Поговорить с Марией<span className={styles.detail}>Открыть текстовый диалог</span></span>
+          <span className={styles.arrow} aria-hidden="true">→</span>
+        </a>
+        <p className={styles.note}>Без регистрации. Голосовой режим пока проверяется.</p>
+      </div>
     </section>
   );
 }
@@ -103,7 +114,6 @@ export function StrProductLanding({ product }: { product: StrProduct }) {
         <BrandSection variant="paper" className="!py-8 sm:!py-12">
           <BrandHeadline className="text-2xl sm:text-3xl">Как это работает на одном объекте</BrandHeadline>
           <p className="mt-4 max-w-3xl text-base sm:text-lg leading-relaxed text-asi-navy/75">{product.scenario}</p>
-          <a href={`${STR_DEMO_HREF}#${product.demo}`} className="mt-4 inline-flex min-h-11 items-center font-semibold underline underline-offset-4">Открыть учебный пример →</a>
           <h2 className="mt-9 font-serif text-2xl font-semibold">Часть единой системы ASI</h2>
           <p className="mt-3 max-w-3xl text-base leading-relaxed text-asi-navy/75">{product.connection}</p>
           <p className="mt-4 max-w-3xl text-base leading-relaxed text-asi-navy/75">Первые четыре продукта подхватывают данные друг друга. В учебной цепочке они связаны с ASI Finance, UnitWork и Performance. Первую реальную квартиру подключим на пилоте.</p>
@@ -113,7 +123,6 @@ export function StrProductLanding({ product }: { product: StrProduct }) {
           <StrCommercialOffer><RuCommercialTimeline compact /></StrCommercialOffer>
           <div className="mt-6 flex flex-wrap items-center gap-4">
             <BrandPrimaryCta href="/ru/early-access">Оставить заявку на пилот</BrandPrimaryCta>
-            <a href={MARIA_CONVERSATION_HREF} className="inline-flex min-h-11 items-center font-semibold underline underline-offset-4">Задать любой вопрос Марии</a>
           </div>
         </BrandSection>
       </main>

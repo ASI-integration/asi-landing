@@ -12,12 +12,20 @@ import { RU_CONNECT_HREF } from '@/components/ru/ConnectCta';
 import { RU_PUBLIC_ORIGIN } from '@/config/publicOrigins';
 
 vi.mock('next/navigation', () => ({ usePathname: () => '/ru' }));
+const ownerLink = 'href="https://app.asi-global.ru/owner?lang=ru&amp;vertical=platform"';
 const render = () => renderToStaticMarkup(React.createElement(HomeRu));
 
-describe('RU owner connection journey — approved 2026-09-21', () => {
+describe('RU showcase — application, setup and owner access', () => {
   it('renders the approved problem-to-action flow in order', () => {
     const html = render();
-    expect(html).toContain('Посуточная аренда без ручной рутины');
+    expect(html).toContain('Управление посуточной арендой');
+    expect(html).toMatch(/<h1>Вы — управляете\.<br\s*\/?><em>ASI — выполняет\.<\/em><\/h1>/);
+    expect(html).toContain('Без отдельного штата бронистов, администраторов и управляющих.');
+    expect(html).toContain('Цены, правила, контроль и нестандартные решения.');
+    expect(html).toContain('Брони, сообщения гостям, координация уборки и расчёты.');
+    expect(html).toContain('после настройки и проверки на вашем объекте');
+    expect(html).toContain('горничные, мастера');
+    expect(html).toContain('Настройка — 0 ₽. Затем отдельные 14 дней бесплатно.');
     expect(html).toContain('id="residential"');
     expect(html).toContain('id="commercial"');
     expect(html).toContain('id="maria"');
@@ -26,9 +34,7 @@ describe('RU owner connection journey — approved 2026-09-21', () => {
     const sections = [
       'coordination',
       'location-precheck',
-      'quick-connect-1',
       'how-it-works',
-      'quick-connect-2',
       'automation-gap',
       'capabilities',
       'special-offer',
@@ -64,24 +70,33 @@ describe('RU owner connection journey — approved 2026-09-21', () => {
     expect(hero).toContain('0 ₽ доплаты в подписке');
     expect(hero).toContain('на учебной квартире «Нева · 01»');
     expect(hero).toContain('На реальные объекты выходим в пилоте — после согласования и технической приёмки.');
-    expect(hero).toContain('Пройти сквозную демонстрацию');
+    expect(hero).toContain('href="/demo/residential.html">Посмотреть демо →');
+    expect(hero).toContain('href="/ru/early-access">Подключить первый объект');
+    expect(html.match(/href="\/demo\/residential\.html"/g)).toHaveLength(1);
     for (const product of ['Анализ локации', 'Коммуникации с гостями', 'Управление бронированиями', 'Менеджер каналов ASI']) expect(hero).toContain(product);
     expect(hero).toContain('id="connected-journey"');
     for (const moduleName of ['ASI Finance', 'UnitWork', 'Performance']) expect(hero).toContain(moduleName);
     expect(hero).toContain('https://app.asi-global.ru/julia-v8/guest');
     expect(hero).toContain('/ru/early-access');
-    expect(hero).toContain('Откроется живой текстовый диалог — без регистрации и звонков. Голосовой режим сейчас проходит проверку.');
+    expect(hero).toContain('Открыть текстовый диалог');
+    expect(hero).toContain('Без регистрации. Голосовой режим пока проверяется.');
+    expect(hero).toContain('Здравствуйте! Расскажите, сколько у вас квартир');
     expect(hero).toContain('Поговорить с Марией');
-    expect(hero).toMatch(/<a\b[^>]* href="\/ru\/connect"[^>]*>Войти \/ подключиться<\/a>/);
-    expect(hero).not.toContain('app.asi-global.ru/owner');
+    expect(hero).toContain(ownerLink);
+    expect(hero).not.toContain('href="/ru/connect"');
     expect(hero).not.toContain('<iframe');
     expect(html.match(/data-testid="maria-conversation"/g)).toHaveLength(1);
   });
 
-  it('preserves the remaining wide CTAs and connection flow', () => {
+  it('keeps exactly one setup action after the offer and no competing CTAs around details', () => {
     const html = render();
     const wideActions = html.match(/<a[^>]*data-testid="start-connection"[^>]*>/g) ?? [];
-    expect(wideActions).toHaveLength(4);
+    expect(wideActions).toHaveLength(1);
+    expect(html.match(/href="\/ru\/connect"/g)).toHaveLength(1);
+    expect(html.match(/<details\b/g)).toHaveLength(3);
+    expect(html.slice(0, html.indexOf('id="pilot-form"'))).not.toContain('data-testid="start-connection"');
+    expect(html.slice(html.indexOf('id="pilot-form"'))).toContain('data-testid="start-connection"');
+    expect(html).not.toMatch(/quick-connect-[12]|ДОБАВИТЬ ОБЪЕКТ|ПРОДОЛЖИТЬ НАСТРОЙКУ|ПОДКЛЮЧИТЬСЯ/);
     for (const action of wideActions) expect(action).toContain(`href="${RU_CONNECT_HREF}"`);
 
     expect(html).toContain('id="special-offer"');
@@ -92,9 +107,9 @@ describe('RU owner connection journey — approved 2026-09-21', () => {
     }
     expect(html).not.toContain('id="pricing"');
     expect(html).not.toContain('href="/ru#pricing"');
-    expect(html).toContain('>Войти / подключиться<');
-    expect(html).toContain('ПОДКЛЮЧИТЬСЯ');
-    expect(html).toContain('Войти / подключиться');
+    expect(html).toContain('>Войти в кабинет<');
+    expect(html).toContain('Перейти к настройке объекта');
+    expect(html).not.toContain('Войти / подключиться');
     expect(html).toContain('href="/ru/how-it-works#automation-history"');
     expect(html).toContain('href="/ru/location-analysis?mode=residential#location-check"');
     expect(html).toContain('href="/ru/location-report/sample"');
@@ -182,7 +197,7 @@ describe('RU owner connection journey — approved 2026-09-21', () => {
 
 describe('Six-page ASI residential showcase', () => {
   const productRoutes = ['/ru/products/location', '/ru/products/guest-communications', '/ru/products/booking-management', '/ru/products/channel-manager'];
-  it('puts central Maria before the four detailed product links', () => {
+  it('puts the Maria card before the four detailed product links', () => {
     const html = render();
     const hero = html.slice(html.indexOf('id="about"'), html.indexOf('<details'));
     expect(hero.indexOf('id="maria"')).toBeLessThan(hero.indexOf('id="residential"'));
@@ -208,7 +223,7 @@ describe('Six-page ASI residential showcase', () => {
       expect(html).toContain('Если вы не подключите оплату, платный период не начнётся.');
       expect(html).toContain('Автоматическое списание возможно только после подтверждения технической готовности и вашего отдельного согласия на регулярные списания.');
       expect(html).toContain('Это предварительный тариф. Окончательную стоимость согласуем с вами до подключения подписки.');
-      expect(html).toContain(`href="/demo/residential.html#${fragments[index]}"`);
+      expect(html.split(`href="/demo/residential.html#${fragments[index]}"`)).toHaveLength(2);
       const cards = html.match(/<ul[^>]*aria-label="Четыре первых продукта ASI"[^>]*>([\s\S]*?)<\/ul>/)?.[1] ?? '';
       const active = cards.match(/<a\b[^>]*aria-current="page"[^>]*>/g) ?? [];
       expect(active).toHaveLength(1);
@@ -263,10 +278,28 @@ describe('Six-page ASI residential showcase', () => {
       expect(text).toContain('Предварительно — 2 000 ₽ за объект в месяц');
       expect(text).toContain('Менеджер каналов включён в стоимость подписки без дополнительной платы.');
       expect(html).not.toMatch(/ВЗИ|платный отчёт|без дублирования аналитического модуля|Проверка локации и доходности/i);
-      const pilot = html.match(/<a\b[^>]*>Оставить заявку на пилот<\/a>/g) ?? [];
-      expect(pilot.length).toBeGreaterThan(0);
-      for (const link of pilot) expect(link).toContain('href="/ru/early-access"');
-      expect(html).toMatch(/<a\b[^>]* href="\/ru\/connect"[^>]*>Войти \/ подключиться<\/a>/);
+      expect(html).not.toMatch(/(?:7|семь|семи)\s+дн(?:ей|я)/iu);
+      expect(text).toContain('Срок настройки согласуем после проверки объекта и способов подключения.');
+      const pilot = html.match(/<a\b[^>]*>(?:Оставить заявку на пилот|Подключить первый объект)<\/a>/g) ?? [];
+      expect(pilot).toHaveLength(1);
+      expect(pilot[0]).toContain('href="/ru/early-access"');
+      expect(html.match(/href="\/ru\/early-access"/g)).toHaveLength(1);
+      expect(html.split(ownerLink)).toHaveLength(2);
+      expect(html.match(/<header\b[\s\S]*?<\/header>/)?.[0]).toContain(ownerLink);
+      expect(html).toContain('>Войти в кабинет<');
+      expect(html).not.toMatch(/href="\/(?:api\/)?owner[/?"]|Войти \/ подключиться/);
+      expect(html.match(/href="\/ru\/connect"/g) ?? []).toHaveLength(Page === HomeRu ? 1 : 0);
+      const mariaCard = html.match(/<section id="maria"[\s\S]*?<\/section>/)?.[0] ?? '';
+      expect(html.match(/id="maria"/g)).toHaveLength(1);
+      expect(mariaCard).toContain('id="maria-title">Мария</h2>');
+      expect(mariaCard).toContain('Ваш консультант ASI Global');
+      expect(mariaCard).toContain('Здравствуйте!');
+      expect(mariaCard).toContain('/brand/asi-global-maria-mobile.webp');
+      expect(mariaCard).toContain('/brand/asi-global-maria.webp');
+      expect(mariaCard).toContain('Открыть текстовый диалог');
+      expect(mariaCard).toContain('Голосовой режим пока проверяется.');
+      expect(mariaCard).toMatch(/data-testid="maria-conversation"[^>]*>[\s\S]*?<svg\b/);
+      expect(html.match(/href="https:\/\/app\.asi-global\.ru\/julia-v8\/guest"/g)).toHaveLength(1);
       expect(html.match(/<footer/g)).toHaveLength(1);
       return text;
     });

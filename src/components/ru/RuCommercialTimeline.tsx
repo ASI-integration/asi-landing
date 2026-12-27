@@ -3,7 +3,7 @@ export function RuCommercialTimeline({ compact = false }: { compact?: boolean })
     {
       title: 'Подключение и настройка',
       value: '0 ₽',
-      detail: 'Обычно до 7 дней — срок зависит от объекта и интеграций',
+      detail: 'Срок настройки согласуем после проверки объекта и способов подключения.',
     },
     {
       title: 'Полноценная работа ASI',

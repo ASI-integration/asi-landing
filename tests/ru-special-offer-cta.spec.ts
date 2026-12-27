@@ -20,7 +20,7 @@ async function expectStatusOk(
 }
 
 test.describe('RU homepage connection CTA click-through (read-only)', () => {
-  test('wide CTAs, header/nav/footer and location links', async ({
+  test('one setup CTA, separate application and owner routes, header/nav/footer and location links', async ({
     page,
     request,
     baseURL,
@@ -32,35 +32,39 @@ test.describe('RU homepage connection CTA click-through (read-only)', () => {
     expect(home?.status() ?? 0).toBeLessThan(400);
 
     await expect(page.locator('#special-offer')).toBeVisible();
-    const wideCtas = page.locator('[data-testid="start-connection"]');
-    await expect(wideCtas).toHaveCount(4);
+    const owner = 'https://app.asi-global.ru/owner?lang=ru&vertical=platform';
+    const header = page.locator('header');
+    const menu = header.getByRole('button', { name: 'Открыть меню' });
+    const mobile = await menu.isVisible();
+    if (mobile) await menu.click();
+    const ownerLink = header.getByRole('link', { name: 'Войти в кабинет', exact: true });
+    await expect(ownerLink).toHaveCount(1);
+    await expect(ownerLink).toBeVisible();
+    await expect(ownerLink).toHaveAttribute('href', owner);
+    if (mobile) await header.getByRole('button', { name: 'Закрыть меню' }).click();
 
-    for (let i = 0; i < 4; i++) {
-      await page.goto('/ru', { waitUntil: 'domcontentloaded' });
-      const cta = page.locator('[data-testid="start-connection"]').nth(i);
-      await expect(cta).toHaveAttribute('href', '/ru/connect');
-      await Promise.all([
-        page.waitForURL(/\/ru\/connect(?:[?#]|$)/),
-        cta.click(),
-      ]);
-    }
-
-    expect(
-      (await page.goto('/ru/connect', { waitUntil: 'domcontentloaded' }))?.status() ?? 0,
-    ).toBeLessThan(400);
+    const apply = page.getByRole('link', { name: 'Подключить первый объект', exact: true });
+    await expect(page.locator('a[href="/ru/early-access"]')).toHaveCount(1);
+    await expect(apply).toHaveAttribute('href', '/ru/early-access');
+    await Promise.all([page.waitForURL(/\/ru\/early-access(?:[?#]|$)/), apply.click()]);
 
     await page.goto('/ru', { waitUntil: 'domcontentloaded' });
-    const headerCta = page.locator('header').getByRole('link', { name: /Войти \/ подключить/i });
-    await expect(headerCta.first()).toBeVisible();
-    await expect(headerCta.first()).toHaveAttribute('href', '/ru/connect');
+    await expect(page.getByTestId('start-connection')).toHaveCount(1);
+    const setup = page.locator('#pilot-form').getByTestId('start-connection');
+    await expect(setup).toHaveAttribute('href', '/ru/connect');
+    await expect(page.locator('a[href="/ru/connect"]')).toHaveCount(1);
+    await Promise.all([page.waitForURL(/\/ru\/connect(?:[?#]|$)/), setup.click()]);
+    expect((await page.goto('/ru/connect', { waitUntil: 'domcontentloaded' }))?.status() ?? 0).toBeLessThan(400);
 
+    await page.goto('/ru', { waitUntil: 'domcontentloaded' });
     const footer = page.locator('footer');
     for (const label of ['Оферта', 'Политика конфиденциальности', 'Контакты']) {
       await expect(footer.getByRole('link', { name: label })).toBeVisible();
     }
 
     await page.goto('/ru/how-it-works', { waitUntil: 'domcontentloaded' });
-    const journeyNav = page.locator('header nav[aria-label="Основная навигация"]');
+    if (mobile) await menu.click();
+    const journeyNav = header.getByRole('navigation', { name: mobile ? 'Мобильная навигация' : 'Основная навигация' });
     for (const label of ['Пилот', 'Как это работает', 'Оценка локации']) {
       const link = journeyNav.getByRole('link', { name: label });
       await expect(link).toBeVisible();

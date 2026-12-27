@@ -1,5 +1,8 @@
 export const STR_DEMO_HREF = '/demo/residential.html';
 export const STR_REMOTE_HREF = '/ru/remote-management';
+// The existing RU cabinet lives separately. This site only links to it.
+export const STR_OWNER_HREF = 'https://app.asi-global.ru/owner?lang=ru&vertical=platform';
+
 // One existing conversation, no embedding, no credentials or auto-submitted messages.
 export const MARIA_CONVERSATION_HREF = 'https://app.asi-global.ru/julia-v8/guest';
 

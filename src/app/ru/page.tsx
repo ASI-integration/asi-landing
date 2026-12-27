@@ -2,7 +2,6 @@ import Link from 'next/link';
 import { RU_HOME_METADATA } from '@/config/ruHomeMetadata';
 import {
   BrandHeadline,
-  BrandPrimaryCta,
   BrandSection,
 } from '@/components/brand';
 import { ConnectCta, RU_CONNECT_HREF, RU_SPECIAL_OFFER_HREF } from '@/components/ru/ConnectCta';
@@ -12,8 +11,15 @@ import { STR_DEMO_HREF, STR_PRODUCTS, STR_REMOTE_HREF, strProductHref } from '@/
 import { RuCommunicationDemo } from '@/components/ru/RuCommunicationDemo';
 import { RuCommercialTimeline } from '@/components/ru/RuCommercialTimeline';
 import { StrCommercialOffer } from '@/components/ru/StrCommercialOffer';
+import styles from '@/components/ru/StrShowcase.module.css';
 
 export const metadata = RU_HOME_METADATA;
+
+const SETUP_CTA = {
+  href: RU_CONNECT_HREF,
+  title: 'Перейти к настройке объекта',
+  description: 'Если вы уже согласовали подключение, войдите или зарегистрируйтесь для настройки.',
+};
 
 const LOCATION_CHECK_HREF = '/ru/location-analysis?mode=residential#location-check';
 const LOCATION_SAMPLE_HREF = '/ru/location-report/sample';
@@ -51,22 +57,37 @@ const EXAMPLES = [
 export default function HomeRu() {
   return (
     <div className="font-sans bg-asi-ivory text-asi-navy antialiased">
-      <StrShowcaseHeader primaryCta={{ href: RU_CONNECT_HREF, label: 'Подключиться' }} />
+      <StrShowcaseHeader />
       <main>
         <section id="about" className="scroll-mt-24 bg-asi-ivory px-5 sm:px-8 pt-7 sm:pt-10 pb-8">
           <div className="mx-auto max-w-6xl text-center">
-            <BrandHeadline as="h1" className="text-3xl sm:text-5xl lg:text-[3.25rem] !leading-[1.08]">Посуточная аренда без ручной рутины</BrandHeadline>
-            <p className="mx-auto mt-3 max-w-3xl text-base sm:text-lg leading-relaxed text-asi-navy/75">Квартиры должны приносить деньги, а не забирать всё ваше время. ASI Global собирает выбор адреса, каналы продаж, общение с гостями, уборки и расчёты в одну систему. Вы ставите правила — рутину забирает ASI.</p>
-            <div className="mt-6"><MariaShowcase /></div>
-            <section id="residential" aria-labelledby="residential-title" className="mt-8 scroll-mt-24 text-left">
+            <div className={styles.hero}>
+              <div className={styles.head}>
+                <p className={styles.kicker}>Управление посуточной арендой</p>
+                <h1>Вы — управляете.<br /><em>ASI — выполняет.</em></h1>
+                <p className={styles.sub}>Без отдельного штата бронистов, администраторов и управляющих.</p>
+              </div>
+              <MariaShowcase />
+              <div className={styles.copy}>
+                <p className={styles.lead}>Управляйте своей недвижимостью напрямую — даже если находитесь в другом городе или стране.</p>
+                <p>Мы создаём систему, в которой собственник сам задаёт правила, контролирует результаты и принимает решения. ASI берёт на себя повседневные операции после настройки и проверки на вашем объекте.</p>
+                <div className={styles.roles}>
+                  <div><strong>Вы</strong><span>Цены, правила, контроль и нестандартные решения.</span></div>
+                  <div><strong>ASI</strong><span>Брони, сообщения гостям, координация уборки и расчёты.</span></div>
+                </div>
+                <p className={styles.onsite}>На месте — только необходимые исполнители. Это горничные, мастера и другие специалисты по ситуации.</p>
+                <div className={styles.actions}>
+                  <Link className={styles.primary} href="/ru/early-access">Подключить первый объект</Link>
+                  <a className={styles.secondary} href={STR_DEMO_HREF}>Посмотреть демо →</a>
+                </div>
+                <p className={styles.free}>Настройка — 0 ₽. Затем отдельные 14 дней бесплатно.</p>
+              </div>
+            </div>
+            <section id="residential" aria-labelledby="residential-title" className="mt-2 scroll-mt-24 border-t border-asi-border pt-6 text-left">
               <h2 id="residential-title" className="text-center font-serif text-2xl sm:text-3xl text-asi-navy">Четыре шага, с которых начинается порядок</h2>
               <p className="mx-auto mt-2 max-w-3xl text-center text-base leading-relaxed text-asi-navy/75">Одна карточка квартиры связывает четыре продукта. Посмотрите, как данные о брони помогают подготовить заезд и сверить оплату.</p>
               <div className="mt-5"><StrProductCards /></div>
               <p className="mt-4 text-center text-sm text-asi-navy/70">Все четыре продукта можно посмотреть прямо сейчас на учебной квартире «Нева · 01». На реальные объекты выходим в пилоте — после согласования и технической приёмки.</p>
-              <div className="mt-5 flex flex-wrap justify-center gap-4">
-                <a href={STR_DEMO_HREF} className="inline-flex min-h-11 items-center justify-center bg-asi-navy px-5 py-3 font-semibold text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-asi-gold">Пройти сквозную демонстрацию</a>
-                <Link href="/ru/early-access" className="inline-flex min-h-11 items-center font-semibold underline underline-offset-4">Оставить заявку на пилот</Link>
-              </div>
               <p className="mt-3 text-center text-sm text-asi-navy/70">Менеджер каналов уже включён в подписку без доплаты. Подключение и настройка — 0 ₽. Отдельные 14 дней бесплатной работы — только после готовности квартиры и согласованного старта.</p>
             </section>
             <section id="remote-management" className="mt-8 scroll-mt-24 border-t border-asi-border pt-5 text-left">
@@ -102,10 +123,6 @@ export default function HomeRu() {
             ))}
           </ol>
           <p className="mt-5 text-sm text-asi-navy/70">В демонстрации показан учебный сценарий. Подключение реальных площадок, банка и вашей квартиры проверяем перед стартом пилота.</p>
-          <div className="mt-6 flex flex-wrap items-center gap-4">
-            <BrandPrimaryCta href={STR_DEMO_HREF}>Открыть демонстрацию</BrandPrimaryCta>
-            <Link href="/ru/early-access" className="inline-flex min-h-11 items-center font-semibold underline underline-offset-4">Оставить заявку на пилот</Link>
-          </div>
           <div className="mt-8 border-t border-asi-border pt-6">
             <h2 className="font-serif text-2xl text-asi-navy">{SECONDARY_CAPABILITY.title}</h2>
             <p className="mt-2 text-base text-asi-navy/70">{SECONDARY_CAPABILITY.body}</p>
@@ -114,12 +131,10 @@ export default function HomeRu() {
             <h2 className="font-serif text-2xl text-asi-navy">Начните с одной квартиры</h2>
             <p className="mt-2 text-base text-asi-navy/70">Без оплаты на старте. Мы бесплатно подключаем и настраиваем объект. После согласования даты пилота у вас будет 14 дней, чтобы проверить работу ASI.</p>
             <a href={`/ru${RU_SPECIAL_OFFER_HREF}`} className="mt-3 inline-flex min-h-11 items-center font-semibold underline underline-offset-4">Посмотреть условия пилота и тарифы</a>
-            <div className="mt-4"><ConnectCta href={RU_CONNECT_HREF} title="ПОДКЛЮЧИТЬСЯ" description="Уже подали заявку? Войдите или зарегистрируйтесь для настройки объекта." /></div>
           </div>
-
         </BrandSection>
 
-        <details className="mx-auto max-w-6xl bg-asi-ivory px-5 sm:px-8">
+        <details className="mx-auto max-w-6xl border-b border-asi-border bg-asi-ivory px-5 sm:px-8">
           <summary className="cursor-pointer py-6 font-serif text-xl font-semibold">Как оценить локацию и расходы</summary>
           <div className="space-y-7 pb-8 leading-relaxed">
             <section id="coordination" className="scroll-mt-24">
@@ -137,13 +152,8 @@ export default function HomeRu() {
             </section>
           </div>
         </details>
-        <div className="mx-auto max-w-6xl px-5 sm:px-8 pb-5">
-            <div id="quick-connect-1" className="scroll-mt-24">
-              <ConnectCta href={RU_CONNECT_HREF} title="ДОБАВИТЬ ОБЪЕКТ" description="Регистрация или вход, затем настройка объекта." />
-            </div>
-        </div>
 
-        <details className="mx-auto max-w-6xl bg-asi-ivory px-5 sm:px-8">
+        <details className="mx-auto max-w-6xl border-b border-asi-border bg-asi-ivory px-5 sm:px-8">
           <summary className="cursor-pointer py-6 font-serif text-xl font-semibold">Четыре шага подключения</summary>
           <div className="pb-8 leading-relaxed">
             <section id="how-it-works" className="scroll-mt-24">
@@ -163,13 +173,8 @@ export default function HomeRu() {
             </section>
           </div>
         </details>
-        <div className="mx-auto max-w-6xl px-5 sm:px-8 pb-5">
-            <div id="quick-connect-2" className="scroll-mt-24">
-              <ConnectCta href={RU_CONNECT_HREF} title="ПРОДОЛЖИТЬ НАСТРОЙКУ" description="Войдите, чтобы указать площадки и правила дома." />
-            </div>
-        </div>
 
-        <details className="mx-auto max-w-6xl bg-asi-ivory px-5 sm:px-8">
+        <details className="mx-auto max-w-6xl border-b border-asi-border bg-asi-ivory px-5 sm:px-8">
           <summary className="cursor-pointer py-6 font-serif text-xl font-semibold">Примеры диалогов и тестовое общение</summary>
           <div className="space-y-7 pb-8 leading-relaxed">
             <section id="automation-gap" className="scroll-mt-24">
@@ -207,20 +212,7 @@ export default function HomeRu() {
         </BrandSection>
 
         <BrandSection variant="paper" id="pilot-form" className="scroll-mt-24 !py-7 sm:!py-16">
-          <BrandHeadline className="text-2xl sm:text-5xl max-w-4xl !leading-tight">
-            Начните с одного объекта
-          </BrandHeadline>
-          <p className="mt-5 max-w-3xl text-lg text-asi-navy/70 leading-relaxed">
-            Для участия в пилоте оставьте заявку. Если вы уже зарегистрированы, перейдите к настройке объекта в кабинете.
-          </p>
-          <Link href="/ru/early-access" className="mt-4 inline-flex min-h-11 items-center font-semibold underline underline-offset-4">Оставить заявку на пилот</Link>
-          <div className="mt-5">
-            <ConnectCta
-              href={RU_CONNECT_HREF}
-              title="НАСТРОИТЬ ПЕРВЫЙ ОБЪЕКТ"
-              description="Вход или регистрация, затем настройка объекта."
-            />
-          </div>
+          <ConnectCta {...SETUP_CTA} />
         </BrandSection>
         <p className="pb-10 text-center font-serif text-2xl text-asi-navy">АСИ работает, человек создаёт.</p>
       </main>

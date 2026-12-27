@@ -6,7 +6,7 @@ import { MariaShowcase, StrProductCards, StrShowcaseHeader } from '@/components/
 import { RuCommercialTimeline } from '@/components/ru/RuCommercialTimeline';
 import { StrCommercialOffer } from '@/components/ru/StrCommercialOffer';
 import { RU_PUBLIC_ORIGIN } from '@/config/publicOrigins';
-import { MARIA_CONVERSATION_HREF, STR_DEMO_HREF, STR_REMOTE_HREF } from '@/config/strProductShowcase';
+import { STR_DEMO_HREF, STR_REMOTE_HREF } from '@/config/strProductShowcase';
 
 export const metadata: Metadata = {
   title: 'Удалённое управление недвижимостью — ASI Global',
@@ -40,7 +40,6 @@ export default function RemoteManagementPage() {
               <p className="mt-4 text-base sm:text-lg leading-relaxed text-asi-navy/75">Переезжаете за границу, уезжаете на зимовку или живёте в другом городе? Не сжигайте мосты и не лишайте себя запасного аэродрома. Подготовьте квартиру к удалённой сдаче: сохраните дом и возможность получать доход от аренды в ваше отсутствие.</p>
               <p className="mt-4 text-base leading-relaxed text-asi-navy/75">ASI Global объединяет анализ локации, собственный менеджер каналов, бронирования, общение с гостями, клининг и финансовый контроль в одном кабинете. Управляйте объектом с телефона, где бы вы ни находились.</p>
               <div className="mt-6 flex flex-wrap items-center gap-4">
-                <BrandPrimaryCta href="/ru/early-access">Оставить заявку на пилот</BrandPrimaryCta>
                 <a href={`${STR_DEMO_HREF}#owner`} className="inline-flex min-h-11 items-center font-semibold underline underline-offset-4">Посмотреть демо-кабинет собственника</a>
               </div>
               <p className="mt-4 text-sm text-asi-navy/70">Сквозную цепочку показываем на учебной квартире. Реальные интеграции и готовность каждой функции проверяем при подключении объекта.</p>
@@ -89,7 +88,6 @@ export default function RemoteManagementPage() {
           <StrCommercialOffer><RuCommercialTimeline compact /></StrCommercialOffer>
           <div className="mt-6 flex flex-wrap items-center gap-4">
             <BrandPrimaryCta href="/ru/early-access">Оставить заявку на пилот</BrandPrimaryCta>
-            <a href={MARIA_CONVERSATION_HREF} className="inline-flex min-h-11 items-center font-semibold underline underline-offset-4">Задать вопрос Марии</a>
           </div>
         </BrandSection>
         <p className="pb-10 text-center font-serif text-2xl text-asi-navy">АСИ работает, человек создаёт.</p>
