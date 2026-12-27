@@ -95,7 +95,7 @@ describe('secure worker workspace completion events', () => {
         body: JSON.stringify({ action: 'complete' }),
         headers: { 'content-type': 'application/json' },
       }),
-      { params: { token: 'worker-token' } },
+      { params: Promise.resolve({ token: 'worker-token' }) },
     );
 
     expect(response.status).toBe(200);
@@ -125,7 +125,7 @@ describe('secure worker workspace completion events', () => {
         body: JSON.stringify({ action: 'complete' }),
         headers: { 'content-type': 'application/json' },
       }),
-      { params: { token: 'worker-token' } },
+      { params: Promise.resolve({ token: 'worker-token' }) },
     )).rejects.toThrow('booking_scope_mismatch');
 
     expect(database.state.task.status).toBe('pending');
@@ -147,7 +147,7 @@ describe('secure worker workspace completion events', () => {
         body: JSON.stringify({ action: 'complete' }),
         headers: { 'content-type': 'application/json' },
       }),
-      { params: { token: 'worker-token' } },
+      { params: Promise.resolve({ token: 'worker-token' }) },
     )).rejects.toThrow('worker_link_scope_mismatch');
 
     expect(database.state.lastLinkUpdateFilters).toMatchObject({ id: 'link-1', task_id: 'task-1' });
@@ -169,7 +169,7 @@ describe('secure worker workspace completion events', () => {
         body: JSON.stringify({ action: 'complete' }),
         headers: { 'content-type': 'application/json' },
       }),
-      { params: { token: 'worker-token' } },
+      { params: Promise.resolve({ token: 'worker-token' }) },
     )).rejects.toThrow('worker_task_scope_mismatch');
 
     expect(database.state.task.status).toBe('completed');
@@ -186,7 +186,7 @@ describe('secure worker workspace completion events', () => {
         body: JSON.stringify({ action: 'start' }),
         headers: { 'content-type': 'application/json' },
       }),
-      { params: { token: 'worker-token' } },
+      { params: Promise.resolve({ token: 'worker-token' }) },
     );
 
     expect(response.status).toBe(200);
@@ -206,7 +206,7 @@ describe('secure worker workspace completion events', () => {
         body: JSON.stringify({ action: 'complete' }),
         headers: { 'content-type': 'application/json' },
       }),
-      { params: { token: 'worker-token' } },
+      { params: Promise.resolve({ token: 'worker-token' }) },
     )).rejects.toThrow('booking_scope_mismatch');
 
     expect(database.state.task.status).toBe('pending');

@@ -1,0 +1,143 @@
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, .88fr);
+  grid-template-areas: "head maria" "copy maria";
+  grid-template-rows: auto 1fr;
+  column-gap: clamp(28px, 5vw, 70px);
+  align-items: start;
+  text-align: left;
+  padding: 16px 0 24px;
+  color: #13151b;
+}
+
+.head { grid-area: head; min-width: 0; }
+.kicker {
+  font: 600 13px/1.5 system-ui, sans-serif;
+  letter-spacing: .07em;
+  color: #795a26;
+  margin-bottom: 14px;
+}
+.head h1 {
+  font: 400 clamp(42px, 4.35vw, 64px)/1.04 Georgia, 'Times New Roman', serif;
+  letter-spacing: -.043em;
+  margin: 0;
+}
+.head h1 em { color: #8b692c; font-style: normal; }
+.sub {
+  font-size: clamp(17px, 1.8vw, 22px);
+  font-weight: 600;
+  line-height: 1.4;
+  margin-top: 18px;
+  max-width: 34ch;
+}
+
+.copy { grid-area: copy; min-width: 0; }
+.copy p { font-size: 16px; line-height: 1.55; color: #45484d; margin-top: 12px; }
+.copy .lead { font-size: 18px; font-weight: 500; line-height: 1.45; color: #13151b; margin-top: 18px; }
+.roles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-block: 1px solid #e5dcc6;
+  margin-top: 18px;
+  padding-block: 14px;
+  gap: 14px;
+}
+.roles > div { display: flex; flex-direction: column; gap: 5px; }
+.roles > div + div { border-left: 1px solid #e5dcc6; padding-left: 16px; }
+.roles strong { font: 600 22px/1.4 Georgia, serif; }
+.roles span { font-size: 14px; line-height: 1.5; color: #45484d; }
+.copy .onsite { font-size: 14px; line-height: 1.45; }
+.actions { display: flex; gap: 16px; flex-wrap: wrap; align-items: center; margin-top: 20px; }
+.primary, .secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.primary { background: #13151b; color: #fff; padding: 12px 18px; border: 1px solid #13151b; border-radius: 4px; }
+.primary:hover { background: #303746; }
+.secondary { text-decoration: underline; text-underline-offset: 4px; color: #13151b; }
+.copy .free { font-size: 14px; margin-top: 8px; color: #795a26; font-weight: 600; }
+
+.hero > .maria { grid-area: maria; }
+.maria {
+  align-self: start;
+  justify-self: center;
+  min-width: 0;
+  width: 100%;
+  max-width: 520px;
+  background: #fdfbf4;
+  color: #13151b;
+  text-align: left;
+  border: 1px solid #dfd5bd;
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: 0 12px 25px rgba(49, 39, 20, .07);
+  scroll-margin-top: 100px;
+}
+.maria picture, .maria img { display: block; }
+.maria img { width: 100%; height: auto; aspect-ratio: 4 / 3; object-fit: cover; }
+.mariaBody { padding: 18px 22px; }
+.identity { display: flex; align-items: baseline; gap: 4px 10px; flex-wrap: wrap; }
+.identity h2 { font: 400 28px/1.2 Georgia, serif; }
+.identity > span { font-size: 13px; color: #62625c; }
+.greeting { font-size: 16px; line-height: 1.5; margin: 10px 0 16px; }
+.talk {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border: 1px solid #d5c49a;
+  background: #f3ecdb;
+  border-radius: 7px;
+  padding: 8px 12px;
+  font-size: 16px;
+  font-weight: 600;
+  min-height: 65px;
+  color: #13151b;
+}
+.talk:hover { background: #e8dcc0; }
+.mic {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: linear-gradient(145deg, #b79d60, #785a23);
+  color: #fff;
+  box-shadow: 0 0 0 3px #fff9;
+}
+.detail { display: block; font-size: 12px; font-weight: 400; color: #56534c; margin-top: 2px; }
+.arrow { margin-left: auto; font-size: 22px; color: #795a26; }
+.note { font-size: 12px; color: #62625c; margin-top: 8px; line-height: 1.5; }
+.hero a:focus-visible, .talk:focus-visible { outline: 2px solid #9a7736; outline-offset: 3px; }
+
+@media (max-width: 1023px) {
+  .hero {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto;
+    grid-template-areas: "head" "maria" "copy";
+    row-gap: 20px;
+    padding: 0 0 18px;
+    max-width: 680px;
+    margin-inline: auto;
+  }
+  .head h1 { font-size: clamp(32px, 8.8vw, 56px); line-height: 1.05; letter-spacing: -.035em; }
+  .sub { margin-top: 12px; font-size: 17px; }
+  .kicker { font-size: 12px; margin-bottom: 10px; }
+  .mariaBody { padding: 14px 16px; }
+  .copy .lead { margin-top: 0; }
+  .roles { gap: 10px; }
+  .roles > div + div { padding-left: 12px; }
+  .talk { font-size: 15px; gap: 9px; }
+}
+
+@media (max-width: 420px) {
+  .roles { grid-template-columns: minmax(0, 1fr); }
+  .roles > div + div { border-left: 0; border-top: 1px solid #e5dcc6; padding: 10px 0 0; }
+  .actions { flex-direction: column; align-items: stretch; gap: 4px; }
+  .talk { padding-inline: 8px; }
+}

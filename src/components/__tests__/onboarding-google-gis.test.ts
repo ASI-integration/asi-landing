@@ -6,8 +6,8 @@ import { describe, expect, it, vi } from 'vitest';
 // Execute the real effect bodies, not #544's deliberately historical fixture.
 // Hooks/DOM/GIS/network are mocked; this is not browser or human-login evidence.
 const source = readFileSync(new URL('../OnboardingPageContent.tsx', import.meta.url), 'utf8');
-const gisEffect = source.slice(source.indexOf('  // GIS requires'), source.indexOf('  const demoMailto'));
-const configEffect = source.slice(source.indexOf('  useEffect(() => {\n    let cancelled'), source.indexOf('  const googleErrorParam'));
+const gisEffect = source.slice(source.indexOf('  // GIS requires'), source.indexOf('  const handleGoogle ='));
+const configEffect = source.slice(source.indexOf('  useEffect(() => {\n    let cancelled'), source.indexOf('  const googleReady ='));
 const jsonHelper = readFileSync(new URL('../../lib/safeResponseJson.ts', import.meta.url), 'utf8').replaceAll('export ', '');
 
 type Credential = { credential?: string };
@@ -177,7 +177,7 @@ describe('Google GIS effect lifecycle', () => {
     let redirectHandler!: () => void;
     h.context.window.location = { assign: vi.fn() }; h.context.googleOAuthConfigured = true;
     h.context.capture = (fn: () => void) => { redirectHandler = fn; };
-    const handler = source.slice(source.indexOf('  const handleGoogle ='), source.indexOf('\n  return (', source.indexOf('  const handleGoogle =')));
+    const handler = source.slice(source.indexOf('  const handleGoogle ='), source.indexOf('\n  return {', source.indexOf('  const handleGoogle =')));
     vm.runInContext(ts.transpile(handler + '\ncapture(handleGoogle);'), h.context);
     redirectHandler();
     expect(h.context.window.location.assign).toHaveBeenCalledWith('/api/auth/google/start?plan=small&debug=0&redirect=%2Fdashboard');
@@ -188,7 +188,7 @@ describe('Google GIS effect lifecycle', () => {
     let emailAuth!: (e: { preventDefault: () => void }) => Promise<void>;
     Object.assign(h.context, { email: 'fixture@example.invalid', password: 'FAKE_TEST_ONLY',
       capture: (fn: typeof emailAuth) => { emailAuth = fn; } });
-    const handler = source.slice(source.indexOf('  const handleEmailAuth ='), source.indexOf('  const handleGoogle ='));
+    const handler = source.slice(source.indexOf('  const handleEmailAuth ='), source.indexOf('\n  return (', source.indexOf('  const handleEmailAuth =')));
     vm.runInContext(ts.transpile(jsonHelper + handler + '\ncapture(handleEmailAuth);'), h.context);
     const event = { preventDefault: vi.fn() };
     const pending = emailAuth(event);

@@ -71,8 +71,8 @@ async function auditScopedWorkerLink(input: { linkId: string; taskId: string; bo
   if (expectedScope) await requireCurrentTaskScope(input.taskId, input.bookingId, expectedScope);
 }
 
-export async function GET(_request: NextRequest, context: { params: { token: string } }) {
-  const loaded = await load(context.params.token);
+export async function GET(_request: NextRequest, context: { params: Promise<{ token: string }> }) {
+  const loaded = await load((await context.params).token);
   if (!loaded) return NextResponse.json({ ok: false, error: 'Ссылка недействительна или срок её действия истёк.' }, { status: 410 });
   const expectedScope = await expectedTaskScope(loaded.task as Record<string, unknown>);
   const bookingId = String(loaded.task.booking_id);
@@ -84,8 +84,8 @@ export async function GET(_request: NextRequest, context: { params: { token: str
   return NextResponse.json({ ok: true, actorType: loaded.link.actor_type, task: loaded.task });
 }
 
-export async function PATCH(request: NextRequest, context: { params: { token: string } }) {
-  const loaded = await load(context.params.token);
+export async function PATCH(request: NextRequest, context: { params: Promise<{ token: string }> }) {
+  const loaded = await load((await context.params).token);
   if (!loaded) return NextResponse.json({ ok: false, error: 'Ссылка недействительна или срок её действия истёк.' }, { status: 410 });
   const expectedScope = await expectedTaskScope(loaded.task as Record<string, unknown>);
   const bookingId = String(loaded.task.booking_id);

@@ -58,13 +58,14 @@ const voiceUnavailable=()=>response({ok:false,error:'voice_finance_unavailable',
 
 /** Owner-only, read-only preview of an existing guest review. No fabricated guest
  * inbound event, no memory writes, outbound send, or Engine calls. */
-export async function POST(req:Request,{params}:{params:{reviewId:string}}){
+export async function POST(req:Request,{params:pendingParams}:{params:Promise<{reviewId:string}>}){
   const auth=await requireCabinetSession();if('error' in auth)return auth.error;
   if(req.headers.get('origin')!==new URL(req.url).origin)return response({ok:false,error:'forbidden'},403);
   let lock:string|undefined;
   try{
     const accountId=await resolveOwnerAccountIdForUser(auth.session.userId);
     if(!accountId)return response({ok:false,error:'forbidden'},403);
+    const params = await pendingParams;
     const review=getEscalationReviewForAccount(params.reviewId,accountId);
     if(!review)return response({ok:false,error:'not_found'},404);
     const actor=review.targetId,guestId=review.source?.guest_id;

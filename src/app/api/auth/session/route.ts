@@ -5,15 +5,21 @@ import { supabase } from '@/lib/supabase';
 import { isCrmOperatorEmail, isOpsAdminEmail } from '@/lib/crm/access';
 import { isDevelopmentOwnerEmail } from '@/lib/development/access';
 import { getIsRuHost } from '@/lib/getIsRuHost';
-import type { RuCommercialPilotReport } from '@/lib/ru-commercial-pilot/lifecycle';
+import { firstOwnerAccount, listOwnerProperties, readOwnerPilot, type OwnerProperty } from '@/lib/cabinet/owner-scope';
+
+const privateResponse = (body: unknown) =>
+  NextResponse.json(body, { headers: { 'Cache-Control': 'private, no-store', Vary: 'Cookie' } });
 
 const emptySessionPayload = { user: null, subscription: null, account: null, ruCommercialPilot: null };
 
-export async function GET() {
-  const cookieHeader = headers().get('cookie') || '';
+// Existing local callers request the default session. App Router always supplies a Request.
+export function GET(): Promise<NextResponse>;
+export function GET(req: Request): Promise<NextResponse>;
+export async function GET(req?: Request) {
+  const cookieHeader = (await headers()).get('cookie') || '';
   if (!isSessionSecretConfigured()) {
     console.warn('[Session] SESSION_SECRET is not configured; returning empty session');
-    return NextResponse.json(emptySessionPayload);
+    return privateResponse(emptySessionPayload);
   }
 
   let session: Awaited<ReturnType<typeof getSession>>;
@@ -21,7 +27,7 @@ export async function GET() {
     session = await getSession();
   } catch (e) {
     console.warn('[Session] getSession failed; returning empty session', e);
-    return NextResponse.json(emptySessionPayload);
+    return privateResponse(emptySessionPayload);
   }
   console.info('[Session] request', {
     hasCookieHeader: Boolean(cookieHeader),
@@ -29,7 +35,7 @@ export async function GET() {
     hasUserId: Boolean(session.userId),
   });
   if (!session.userId) {
-    return NextResponse.json({ user: null, subscription: null, account: null, ruCommercialPilot: null });
+    return privateResponse({ user: null, subscription: null, account: null, ruCommercialPilot: null });
   }
 
   const { data: sub } = await supabase
@@ -39,57 +45,61 @@ export async function GET() {
     .maybeSingle();
 
   let account: unknown = null;
-  let accountId: string | null = null;
+  let ownerProperties: OwnerProperty[] | null | undefined;
+  let selected: OwnerProperty | undefined;
+  let ruCommercialPilot: Awaited<ReturnType<typeof readOwnerPilot>> = null;
+  let primary: string | null = null;
   try {
-    const { data: membership } = await supabase
-      .from('account_members')
-      .select('account_id, accounts:account_id ( id, name, plan_code, subscription_status, trial_started_at, trial_ends_at, lifecycle_status, card_verified_at, integration_started_at, integration_ready_at, billing_started_at )')
-      .eq('user_id', session.userId)
-      .order('created_at', { ascending: true })
-      .limit(1)
-      .maybeSingle();
-    account = membership?.accounts ?? null;
-    accountId = (membership?.account_id as string | undefined) ?? null;
-  } catch (e) {
-    // If the multitenant account layer isn't deployed yet, don't break the entire session endpoint.
-    console.warn('[Session] account lookup failed; returning account=null', e);
-    account = null;
-  }
-
-  let ruCommercialPilot: { status: string; pilot_started_at: string | null; pilot_ends_at: string | null; report?: RuCommercialPilotReport | null } | null = null;
-  if (accountId && await getIsRuHost()) {
-    const { data: pilot, error: pilotError } = await supabase
-      .from('ru_commercial_pilot_lifecycle')
-      .select('status, pilot_started_at, pilot_ends_at, property_id')
-      .eq('account_id', accountId)
-      .order('updated_at', { ascending: false })
-      .limit(1)
-      .maybeSingle();
-    if (pilotError) console.warn('[Session] RU pilot lookup failed', pilotError);
-    let report: RuCommercialPilotReport | null = null;
-    if (!pilotError && pilot?.property_id && ['report_ready','continued','stopped'].includes(pilot.status)) {
-      try {
-        const { readOwnedPilotReport } = await import('@/lib/ru-commercial-pilot/repository');
-        report = await readOwnedPilotReport(accountId, pilot.property_id);
-      } catch {
-        // Missing migration or report evidence must never synthesize metrics.
+    if (await getIsRuHost()) {
+      primary = await firstOwnerAccount(session.userId);
+      if (primary) {
+        try {
+          const assigned = await listOwnerProperties(session.userId);
+          ownerProperties = assigned;
+          const params = req && new URL(req.url).searchParams;
+          const property = params?.getAll('pilotProperty') ?? [];
+          const workspace = params?.getAll('accountId') ?? [];
+          if (!property.length && !workspace.length) {
+            selected = assigned.find(p => p.accountId === primary);
+          } else if (property.length === 1 && workspace.length <= 1) {
+            selected = assigned.find(p => p.propertyId === property[0] &&
+              (!workspace.length || workspace[0] === p.accountId));
+          }
+        } catch {
+          ownerProperties = null;
+        }
       }
     }
-    ruCommercialPilot = pilot
-      ? {
-          status: pilot.status,
-          pilot_started_at: pilot.pilot_started_at,
-          pilot_ends_at: pilot.pilot_ends_at,
-          report,
-        }
-      : { status: 'not_started', pilot_started_at: null, pilot_ends_at: null };
+    const target = selected?.accountId ?? primary;
+    let lookup = supabase.from('account_members')
+      .select('account_id, accounts:account_id ( id, name, plan_code, subscription_status, trial_started_at, trial_ends_at, lifecycle_status, card_verified_at, integration_started_at, integration_ready_at, billing_started_at )')
+      .eq('user_id', session.userId);
+    if (target) lookup = lookup.eq('account_id', target).eq('role', 'owner');
+    const { data: membership, error } = await lookup.order('created_at', { ascending: true })
+      .order('account_id').limit(1).maybeSingle();
+    if (error || (target && membership?.account_id !== target)) throw new Error('membership_unavailable');
+    const workspace = membership?.accounts as unknown as { id: string } | null;
+    if (workspace && workspace.id !== membership?.account_id) throw new Error('workspace_mismatch');
+    account = workspace ?? null;
+    if (selected) {
+      if (!workspace || workspace.id !== selected.accountId) throw new Error('workspace_unavailable');
+      ruCommercialPilot = await readOwnerPilot(session.userId, selected.accountId, selected.propertyId);
+    }
+  } catch {
+    // The authenticated user can still sign out. Never fall back to another property's pilot.
+    ownerProperties = null;
+    selected = undefined;
+    ruCommercialPilot = null;
   }
 
-  return NextResponse.json({
+  return privateResponse({
     user: { id: session.userId, email: session.email },
     subscription: sub,
     account,
     ruCommercialPilot,
+    ownerProperties,
+    selectedPropertyId: selected?.propertyId ?? null,
+    primaryOwnerAccountId: primary,
     isCrmOperator: isCrmOperatorEmail(session.email),
     isOpsAdmin: isOpsAdminEmail(session.email),
     isDevelopmentOwner: isDevelopmentOwnerEmail(session.email),

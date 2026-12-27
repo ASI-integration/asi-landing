@@ -6,16 +6,17 @@ import { getSession, isSessionSecretConfigured } from '@/lib/auth';
 import { getRuLegalOnboardingStateForUser } from '@/lib/ru-legal';
 
 type PageProps = {
-  searchParams?: {
+  searchParams?: Promise<{
     contactId?: string;
     objectId?: string;
     source?: string;
     setup?: string;
     slot?: string;
-  };
+  }>;
 };
 
-export default async function ChannelConnectionsPage({ searchParams }: PageProps) {
+export default async function ChannelConnectionsPage({ searchParams: pendingQuery }: PageProps) {
+  const searchParams = await pendingQuery;
   if (searchParams?.setup === '1') {
     if (!isSessionSecretConfigured()) redirect('/ru/legal-onboarding');
     const session = await getSession();

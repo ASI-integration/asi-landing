@@ -25,9 +25,11 @@ describe('RU homepage metadata source', () => {
     vi.stubEnv('HOST_VARIANT', '');
     request.host = 'guestautopilot.com';
     const result = await generateMetadata();
-    expect(result.title).toBe('ASI Global — Operations on autopilot. Humans on exceptions.');
-    expect(result.description).toContain('ASI coordinates routine operational workflows across physical businesses');
-    expect(result.description).toContain('people handle exceptions and unsupported external steps');
+    expect(result.title).toBe('ASI Global — ASI Cabins. One idea. Many formats. Worldwide.');
+    expect(result.description).toBe(
+      'ASI Cabins is a worldwide modular private-room concept for suitable existing buildings, with five accommodation formats and one ASI operating platform.',
+    );
+    expect(result.alternates?.canonical).toBe('https://www.guestautopilot.com');
     expect(result.alternates).not.toHaveProperty('languages');
   });
 });

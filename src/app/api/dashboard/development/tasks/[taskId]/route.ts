@@ -12,7 +12,7 @@ function json(body: unknown, status = 200): NextResponse {
   return NextResponse.json(body, { status, headers: { 'cache-control': 'no-store' } });
 }
 
-type RouteContext = { params: { taskId: string } };
+type RouteContext = { params: Promise<{ taskId: string }> };
 
 export async function GET(_request: Request, context: RouteContext) {
   const auth = await requireDevelopmentOwnerSession();
@@ -20,7 +20,7 @@ export async function GET(_request: Request, context: RouteContext) {
 
   try {
     const snapshot = await buildDevelopmentTaskSnapshot(
-      context.params.taskId,
+      (await context.params).taskId,
       auth.session.userId!,
     );
     return json({

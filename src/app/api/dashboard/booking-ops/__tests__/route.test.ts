@@ -242,7 +242,7 @@ describe('Booking Ops dashboard routes', () => {
   it('lifecycle route returns 200', async () => {
     const route = await import('../[id]/lifecycle/route');
     const response = await route.GET(new Request('https://asi.test'), {
-      params: { id: 'ops-route' },
+      params: Promise.resolve({ id: 'ops-route' }),
     });
     expect(response.status).toBe(200);
   });
@@ -367,7 +367,7 @@ describe('Booking Ops dashboard routes', () => {
   it('stale pre-checkin readiness fails closed instead of proposing release work', async () => {
     const preCheckin = await import('@/lib/booking-ops/pre-checkin-control-center');
     vi.mocked(preCheckin.getPreCheckinStatus).mockClear();
-    vi.mocked(preCheckin.readPreCheckinStatus).mockResolvedValueOnce({
+    vi.mocked(preCheckin.readPreCheckinStatus).mockClear().mockResolvedValueOnce({
       bookingId: 'ops-route', status: 'ready_for_checkin', readinessScore: 100,
       hardBlockers: [], warnings: [], requiredActions: [], timeline: [], topBlocker: null,
       lifecycleScore: 100, lastRecomputedAt: '2026-01-01T00:00:00.000Z', metadata: {},
@@ -732,7 +732,7 @@ describe('Booking Ops dashboard routes', () => {
       method: 'POST',
       body: JSON.stringify({ action: 'block_auto_send' }),
     }), {
-      params: { id: 'ops-route', communicationId: 'communication-route' },
+      params: Promise.resolve({ id: 'ops-route', communicationId: 'communication-route' }),
     });
     expect(response.status).toBe(401);
   });

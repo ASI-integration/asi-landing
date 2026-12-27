@@ -1,4 +1,5 @@
 ﻿import type { Metadata } from 'next';
+import Link from 'next/link';
 
 import { SiteHeader } from '@/components/site/SiteHeader';
 import { SiteFooter } from '@/components/site/SiteFooter';
@@ -269,12 +270,13 @@ export default function NetherlandsMarketPage() {
             </p>
             <div className="mt-9 flex flex-wrap justify-center gap-4">
               <PrimaryCta href="/#partner">Talk to ASI</PrimaryCta>
-              <a
+              <Link
+                prefetch={false}
                 href="/#intelligence"
                 className="inline-flex items-center justify-center px-7 py-3.5 border border-asi-ivory/55 text-asi-ivory text-sm font-sans font-semibold tracking-wide rounded-sm hover:border-asi-ivory transition-colors"
               >
                 Explore the Platform
-              </a>
+              </Link>
             </div>
           </div>
         </section>

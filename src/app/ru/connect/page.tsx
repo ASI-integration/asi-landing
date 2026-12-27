@@ -11,10 +11,10 @@ import { RU_LEGAL_ONBOARDING_PATH } from '@/lib/rental-connect/model';
 export const metadata: Metadata = { title: 'Подключение объекта — ASI', robots: { index: false, follow: true } };
 export const dynamic = 'force-dynamic';
 
-export default async function RuConnectPage({ searchParams }: { searchParams?: { redirect?: string } }) {
+export default async function RuConnectPage({ searchParams }: { searchParams?: Promise<{ redirect?: string }> }) {
   if (isSessionSecretConfigured()) {
     const session = await getSession();
-    if (session.userId) redirect(safeAuthRedirectPath(searchParams?.redirect || RU_LEGAL_ONBOARDING_PATH));
+    if (session.userId) redirect(safeAuthRedirectPath((await searchParams)?.redirect || RU_LEGAL_ONBOARDING_PATH));
   }
   return (
     <BrandPageShell>

@@ -20,13 +20,13 @@ vi.mock('@/lib/booking-ops/owner-object-setup-autopilot', () => ({
 describe('Owner setup dashboard API auth', () => {
   it('lead owner-setup GET returns 401 unauthenticated', async () => {
     const { GET } = await import('@/app/api/dashboard/leads/[leadId]/owner-setup/route');
-    const res = await GET(new Request('http://localhost'), { params: { leadId: 'x' } });
+    const res = await GET(new Request('http://localhost'), { params: Promise.resolve({ leadId: 'x' }) });
     expect(res.status).toBe(401);
   });
 
   it('lead owner-setup initialize POST returns 401 unauthenticated', async () => {
     const { POST } = await import('@/app/api/dashboard/leads/[leadId]/owner-setup/initialize/route');
-    const res = await POST(new Request('http://localhost', { method: 'POST' }), { params: { leadId: 'x' } });
+    const res = await POST(new Request('http://localhost', { method: 'POST' }), { params: Promise.resolve({ leadId: 'x' }) });
     expect(res.status).toBe(401);
   });
 

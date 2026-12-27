@@ -1,4 +1,5 @@
 'use client';
+import { startEffectLoad } from '@/lib/client/effect-load';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -28,18 +29,21 @@ export function RentalConnectionFlow({slot}:{slot?:string}={}) {
   const [error, setError] = useState('');
   const headingRef = useRef<HTMLHeadingElement>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true); setError('');
+  const load = useCallback(async (signal?: AbortSignal) => {
+    setLoading(true); setConnection(null); setError('');
     try {
-      const res = await fetch(apiPath, { cache: 'no-store' });
+      const res = await fetch(apiPath, { cache: 'no-store', signal });
+      if (signal?.aborted) return;
       if (res.status === 401) { router.replace(`/ru/connect?redirect=${encodeURIComponent(RU_SETUP_PATH+(slot?'&slot='+slot:''))}`); return; }
       const data = await res.json();
+      if (signal?.aborted) return;
+      if (res.status === 403) throw new Error('Доступ к объекту пока не подтверждён. Если вы только что отправили заявку, дождитесь подтверждения от ASI. Если доступ был ранее, уточните его в ASI.');
       if (!res.ok) throw new Error(data.message);
       setConnection(data); setDraft(data.draft); setStep(data.draft.step);
-    } catch (e) { setError(e instanceof Error ? e.message : 'Не удалось загрузить данные.'); }
-    finally { setLoading(false); }
+    } catch (e) { if (!signal?.aborted) setError(e instanceof Error ? e.message : 'Не удалось загрузить данные.'); }
+    finally { if (!signal?.aborted) setLoading(false); }
   }, [router,apiPath,slot]);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => startEffectLoad(load), [load]);
   useEffect(() => { if (!loading) headingRef.current?.focus(); }, [step, loading]);
 
   const patch = (values: Partial<RentalConnectionDraft>) => setDraft((current) => ({ ...current, ...values }));
@@ -61,7 +65,8 @@ export function RentalConnectionFlow({slot}:{slot?:string}={}) {
       { name, address, description, rules, checkIn, checkOut, wifiName, wifiPassword, instructions, photosLater };
     try {
       const res = await fetch(apiPath, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ step, values }) });
-      if (res.status === 401) { setError('Сеанс завершён. Войдите снова, чтобы сохранить этот шаг.'); return; }
+      if (res.status === 403) setConnection(null);
+      if (res.status === 401) { setConnection(null); setError('Сеанс завершён. Войдите снова, чтобы сохранить этот шаг.'); return; }
       const data = await res.json();
       if (!res.ok) throw new Error(data.message);
       setConnection(data); setDraft(data.draft); setStep(data.draft.step);
@@ -75,7 +80,7 @@ export function RentalConnectionFlow({slot}:{slot?:string}={}) {
       const r=await fetch(apiPath,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action})});
       const data=await r.json();if(!r.ok)throw new Error(data.message);
       setConnection(data);setDraft(data.draft);setStep(data.draft.step);
-    }catch(e){setError(e instanceof Error?e.message:'Действие недоступно.');}finally{setBusy(false);}
+    }catch(e){setConnection(null);setError(e instanceof Error?e.message:'Действие недоступно.');}finally{setBusy(false);}
   }
   if (loading) return <p role="status" className="p-8">Загружаем ваши данные…</p>;
   if (!connection) return <div role="alert" className="space-y-4"><p>{error}</p><button onClick={() => void load()} className={buttonClass}>Попробовать ещё раз</button></div>;
@@ -124,7 +129,7 @@ export function RentalConnectionFlow({slot}:{slot?:string}={}) {
         </form> : <section aria-labelledby="connection-result">
           <h2 id="connection-result" className="text-2xl font-semibold">Данные объекта сохранены</h2>
           <p className="mt-4 text-lg">{draft.name}</p>
-          <p className="mt-2 text-slate-600">{connection.pilotStatus === 'pilot_active' ? 'Пилот запущен. Даты и результаты доступны команде ASI.' : connection.pilotStatus && !['application', 'setup', 'ready'].includes(connection.pilotStatus) ? 'Пилот завершён. Обсудите результаты и дальнейшую работу с ASI.' : 'Следующий шаг — проверка подключений и работы ASI на объекте. 14 бесплатных дней пока не идут.'}</p>
+          <p className="mt-2 text-slate-600">{!connection.pilotStatus ? 'Статус пилота недоступен. Проверьте назначение объекта вместе с ASI.' : connection.pilotStatus === 'pilot_active' ? 'Пилот запущен. Даты и результаты доступны команде ASI.' : connection.pilotStatus && !['application', 'setup', 'ready'].includes(connection.pilotStatus) ? 'Пилот завершён. Обсудите результаты и дальнейшую работу с ASI.' : 'Следующий шаг — проверка подключений и работы ASI на объекте. 14 бесплатных дней пока не идут.'}</p>
           {connection.readiness ? <ul className="mt-6 divide-y divide-asi-border">{connection.readiness.checks.map((check) => <li key={check.id} className="py-3 flex justify-between gap-4"><span>{check.labelRu}</span><span className={`text-sm shrink-0 ${check.ok ? 'text-emerald-800' : 'text-amber-800'}`}>{check.ok ? 'Заполнено' : 'Нужно проверить'}</span></li>)}</ul> : <p className="mt-5">Проверка данных пока недоступна. Обновите статус чуть позже.</p>}
           <p className="mt-6 border-l-2 border-asi-gold pl-4">{connection.readiness?.ready ? 'Данные для проверки собраны. ASI подтвердит готовность подключений и согласует запуск с вами.' : 'Дополните отмеченные пункты вместе с ASI. Запуск будет согласован с вами после проверки.'}</p>
           {connection.report&&<div className="mt-4"><RuPilotReportSummary report={connection.report}/></div>}
@@ -133,7 +138,7 @@ export function RentalConnectionFlow({slot}:{slot?:string}={}) {
           {['setup','ready'].includes(connection.pilotStatus??'')&&connection.readiness?.ready&&<button type="button" disabled={busy} className={buttonClass} onClick={()=>void pilotAction('start_pilot')}>Запустить 14-дневный пилот</button>}
           {['pilot_active','pilot_completed'].includes(connection.pilotStatus??'')&&<button type="button" disabled={busy} className="mt-4 underline" onClick={()=>void pilotAction('generate_report')}>Получить итоговый отчёт после завершения</button>}
           {connection.pilotStatus==='report_ready'&&<div className="mt-4 flex gap-4 flex-wrap"><a className="underline" href="/dashboard/billing">Оформить единую подписку</a><button type="button" disabled={busy} className="underline" onClick={()=>void pilotAction('continue_pilot')}>Продолжить после подтверждения оплаты</button></div>}
-          <div className="mt-7 flex flex-wrap gap-4"><button className={buttonClass} disabled={busy} onClick={() => void load()}>Обновить статус</button>{(!connection.pilotStatus || ['application', 'setup'].includes(connection.pilotStatus)) ? <button className="px-4 py-3 underline" onClick={() => setStep(2)}>Изменить данные</button> : null}<button type="button" className="px-4 py-3 underline" onClick={()=>router.push(RU_SETUP_PATH+"&slot="+crypto.randomUUID())}>Добавить ещё объект</button><a className="px-4 py-3 underline" href="/dashboard/onboarding">Рабочие настройки пилота</a><a className="px-4 py-3 underline" href="/ru/contacts">Связаться с ASI</a></div>
+          <div className="mt-7 flex flex-wrap gap-4"><button className={buttonClass} disabled={busy} onClick={() => void load()}>Обновить статус</button>{(connection.pilotStatus && ['application', 'setup'].includes(connection.pilotStatus)) ? <button className="px-4 py-3 underline" onClick={() => setStep(2)}>Изменить данные</button> : null}<button type="button" className="px-4 py-3 underline" onClick={()=>router.push(RU_SETUP_PATH+"&slot="+crypto.randomUUID())}>Добавить ещё объект</button><a className="px-4 py-3 underline" href="/dashboard/onboarding">Рабочие настройки пилота</a><a className="px-4 py-3 underline" href="/ru/contacts">Связаться с ASI</a></div>
         </section>}
       </div>
     </div>

@@ -16,7 +16,7 @@ function readSrc(relativePath: string): string {
 }
 
 describe('RU-02/RU-03 closed-beta spine + pilot boundary', () => {
-  it('homepage primary acquisition path points to RU self-service connection', () => {
+  it('keeps one RU onboarding link after the pilot offer, separate from the application', () => {
     const home = readSrc('src/app/ru/page.tsx');
     const cta = readSrc('src/components/ru/ConnectCta.tsx');
 
@@ -24,7 +24,11 @@ describe('RU-02/RU-03 closed-beta spine + pilot boundary', () => {
     expect(cta).toContain("RU_SPECIAL_OFFER_HREF = '#special-offer'");
     expect(home).toContain('RU_CONNECT_HREF');
     expect(home).toContain('RU_SPECIAL_OFFER_HREF');
-    expect(home.match(/<ConnectCta\b/g) ?? []).toHaveLength(4);
+    expect(home.match(/<ConnectCta\b/g) ?? []).toHaveLength(1);
+    expect(home).toContain('href: RU_CONNECT_HREF');
+    expect(home.indexOf('<ConnectCta')).toBeGreaterThan(home.indexOf('id="pilot-form"'));
+    expect(home.match(/href="\/ru\/early-access"/g)).toHaveLength(1);
+    expect(home).toContain('href="/ru/early-access">Подключить первый объект');
     expect(home).toContain('id="how-it-works"');
     expect(home).toContain('id="special-offer"');
     expect(home).not.toContain('id="pricing"');
@@ -36,7 +40,7 @@ describe('RU-02/RU-03 closed-beta spine + pilot boundary', () => {
     expect(home).toContain('Анализ локации до вложения денег');
   });
 
-  it('routes RU acquisition and login CTAs to /ru/connect without moving Пилот or legal/location', () => {
+  it('keeps default RU self-service and separates the six-page owner link from the application', () => {
     const header = readSrc('src/components/ru/RuPublicNavHeader.tsx');
     const desktop = header.slice(
       header.indexOf('hidden lg:flex items-center gap-4'),
@@ -60,7 +64,13 @@ describe('RU-02/RU-03 closed-beta spine + pilot boundary', () => {
 
     const home = readSrc('src/app/ru/page.tsx');
     expect(home).toContain('`/ru${RU_SPECIAL_OFFER_HREF}`');
-    expect(home).toContain("primaryCta={{ href: RU_CONNECT_HREF, label: 'Подключиться' }}");
+    const showcase = readSrc('src/components/ru/StrProductShowcase.tsx');
+    const config = readSrc('src/config/strProductShowcase.ts');
+    expect(home).toContain('<StrShowcaseHeader />');
+    expect(showcase).toContain("primaryCta={{ href: STR_OWNER_HREF, label: 'Войти в кабинет' }}");
+    expect(showcase).toContain('showLogin={false}');
+    expect(config).toContain("STR_OWNER_HREF = 'https://app.asi-global.ru/login?redirect=%2Fdashboard'");
+    expect(home).toContain('<ConnectCta {...SETUP_CTA} />');
 
     expect(ruNavMainLinks).toContainEqual({ href: '/ru/early-access', label: 'Пилот' });
     expect(ruNavMainLinks.map((link) => link.href)).toEqual([

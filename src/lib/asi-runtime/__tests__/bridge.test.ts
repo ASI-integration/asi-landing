@@ -384,9 +384,9 @@ describe('runtime bridge Chat route', () => {
       taskCycle: 'cycle-1', decision: 'approved', source: 'explicit_owner_message',
     };
     const { POST } = await import('@/app/api/internal/asi-runtime/bridge/[operation]/route');
-    expect((await POST(request(input), { params: { operation: 'runtime_submit_owner_decision' } })).status).toBe(401);
+    expect((await POST(request(input), { params: Promise.resolve({ operation: 'runtime_submit_owner_decision' }) })).status).toBe(401);
     const ownerRequest = request(input, `Bearer ${process.env.ASI_RUNTIME_BRIDGE_OWNER_TOKEN}`);
-    expect((await POST(ownerRequest, { params: { operation: 'runtime_submit_owner_decision' } })).status).toBe(200);
+    expect((await POST(ownerRequest, { params: Promise.resolve({ operation: 'runtime_submit_owner_decision' }) })).status).toBe(200);
   });
 });
 

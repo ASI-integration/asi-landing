@@ -62,6 +62,7 @@ test('future, pre-envelope and malformed observation times are never fresh evide
 test('protected and traversal paths cannot be authorized by broad caller allowlist', () => {
   for (const path of ['docs/agent-os/AUTONOMY_POLICY.md', '.github/workflows/x.yml', 'secrets/a.pem', 'scripts/../x', '/abs', 'scripts//x',
     '.coderabbit.yaml', '.eslintrc.json', 'tsconfig.typecheck.json',
+    'eslint.config.mjs', 'eslint.config.js', 'eslint.config.cjs', '.eslintrc', '.eslintignore',
     'scripts/strigunov4/ASI-STRIGUNOV4-RUNNER-BRIDGE-20261020.mjs']) {
     const x = fixture(); x.envelope.allowedPaths = x.request.changedPaths = [path];
     assert.equal(assess(x).reason, 'ENVELOPE_PROTECTED_CHANGE');

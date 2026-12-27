@@ -1,6 +1,10 @@
 'use client';
 
+import { isOwnerStatement, type OwnerStatement } from '@/lib/booking-ops/owner-journal';
+import { startEffectLoad } from '@/lib/client/effect-load';
 import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { useSession } from '@/contexts/SessionContext';
 import { CrmAccessGuard } from '@/components/CrmAccessGuard';
 import { ObjectSetupReadinessPanel } from '@/components/booking-ops/ObjectSetupReadinessPanel';
 import { ChannelManagerImportPanel } from '@/components/booking-ops/ChannelManagerImportPanel';
@@ -838,15 +842,48 @@ function BookingOpsPageInner() {
     [selectedRecord, opsTasks, timelineEvents, telegramDrafts],
   );
 
-  const load = useCallback(async () => {
+  const selectRecord = useCallback((record: BookingOpsRecord) => {
+    setSelectedId(record.id);
+    setDraft(draftFromRecord(record));
+    if (selectedId === record.id) return;
+    setPanelLoadIssues({});
+    setGuestLegal(null);
+    setTelegramDraftsLoading(true);
+    setGuestIntakeReleaseLoading(true);
+    setPhysicalReadinessLoading(true);
+    setTimelineLoading(true);
+    setOpsTasksLoading(true);
+    setCommunicationsLoading(true);
+    setLifecycleLoading(true);
+    setLegalPaymentLoading(true);
+    setPreCheckinLoading(true);
+    setCheckinExecutionLoading(true);
+    setInstayCheckoutLoading(true);
+    setTelegramDrafts([]);
+    setOpsTasks([]);
+    setCommunications([]);
+    setTimelineEvents([]);
+    setLifecycle(null);
+    setLegalPayment(null);
+    setPhysicalReadiness(null);
+    setGuestIntakeRelease(null);
+    setPreCheckin(null);
+    setCheckinExecution(null);
+    setInstayCheckout(null);
+    setTaskActionResults({});
+    setMessage('');
+  }, [selectedId]);
+
+  const load = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
     setMessage('');
     try {
       const [res, intakeRes] = await Promise.all([
-        fetch('/api/dashboard/booking-ops', { credentials: 'include' }),
-        fetch('/api/dashboard/booking-ops/intake/events?limit=20', { credentials: 'include' }),
+        fetch('/api/dashboard/booking-ops', { signal, credentials: 'include' }),
+        fetch('/api/dashboard/booking-ops/intake/events?limit=20', { signal, credentials: 'include' }),
       ]);
       const payload = await readResponseJson<ListResponse>(res, { ok: false, records: [] });
+      if (signal?.aborted) return;
       if (!res.ok || !payload.ok) {
         setMessage(payload.message || 'Не удалось загрузить операционные брони.');
         return;
@@ -856,46 +893,30 @@ function BookingOpsPageInner() {
       if (selectedId) {
         const fresh = payload.records.find((record) => record.id === selectedId);
         if (fresh) setDraft(draftFromRecord(fresh));
+      } else {
+        const requestedId = new URLSearchParams(window.location.search).get('bookingId');
+        const requested = payload.records.find((record) => record.id === requestedId);
+        const initial = requested ?? (payload.records.length === 1 ? payload.records[0] : null);
+        if (initial) selectRecord(initial);
       }
       if (intakeRes.ok) {
         const intakePayload = await readResponseJson<IntakeEventsResponse>(intakeRes, { ok: false, events: [] });
+        if (signal?.aborted) return;
         if (intakePayload.ok && intakePayload.events) {
           setIntakeEvents(intakePayload.events);
         }
       }
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
-  }, [selectedId]);
+  }, [selectedId, selectRecord]);
+
+  useEffect(() => startEffectLoad(load), [load]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
-
-  useEffect(() => {
-    setPanelLoadIssues({});
-  }, [selectedId]);
-
-  useEffect(() => {
-    if (selectedId || records.length !== 1) return;
-    selectRecord(records[0]);
-  }, [records, selectedId]);
-
-  useEffect(() => {
-    if (selectedId || records.length === 0) return;
-    const requestedId = new URLSearchParams(window.location.search).get('bookingId');
-    const requestedRecord = records.find((record) => record.id === requestedId);
-    if (requestedRecord) selectRecord(requestedRecord);
-  }, [records, selectedId]);
-
-  useEffect(() => {
-    if (!selectedId) {
-      setTelegramDrafts([]);
-      return;
-    }
+    if (!selectedId) return;
 
     let cancelled = false;
-    setTelegramDraftsLoading(true);
     void fetch(`/api/dashboard/booking-ops/${selectedId}/telegram-drafts`, {
       credentials: 'include',
     })
@@ -919,9 +940,8 @@ function BookingOpsPageInner() {
   }, [selectedId]);
 
   useEffect(() => {
-    if (!selectedId) { setGuestIntakeRelease(null); return; }
+    if (!selectedId) return;
     let cancelled = false;
-    setGuestIntakeReleaseLoading(true);
     void fetch(`/api/dashboard/booking-ops/guest-intake-release?bookingId=${encodeURIComponent(selectedId)}`, { credentials: 'include' })
       .then(async (res) => {
         const payload = await readResponseJson<GuestIntakeReleaseResponse>(res, { ok: false });
@@ -939,12 +959,8 @@ function BookingOpsPageInner() {
   }, [selectedId, setPanelLoadIssue]);
 
   useEffect(() => {
-    if (!selectedId) {
-      setPhysicalReadiness(null);
-      return;
-    }
+    if (!selectedId) return;
     let cancelled = false;
-    setPhysicalReadinessLoading(true);
     void fetch(`/api/dashboard/booking-ops/physical-readiness?bookingId=${encodeURIComponent(selectedId)}`, { credentials: 'include' })
       .then(async (res) => {
         const payload = await readResponseJson<PhysicalReadinessResponse>(res, { ok: false });
@@ -962,13 +978,9 @@ function BookingOpsPageInner() {
   }, [selectedId, setPanelLoadIssue]);
 
   useEffect(() => {
-    if (!selectedId) {
-      setTimelineEvents([]);
-      return;
-    }
+    if (!selectedId) return;
 
     let cancelled = false;
-    setTimelineLoading(true);
     void fetch(`/api/dashboard/booking-ops/${selectedId}/events`, { credentials: 'include' })
       .then(async (res) => {
         const payload = await readResponseJson<TimelineResponse>(res, { ok: false });
@@ -989,13 +1001,9 @@ function BookingOpsPageInner() {
   }, [selectedId]);
 
   useEffect(() => {
-    if (!selectedId) {
-      setOpsTasks([]);
-      return;
-    }
+    if (!selectedId) return;
 
     let cancelled = false;
-    setOpsTasksLoading(true);
     void fetch(`/api/dashboard/booking-ops/${selectedId}/tasks`, { credentials: 'include' })
       .then(async (res) => {
         const payload = await readResponseJson<TasksResponse>(res, { ok: false });
@@ -1016,13 +1024,9 @@ function BookingOpsPageInner() {
   }, [selectedId]);
 
   useEffect(() => {
-    if (!selectedId) {
-      setCommunications([]);
-      return;
-    }
+    if (!selectedId) return;
 
     let cancelled = false;
-    setCommunicationsLoading(true);
     void fetch(`/api/dashboard/booking-ops/${selectedId}/communications`, {
       credentials: 'include',
     })
@@ -1045,13 +1049,9 @@ function BookingOpsPageInner() {
   }, [selectedId]);
 
   useEffect(() => {
-    if (!selectedId) {
-      setLifecycle(null);
-      return;
-    }
+    if (!selectedId) return;
 
     let cancelled = false;
-    setLifecycleLoading(true);
     void fetch(`/api/dashboard/booking-ops/${selectedId}/lifecycle`, {
       credentials: 'include',
     })
@@ -1076,14 +1076,9 @@ function BookingOpsPageInner() {
   }, [selectedId, setPanelLoadIssue]);
 
   useEffect(() => {
-    if (!selectedId) {
-      setLegalPayment(null);
-      setGuestLegal(null);
-      return;
-    }
+    if (!selectedId) return;
 
     let cancelled = false;
-    setLegalPaymentLoading(true);
     void fetch(`/api/dashboard/booking-ops/legal-payment?bookingId=${encodeURIComponent(selectedId)}`, {
       credentials: 'include',
     })
@@ -1120,13 +1115,9 @@ function BookingOpsPageInner() {
   }, [selectedId, setPanelLoadIssue]);
 
   useEffect(() => {
-    if (!selectedId) {
-      setPreCheckin(null);
-      return;
-    }
+    if (!selectedId) return;
 
     let cancelled = false;
-    setPreCheckinLoading(true);
     void fetch(`/api/dashboard/booking-ops/pre-checkin?bookingId=${encodeURIComponent(selectedId)}`, {
       credentials: 'include',
     })
@@ -1151,13 +1142,9 @@ function BookingOpsPageInner() {
   }, [selectedId, setPanelLoadIssue]);
 
   useEffect(() => {
-    if (!selectedId) {
-      setCheckinExecution(null);
-      return;
-    }
+    if (!selectedId) return;
 
     let cancelled = false;
-    setCheckinExecutionLoading(true);
     void fetch(`/api/dashboard/booking-ops/checkin-execution?bookingId=${encodeURIComponent(selectedId)}`, {
       credentials: 'include',
     })
@@ -1182,13 +1169,9 @@ function BookingOpsPageInner() {
   }, [selectedId, setPanelLoadIssue]);
 
   useEffect(() => {
-    if (!selectedId) {
-      setInstayCheckout(null);
-      return;
-    }
+    if (!selectedId) return;
 
     let cancelled = false;
-    setInstayCheckoutLoading(true);
     void fetch(`/api/dashboard/booking-ops/instay-checkout?bookingId=${encodeURIComponent(selectedId)}`, {
       credentials: 'include',
     })
@@ -1209,24 +1192,6 @@ function BookingOpsPageInner() {
       cancelled = true;
     };
   }, [selectedId]);
-
-  function selectRecord(record: BookingOpsRecord) {
-    setSelectedId(record.id);
-    setDraft(draftFromRecord(record));
-    setTelegramDrafts([]);
-    setOpsTasks([]);
-    setCommunications([]);
-    setTimelineEvents([]);
-    setLifecycle(null);
-    setLegalPayment(null);
-    setPhysicalReadiness(null);
-    setGuestIntakeRelease(null);
-    setPreCheckin(null);
-    setCheckinExecution(null);
-    setInstayCheckout(null);
-    setTaskActionResults({});
-    setMessage('');
-  }
 
   async function reloadTelegramDrafts(recordId: string) {
     const res = await fetch(`/api/dashboard/booking-ops/${recordId}/telegram-drafts`, {
@@ -3740,13 +3705,19 @@ function AutoSendOperationsCard({
 }) {
   const [status, setStatus] = useState<AutoSendOperationalStatus | null>(null);
   const [scopeType, setScopeType] = useState<AutoSendScopeView['scopeType']>('booking');
-  const [scopeRef, setScopeRef] = useState(record.bookingId ?? record.id);
+  const scopeSource = JSON.stringify([record.id, record.bookingId, record.propertyId, scopeType]);
+  const defaultScopeRef = scopeType === 'booking' ? record.bookingId ?? record.id : record.propertyId ?? '';
+  const [scopeInput, setScopeInput] = useState({ source: scopeSource, value: defaultScopeRef });
+  if (scopeInput.source !== scopeSource) {
+    setScopeInput({ source: scopeSource, value: defaultScopeRef });
+  }
+  const scopeRef = scopeInput.value;
   const [dryRunOnly, setDryRunOnly] = useState(true);
   const [busy, setBusy] = useState(false);
 
-  const loadStatus = useCallback(async () => {
+  const loadStatus = useCallback(async (signal?: AbortSignal) => {
     if (!isOpsAdmin) return;
-    const response = await fetch('/api/dashboard/booking-ops/communications/auto-send/scope/status', { credentials: 'include' });
+    const response = await fetch('/api/dashboard/booking-ops/communications/auto-send/scope/status', { signal, credentials: 'include' });
     const payload = await readResponseJson<AutoSendOperationalStatus>(response, {
       ok: false,
       globalActualSendEnabled: false,
@@ -3755,14 +3726,11 @@ function AutoSendOperationsCard({
       lastRun: null,
       counts: { queued: 0, sent: 0, failed: 0 },
     });
+    if (signal?.aborted) return;
     if (response.ok && payload.ok) setStatus(payload);
   }, [isOpsAdmin]);
 
-  useEffect(() => { void loadStatus(); }, [loadStatus]);
-  useEffect(() => {
-    if (scopeType === 'booking') setScopeRef(record.bookingId ?? record.id);
-    if (scopeType === 'property') setScopeRef(record.propertyId ?? '');
-  }, [record.bookingId, record.id, record.propertyId, scopeType]);
+  useEffect(() => startEffectLoad(loadStatus), [loadStatus]);
 
   async function mutate(path: string, body: Record<string, unknown>) {
     setBusy(true);
@@ -3804,7 +3772,7 @@ function AutoSendOperationsCard({
             <select value={scopeType} onChange={(event) => setScopeType(event.target.value as AutoSendScopeView['scopeType'])} className="rounded border border-slate-300 px-2 py-1.5 text-xs">
               <option value="booking">Бронь</option><option value="property">Объект</option>
             </select>
-            <input value={scopeRef} onChange={(event) => setScopeRef(event.target.value)} placeholder="ID уровня" className="rounded border border-slate-300 px-2 py-1.5 text-xs" />
+            <input value={scopeRef} onChange={(event) => setScopeInput({ source: scopeSource, value: event.target.value })} placeholder="ID уровня" className="rounded border border-slate-300 px-2 py-1.5 text-xs" />
             <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={dryRunOnly} onChange={(event) => setDryRunOnly(event.target.checked)} />Только проверка</label>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -5156,7 +5124,170 @@ function StatusSelect<T extends string>({
   );
 }
 
+type UnitTask = { id: string; title: string; task_status: string; assigned_to: string | null };
+type UnitVisit = { id: string; normalized_status: string; check_in_at: string; check_out_at: string };
+const cleaningLabel: Record<string, string> = {
+  cleaning_pending: 'Ожидает назначения', cleaning_assigned: 'Исполнитель назначен',
+  cleaning_in_progress: 'Идёт уборка', cleaning_completed: 'Ожидает проверки',
+  cleaning_verified: 'Уборка проверена', cleaning_blocked: 'Приостановлена', cleaning_cancelled: 'Отменена',
+  plan_open: 'Открыто', plan_in_progress: 'В работе', plan_completed: 'Закрыто без подтверждения готовности',
+  plan_blocked: 'Приостановлено', plan_cancelled: 'Отменено',
+};
+type UnitData = { role: 'owner' | 'manager' | 'operator'; tasks: UnitTask[]; visit: UnitVisit | null; visits?: UnitVisit[]; more?: boolean };
+
+function UnitWork({ property, visit: initialVisit }: { property: string; visit: string }) {
+  const [visit, selectVisit] = useState(initialVisit);
+  const { session, refresh } = useSession();
+  const [data, setData] = useState<UnitData | null>(null);
+  const [statementResult, setReport] = useState<{ query: string; report: OwnerStatement } | null>(null);
+  const [issue, setIssue] = useState('');
+  const [busy, setBusy] = useState(false);
+  const accountId = session?.account?.id;
+  const assigned = session?.ownerProperties?.find(p => p.accountId === accountId && p.propertyId === property);
+  const query = new URLSearchParams({ accountId: accountId || '', propertyId: property, bookingOpsRecordId: visit }).toString();
+  const report = statementResult?.query === query ? statementResult.report : null;
+  const [loadedQuery, setLoadedQuery] = useState(query);
+  if (loadedQuery !== query) {
+    setLoadedQuery(query);
+    setData(null);
+    setReport(null);
+    setIssue('');
+  }
+  const load = useCallback(async (signal?: AbortSignal) => {
+    setIssue(''); setData(null); setReport(null);
+    try {
+      const res = await fetch('/api/dashboard/property-tasks?' + query, { cache: 'no-store', signal });
+      if (res.status === 401 || res.status === 403) {
+        if (!signal?.aborted) await refresh();
+        throw new Error();
+      }
+      if (!res.ok) throw new Error();
+      const body = await res.json();
+      if (!signal?.aborted) setData(body);
+    } catch { if (!signal?.aborted) setIssue('Не удалось подтвердить доступ к объекту.'); }
+  }, [query, refresh]);
+  useEffect(() => {
+    if (accountId) return startEffectLoad(load);
+  }, [load, accountId]);
+  async function complete(taskId: string) {
+    if (busy) return;
+    setBusy(true); setIssue('');
+    try {
+      const res = await fetch('/api/dashboard/property-tasks?' + query + '&taskId=' + encodeURIComponent(taskId), { method: 'PATCH' });
+      if (!res.ok || !(await res.json()).ok) throw new Error();
+      await load();
+    } catch { setData(null); setIssue('Результат не подтверждён. Обновите список перед продолжением.'); }
+    finally { setBusy(false); }
+  }
+  async function statement() {
+    setIssue(''); setBusy(true); setReport(null);
+    try {
+      const res = await fetch('/api/dashboard/owner-payout-report?' + query, { cache: 'no-store' });
+      if (res.status === 401 || res.status === 403) {
+        setData(null);
+        await refresh();
+        throw new Error();
+      }
+      if (res.status === 404) { setIssue('Расчёт ещё не готов. Проверьте после закрытия проживания.'); return; }
+      if (!res.ok) throw new Error();
+      const body = await res.json();
+      if (body.ok !== true || body.settlementStatus !== 'CALCULATED_NOT_BANK_VERIFIED' ||
+          !isOwnerStatement(body.report, body.journal, visit)) throw new Error();
+      setReport({ query, report: body.report });
+    } catch { setIssue('Не удалось проверить расчёт.'); }
+    finally { setBusy(false); }
+  }
+  const action = 'rounded-xl bg-teal-800 px-4 py-2 text-sm font-medium text-white disabled:opacity-50';
+  const date = (d: string) => !d || !Number.isFinite(Date.parse(d)) ? 'Дата не указана' :
+    new Date(d).toLocaleDateString('ru-RU', { timeZone: 'UTC', day: 'numeric', month: 'long', year: 'numeric' });
+  function openVisit(id: string) {
+    setData(null); setReport(null); setIssue(''); selectVisit(id);
+  }
+  const statusLabel = (status: string) => ({
+    confirmed: 'Бронь подтверждена', checked_in: 'Гость заселён', checked_out: 'Гость выехал', cancelled: 'Бронь отменена',
+  } as Record<string, string>)[status] || 'Требуется проверка';
+  const done = data?.tasks.filter(t => t.task_status === 'resolved').length ?? 0;
+  const total = data?.tasks.filter(t => t.task_status !== 'canceled').length ?? 0;
+  const money = (n: number) => new Intl.NumberFormat('ru-RU', { style: 'currency', currency: report?.currency || 'RUB' }).format(n / 100);
+  return <section className="mx-auto max-w-3xl space-y-5" data-testid="unit-work">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div><p className="text-sm font-medium text-teal-800">{data && ({ owner:'Владелец', manager:'Управляющий', operator:'Исполнитель' })[data.role]}</p>
+      <h1 className="text-2xl font-bold text-slate-950">{assigned?.name || session?.account?.name || 'Объект'}</h1>
+      {assigned && <p className="break-words text-sm text-slate-500">{assigned.accountName}</p>}</div>
+      <button disabled={busy || (!data && !issue)} onClick={() => void load()} className="rounded-xl border bg-white px-4 py-2 text-sm">Обновить</button>
+    </div>
+    {assigned && <a className="inline-block text-sm text-teal-800 underline"
+      href={`/dashboard?accountId=${assigned.accountId}&pilotProperty=${property}#owner-properties`}>Мои объекты и отчёт пилота</a>}
+    {issue && <p role="status" className="rounded-lg bg-amber-50 p-4 text-amber-950">{issue}</p>}
+    {visit && (data?.visit || issue) && <button className="text-sm text-teal-800 underline"
+      disabled={busy} onClick={() => openVisit('')}>Все проживания</button>}
+    {data?.visits && <div className="rounded-2xl border bg-white p-5">
+      <h2 className="mb-1 text-lg font-semibold">Проживания</h2>
+      <p className="mb-3 text-sm text-slate-600">Выберите даты, чтобы проверить работы по одной брони.</p>
+      {!data.visits.length && <p>Броней для показа нет.</p>}
+      {data.visits.map(v => <button key={v.id} disabled={busy}
+        className="flex w-full flex-wrap justify-between gap-2 border-t py-3 text-left hover:text-teal-800"
+        onClick={() => openVisit(v.id)}>
+        <span>{date(v.check_in_at)} — {date(v.check_out_at)}</span>
+        <span className="font-medium">{statusLabel(v.normalized_status)} →</span>
+      </button>)}
+      {data.more && <p>Показаны последние 50 проживаний. Для более ранних используйте ссылку на бронь.</p>}
+    </div>}
+    {data?.visit && <div className="rounded-2xl bg-slate-900 p-5 text-white">
+      <div className="text-sm text-teal-200">Проживание</div>
+      <div className="mt-1 text-xl font-semibold">{date(data.visit.check_in_at)} — {date(data.visit.check_out_at)}</div>
+      <p className="mt-2">{statusLabel(data.visit.normalized_status)}</p>
+    </div>}
+    {data && <div className="rounded-2xl border bg-white p-5">
+      <h2 className="mb-2 text-lg font-semibold">Работы по объекту</h2>
+      {data.role === 'manager' && total > 0 && <p className="mb-3 text-sm text-slate-700">
+        Выполнено {done} из {total} видимых заданий. {data.tasks.length >= 50
+          ? 'Показаны только последние 50 заданий.'
+          : done < total ? 'Проверьте оставшиеся работы.' : 'Сверьте результат с исполнителем.'}
+      </p>}
+      {!data.tasks.length && <p>Нет доступных заданий.</p>}
+      {data.tasks.map(t => <div key={t.id} className="flex flex-wrap items-center justify-between gap-2 border-t py-3">
+        <span>{t.title}</span>
+        {t.id.startsWith('cleaning:') || t.id.startsWith('plan:') ?
+          <span>{cleaningLabel[t.task_status] ?? 'Требуется проверка'}</span> :
+          t.task_status === 'resolved' ? <strong className="text-teal-800">Выполнено</strong> :
+          t.assigned_to === session?.user?.id && ['open','in_progress'].includes(t.task_status)
+            ? <button className={action} disabled={busy} onClick={() => void complete(t.id)}>Отметить выполнение</button>
+            : <span>{t.task_status === 'canceled' ? 'Отменено' : 'В работе'}</span>}
+      </div>)}
+      <p className="mt-2 text-sm text-slate-600">Перед заездом управляющий проверяет готовность квартиры отдельно.</p>
+    </div>}
+    {data?.role === 'owner' && data.visit && <div className="rounded-2xl border bg-white p-5">
+      {!report ? <button className={action} disabled={busy} onClick={() => void statement()}>Посмотреть расчёт</button> :
+        <><h2 className="mb-3 text-lg font-semibold">Расчёт владельца</h2>
+        {([
+          ['Проживание', report.gross_revenue_cents],
+          ['Возврат гостю', -report.booking_refund_cents],
+          ['Комиссия ОТА', -report.ota_commission_cents],
+          ['Комиссия управления', -report.management_commission_cents],
+          ['Расходы', -report.operational_expenses_cents],
+          ['Удержано из залога', report.deposit_retained_cents],
+          ['К выплате', report.owner_payout_cents],
+        ] as const).map(([label, amount]) =>
+          <div className="flex justify-between gap-3 py-1 last-of-type:mt-2 last-of-type:border-t last-of-type:font-bold" key={label}>
+            <span>{label}</span><span className="tabular-nums">{money(amount === 0 ? 0 : amount)}</span></div>)}
+        {report.cancellation_penalty_cents !== null &&
+          <p>Штраф за отмену {money(report.cancellation_penalty_cents)} уже учтён в сумме после возврата.</p>}
+        <p>Залог {money(report.deposit_hold_cents)}. В расчёт входит только удержанная часть.</p>
+        <p className="mt-3 text-sm text-slate-600">Сумма к выплате рассчитана. Банковский перевод не подтверждён.</p></>}
+    </div>}
+  </section>;
+}
+
 export default function BookingOpsPage() {
+  const params = useSearchParams();
+  const { session } = useSession();
+  const property = params.get('pilotProperty');
+  const visit = params.get('visit') || '';
+  if (property && session?.primaryOwnerAccountId && session.selectedPropertyId !== property) {
+    return <p role="status">Доступ к объекту не подтверждён. <a className="underline" href="/dashboard#owner-properties">Мои объекты</a></p>;
+  }
+  if (property) return <UnitWork key={[session?.user.id, session?.account?.id, property, visit].join(':')} property={property} visit={visit} />;
   return (
     <CrmAccessGuard>
       <BookingOpsPageInner />

@@ -11,7 +11,7 @@ import { durableEventId, recordAndProcessBookingEvent } from '@/lib/booking-ops/
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-type RouteContext = { params: { token: string } };
+type RouteContext = { params: Promise<{ token: string }> };
 
 function publicRecordLabel(record: NonNullable<Awaited<ReturnType<typeof loadGuestIntakeByToken>>['record']>): string {
   return record.propertyLabel?.trim() || 'вашему объекту';
@@ -26,7 +26,7 @@ function lifecycleExpectedScope(record: NonNullable<Awaited<ReturnType<typeof lo
 }
 
 export async function GET(_req: Request, context: RouteContext): Promise<NextResponse> {
-  const result = await recordGuestIntakeLinkOpened(context.params.token);
+  const result = await recordGuestIntakeLinkOpened((await context.params).token);
   if (!result.ok || !result.session || !result.record) {
     return NextResponse.json({ ok: false, message: 'Форма не найдена.' }, { status: 404 });
   }
@@ -54,7 +54,7 @@ export async function POST(req: Request, context: RouteContext): Promise<NextRes
   }
 
   const result = await submitGuestIntake({
-    token: context.params.token,
+    token: (await context.params).token,
     source: 'web',
     submission: parseGuestIntakeSubmission(body),
   });

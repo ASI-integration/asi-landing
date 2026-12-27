@@ -26,15 +26,20 @@ const emptyPublicConfig: PublicConfigResponse = {};
 type PricingPlan = 'small' | 'growth' | 'enterprise';
 const SELECTED_PLAN_STORAGE_KEY = 'asi.selectedPlan';
 
-export default function OnboardingPageContent({ rental = false }: { rental?: boolean }) {
+// The same runtime configuration, GIS button and redirect flow serve both entry points.
+export function useGoogleSignIn({
+  mode, afterAuthRedirect, setLoading, setError, rental = false, selectedPlanValue, debugGoogle = false,
+}: {
+  mode: 'signup' | 'login' | 'existing';
+  afterAuthRedirect: string;
+  setLoading: (active: boolean) => void;
+  setError: (message: string) => void;
+  rental?: boolean;
+  selectedPlanValue?: PricingPlan;
+  debugGoogle?: boolean;
+}) {
   const router = useRouter();
-  const [loading, setLoading] = useState(false);
-  const [mode, setMode] = useState<'signup' | 'login'>('signup');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [error, setError] = useState('');
   const [googleStatus, setGoogleStatus] = useState<string>('');
-  const searchParams = useSearchParams();
   const isMountedRef = useRef(true);
 
   // OAuth redirect flow depends on SERVER env (client id + secret), not on build-time NEXT_PUBLIC_*.
@@ -49,11 +54,6 @@ export default function OnboardingPageContent({ rental = false }: { rental?: boo
   const gsiButtonHostRef = useRef<HTMLDivElement | null>(null);
   const gisRequestPendingRef = useRef(false);
   const emailRequestPendingRef = useRef(false);
-  const debugGoogle = useMemo(() => searchParams.get('debugGoogle') === '1', [searchParams]);
-  const afterAuthRedirect = useMemo(
-    () => safeAuthRedirectPath(searchParams.get('redirect') || (rental ? RU_LEGAL_ONBOARDING_PATH : null)),
-    [searchParams, rental],
-  );
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -61,12 +61,6 @@ export default function OnboardingPageContent({ rental = false }: { rental?: boo
       isMountedRef.current = false;
     };
   }, []);
-
-  const selectedPlan = useMemo(() => {
-    const plan = (searchParams.get('plan') || '').toLowerCase();
-    if (plan === 'small' || plan === 'growth' || plan === 'enterprise') return plan;
-    return null;
-  }, [searchParams]);
 
   useEffect(() => {
     let cancelled = false;
@@ -83,19 +77,18 @@ export default function OnboardingPageContent({ rental = false }: { rental?: boo
         }
         const data = await readResponseJson(res, emptyPublicConfig);
         const clientId = (data.googleClientId || '').trim();
-        const configured = Boolean(data.googleOAuthConfigured);
+        const configured = res.ok && data.googleOAuthConfigured === true;
         const envHint = typeof data.googleOAuthEnv === 'string' ? data.googleOAuthEnv : '';
         const mode = data.googleOAuthMode === 'redirect' || data.googleOAuthMode === 'gis' || data.googleOAuthMode === 'disabled'
           ? data.googleOAuthMode
           : (configured ? 'redirect' : 'disabled');
         if (!cancelled && isMountedRef.current) {
           setGoogleClientId(clientId);
-          setGoogleOAuthConfigured(configured);
+          setGoogleOAuthConfigured(configured && (mode === 'redirect' || (mode === 'gis' && !!clientId)));
           setGoogleOAuthEnv(envHint);
           setGoogleOAuthMode(mode);
         }
         if (debugGoogle) {
-          // eslint-disable-next-line no-console
           console.info('[GoogleOAuth][/connect] runtime config loaded', {
             ok: res.ok,
             clientIdPresent: Boolean(clientId),
@@ -106,7 +99,6 @@ export default function OnboardingPageContent({ rental = false }: { rental?: boo
         }
       } catch (e) {
         if (debugGoogle) {
-          // eslint-disable-next-line no-console
           console.info('[GoogleOAuth][/connect] runtime config fetch failed', e);
         }
         if (!cancelled && isMountedRef.current) {
@@ -123,49 +115,6 @@ export default function OnboardingPageContent({ rental = false }: { rental?: boo
       cancelled = true;
     };
   }, [debugGoogle]);
-
-  const googleErrorParam = useMemo(() => (searchParams.get('google_error') || '').trim(), [searchParams]);
-  useEffect(() => {
-    if (!googleErrorParam) return;
-    if (googleErrorParam === 'not_configured') {
-      setError('Вход через Google сейчас недоступен (не настроено). Используйте email.');
-    } else if (googleErrorParam === 'session_not_configured') {
-      setError('Вход через Google временно недоступен (сессия на сервере не настроена). Используйте email.');
-    } else if (googleErrorParam === 'bad_state') {
-      setError('Не удалось подтвердить вход через Google. Попробуйте ещё раз.');
-    } else if (googleErrorParam === 'missing_params') {
-      setError('Не удалось начать вход через Google. Попробуйте ещё раз.');
-    } else {
-      setError('Вход через Google не удался. Используйте email.');
-    }
-  }, [googleErrorParam]);
-
-  useEffect(() => {
-    if (!selectedPlan) return;
-    try {
-      window.localStorage.setItem(SELECTED_PLAN_STORAGE_KEY, selectedPlan);
-    } catch {
-      // ignore
-    }
-  }, [selectedPlan]);
-
-  const selectedPlanValue = useMemo((): PricingPlan => {
-    if (selectedPlan) return selectedPlan;
-    try {
-      const stored = window.localStorage.getItem(SELECTED_PLAN_STORAGE_KEY);
-      if (stored === 'small' || stored === 'growth' || stored === 'enterprise') return stored;
-    } catch {
-      // ignore
-    }
-    return 'small';
-  }, [selectedPlan]);
-
-  const selectedPlanLabel = useMemo(() => {
-    const plan = selectedPlanValue;
-    if (plan === 'small') return 'Базовый';
-    if (plan === 'growth') return 'Масштабирование';
-    return 'Крупный портфель';
-  }, [selectedPlanValue]);
 
   const googleReady = googleOAuthConfigured && !googleConfigLoading;
 
@@ -215,17 +164,17 @@ export default function OnboardingPageContent({ rental = false }: { rental?: boo
                 method: 'POST',
                 signal: controller.signal,
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
+                body: JSON.stringify(mode === 'existing' ? { idToken, intent: 'login' } : {
                   idToken,
                   plan: rental ? undefined : selectedPlanValue,
                   debug: debugGoogle,
                 }),
               });
               if (!isCurrent()) return;
-              const data = await readResponseJson(res, {} as { error?: string });
+              const data = await readResponseJson(res, {} as { ok?: boolean; error?: string });
               if (!isCurrent()) return;
-              if (!res.ok) {
-                setError(data.error || 'Ошибка входа через Google.');
+              if (!res.ok || (mode === 'existing' && data?.ok !== true)) {
+                setError(mode === 'existing' ? 'google_login_failed' : data.error || 'Ошибка входа через Google.');
                 return;
               }
               router.push(afterAuthRedirect);
@@ -275,7 +224,96 @@ export default function OnboardingPageContent({ rental = false }: { rental?: boo
       resizeObserver?.disconnect();
       host.replaceChildren();
     };
-  }, [googleReady, googleOAuthMode, googleClientId, mode, rental, selectedPlanValue, afterAuthRedirect, debugGoogle, router]);
+  }, [googleReady, googleOAuthMode, googleClientId, mode, rental, selectedPlanValue, afterAuthRedirect, debugGoogle, router, setError, setLoading]);
+
+  const handleGoogle = () => {
+    if (emailRequestPendingRef.current || gisRequestPendingRef.current) return;
+    setError('');
+    if (!googleOAuthConfigured || googleOAuthMode !== 'redirect') {
+      setError('Вход через Google пока недоступен.');
+      return;
+    }
+    setLoading(true);
+    setGoogleStatus('Открываем Google…');
+    const debug = debugGoogle ? '1' : '0';
+    const url = mode === 'existing'
+      ? `/api/auth/google/start?intent=login&redirect=${encodeURIComponent(afterAuthRedirect)}`
+      : `/api/auth/google/start?${rental ? '' : `plan=${encodeURIComponent(String(selectedPlanValue))}&`}debug=${debug}&redirect=${encodeURIComponent(afterAuthRedirect)}`;
+    window.location.assign(url);
+  };
+
+  return {
+    googleReady, googleConfigLoading, googleOAuthMode, googleOAuthEnv, googleStatus,
+    gsiButtonHostRef, emailRequestPendingRef, gisRequestPendingRef, handleGoogle,
+  };
+}
+
+export default function OnboardingPageContent({ rental = false }: { rental?: boolean }) {
+  const router = useRouter();
+  const [loading, setLoading] = useState(false);
+  const [mode, setMode] = useState<'signup' | 'login'>('signup');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const searchParams = useSearchParams();
+  const [error, setError] = useState(() => {
+    const googleErrorParam = (searchParams.get('google_error') || '').trim();
+    if (!googleErrorParam) return '';
+    if (googleErrorParam === 'not_configured') {
+      return 'Вход через Google сейчас недоступен (не настроено). Используйте email.';
+    } else if (googleErrorParam === 'session_not_configured') {
+      return 'Вход через Google временно недоступен (сессия на сервере не настроена). Используйте email.';
+    } else if (googleErrorParam === 'bad_state') {
+      return 'Не удалось подтвердить вход через Google. Попробуйте ещё раз.';
+    } else if (googleErrorParam === 'missing_params') {
+      return 'Не удалось начать вход через Google. Попробуйте ещё раз.';
+    } else {
+      return 'Вход через Google не удался. Используйте email.';
+    }
+  });
+  const debugGoogle = useMemo(() => searchParams.get('debugGoogle') === '1', [searchParams]);
+  const afterAuthRedirect = useMemo(
+    () => safeAuthRedirectPath(searchParams.get('redirect') || (rental ? RU_LEGAL_ONBOARDING_PATH : null)),
+    [searchParams, rental],
+  );
+
+  const selectedPlan = useMemo(() => {
+    const plan = (searchParams.get('plan') || '').toLowerCase();
+    if (plan === 'small' || plan === 'growth' || plan === 'enterprise') return plan;
+    return null;
+  }, [searchParams]);
+
+  useEffect(() => {
+    if (!selectedPlan) return;
+    try {
+      window.localStorage.setItem(SELECTED_PLAN_STORAGE_KEY, selectedPlan);
+    } catch {
+      // ignore
+    }
+  }, [selectedPlan]);
+
+  const selectedPlanValue = useMemo((): PricingPlan => {
+    if (selectedPlan) return selectedPlan;
+    try {
+      const stored = window.localStorage.getItem(SELECTED_PLAN_STORAGE_KEY);
+      if (stored === 'small' || stored === 'growth' || stored === 'enterprise') return stored;
+    } catch {
+      // ignore
+    }
+    return 'small';
+  }, [selectedPlan]);
+
+  const selectedPlanLabel = useMemo(() => {
+    const plan = selectedPlanValue;
+    if (plan === 'small') return 'Базовый';
+    if (plan === 'growth') return 'Масштабирование';
+    return 'Крупный портфель';
+  }, [selectedPlanValue]);
+
+  const {
+    googleReady, googleConfigLoading, googleOAuthMode, googleOAuthEnv, googleStatus,
+    gsiButtonHostRef, emailRequestPendingRef, gisRequestPendingRef, handleGoogle,
+  } = useGoogleSignIn({ mode, rental, selectedPlanValue, afterAuthRedirect, debugGoogle, setLoading, setError });
+
   const demoMailto = useMemo(
     () =>
       `mailto:${productSupportEmail}?subject=${encodeURIComponent(rental ? 'Подключение объекта к ASI' : 'Доступ к демо / тест (7 дней)')}&body=${encodeURIComponent('Здравствуйте! Хочу получить доступ к демо.\n\nКомпания / контакт:\n')}`,
@@ -316,19 +354,6 @@ export default function OnboardingPageContent({ rental = false }: { rental?: boo
       emailRequestPendingRef.current = false;
       setLoading(false);
     }
-  };
-
-  const handleGoogle = () => {
-    setError('');
-    if (!googleOAuthConfigured || googleOAuthMode !== 'redirect') {
-      setError('Вход через Google пока недоступен.');
-      return;
-    }
-    setLoading(true);
-    setGoogleStatus('Открываем Google…');
-    const debug = debugGoogle ? '1' : '0';
-    const url = `/api/auth/google/start?${rental ? '' : `plan=${encodeURIComponent(String(selectedPlanValue))}&`}debug=${debug}&redirect=${encodeURIComponent(afterAuthRedirect)}`;
-    window.location.assign(url);
   };
 
   return (

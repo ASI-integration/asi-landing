@@ -15,19 +15,32 @@ vi.mock('@/lib/crm/repository', () => ({
 
 beforeEach(() => {
   vi.resetModules();
+  vi.stubEnv('CRM_OPERATOR_EMAILS', 'owner@example.com');
+  vi.stubEnv('OPERATOR_EMAIL', '');
   deleteCrmContact.mockReset();
   updateCrmContact.mockReset();
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   vi.clearAllMocks();
 });
 
 describe('/api/dashboard/crm/[id]', () => {
-  it('deletes a contact when session is valid', async () => {
+  it('rejects a valid session outside the CRM operator list', async () => {
+    vi.stubEnv('CRM_OPERATOR_EMAILS', 'other@example.invalid');
+    const mod = await import('../[id]/route');
+    const res = await mod.DELETE(new Request('http://localhost/api/dashboard/crm/lead-1', { method: 'DELETE' }), {
+      params: Promise.resolve({ id: 'lead-1' }),
+    });
+    expect(res.status).toBe(403);
+    expect(deleteCrmContact).not.toHaveBeenCalled();
+  });
+
+  it('deletes a contact when the session belongs to an allowed operator', async () => {
     deleteCrmContact.mockResolvedValueOnce(undefined);
     const mod = await import('../[id]/route');
-    const res = await mod.DELETE(new Request('http://localhost/api/dashboard/crm/lead-1'), { params: { id: 'lead-1' } });
+    const res = await mod.DELETE(new Request('http://localhost/api/dashboard/crm/lead-1'), { params: Promise.resolve({ id: 'lead-1' }) });
 
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ ok: true });
@@ -36,7 +49,7 @@ describe('/api/dashboard/crm/[id]', () => {
 
   it('rejects delete without id', async () => {
     const mod = await import('../[id]/route');
-    const res = await mod.DELETE(new Request('http://localhost/api/dashboard/crm/'), { params: { id: '' } });
+    const res = await mod.DELETE(new Request('http://localhost/api/dashboard/crm/'), { params: Promise.resolve({ id: '' }) });
 
     expect(res.status).toBe(404);
     expect(await res.json()).toEqual({ ok: false, message: 'Заявка не найдена.' });
@@ -46,7 +59,7 @@ describe('/api/dashboard/crm/[id]', () => {
   it('returns error when delete fails', async () => {
     deleteCrmContact.mockRejectedValueOnce(new Error('db error'));
     const mod = await import('../[id]/route');
-    const res = await mod.DELETE(new Request('http://localhost/api/dashboard/crm/lead-1'), { params: { id: 'lead-1' } });
+    const res = await mod.DELETE(new Request('http://localhost/api/dashboard/crm/lead-1'), { params: Promise.resolve({ id: 'lead-1' }) });
 
     expect(res.status).toBe(500);
     expect(await res.json()).toEqual({ ok: false, message: 'Не удалось удалить заявку.' });

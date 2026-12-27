@@ -4,7 +4,8 @@ import crypto from 'crypto';
 import { OAuth2Client } from 'google-auth-library';
 import bcrypt from 'bcryptjs';
 import { supabase } from '@/lib/supabase';
-import { getSession } from '@/lib/auth';
+import { getSession, isSessionSecretConfigured } from '@/lib/auth';
+import { existingGoogleAccount } from '@/lib/auth/google-existing';
 import { ensureAccountForUser } from '@/lib/accounts';
 import { readRequestJson } from '@/lib/safeRequestJson';
 
@@ -16,14 +17,18 @@ export const runtime = 'nodejs';
 
 export async function POST(req: Request) {
   let debug = false;
+  let loginOnly = false;
+  const denied = () => NextResponse.json({ error: 'Google login failed' }, { status: 401 });
   try {
-    const parsed = await readRequestJson<{ idToken?: string; plan?: unknown; debug?: boolean }>(req);
+    const parsed = await readRequestJson<{ idToken?: string; intent?: 'login'; plan?: unknown; debug?: boolean }>(req);
     if (!parsed.ok) {
       return NextResponse.json({ error: 'Invalid request body' }, { status: 400 });
     }
     const body = parsed.data;
     const { idToken, plan } = body;
-    debug = Boolean(body?.debug);
+    loginOnly = body.intent === 'login';
+    if (loginOnly && !isSessionSecretConfigured()) return denied();
+    debug = !loginOnly && Boolean(body?.debug);
     if (!idToken) {
       return NextResponse.json({ error: 'idToken required' }, { status: 400 });
     }
@@ -60,9 +65,11 @@ export async function POST(req: Request) {
       .maybeSingle();
     if (lookupErr) throw lookupErr;
 
+    if (loginOnly && !await existingGoogleAccount(payload, clientId, existing)) return denied();
     let userId = existing?.id as string | undefined;
 
     if (!userId) {
+      if (loginOnly) return denied();
       // users.password_hash is NOT NULL; create a valid bcrypt hash for compatibility with email login.
       const passwordHash = await bcrypt.hash(randomPassword(), 10);
       const { data: created, error: createErr } = await supabase
@@ -77,16 +84,18 @@ export async function POST(req: Request) {
     }
 
     const session = await getSession();
+    if (loginOnly && session.userId && session.userId !== userId) return denied();
     session.userId = userId!;
     session.email = email;
     await session.save();
 
-    await ensureAccountForUser(
+    if (!loginOnly) await ensureAccountForUser(
       { userId: userId!, email, selectedPlan: plan, ...(await getIsRuHost() ? { ruCommercial: true } : { deferTrial: true }) }
     );
 
     return NextResponse.json({ ok: true, userId });
   } catch (err) {
+    if (loginOnly) return denied();
     console.error('[GoogleAuth]', err);
     const message = err instanceof Error ? err.message : 'unknown_error';
     return NextResponse.json(

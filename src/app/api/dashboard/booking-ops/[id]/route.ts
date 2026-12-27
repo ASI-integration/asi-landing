@@ -7,12 +7,12 @@ import { parseUpdateBookingOpsInput } from '@/lib/booking-ops/validation';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-type RouteContext = { params: { id: string } };
+type RouteContext = { params: Promise<{ id: string }> };
 
 export async function GET(_req: Request, context: RouteContext): Promise<NextResponse> {
   const auth = await requireOpsAdminSession();
   if ('error' in auth) return auth.error;
-  const access = await requireBookingOpsApiAccess(auth.session, context.params.id);
+  const access = await requireBookingOpsApiAccess(auth.session, (await context.params).id);
   if (!access.ok) return access.response;
   const expectedScope = { accountId: access.accountId, propertyId: access.propertyId };
 
@@ -29,7 +29,7 @@ export async function GET(_req: Request, context: RouteContext): Promise<NextRes
 export async function PATCH(req: Request, context: RouteContext): Promise<NextResponse> {
   const auth = await requireOpsAdminSession();
   if ('error' in auth) return auth.error;
-  const access = await requireBookingOpsApiAccess(auth.session, context.params.id);
+  const access = await requireBookingOpsApiAccess(auth.session, (await context.params).id);
   if (!access.ok) return access.response;
   const expectedScope = { accountId: access.accountId, propertyId: access.propertyId };
 

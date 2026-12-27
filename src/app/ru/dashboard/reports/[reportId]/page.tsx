@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import { Suspense } from 'react';
 
 type ReportPageProps = { params: Promise<{ reportId: string }> };
@@ -61,7 +62,7 @@ export default function RuDashboardReportPage({ params }: ReportPageProps) {
         <ReportDetails params={params} />
       </Suspense>
       <p className="text-sm text-slate-600">На этой странице нельзя запустить работы, создать отчёт, оплатить услуги или отправить сообщение.</p>
-      <a href="/ru/dashboard/reports" className="inline-block underline">К списку отчётов</a>
+      <Link prefetch={false} href="/ru/dashboard/reports" className="inline-block underline">К списку отчётов</Link>
     </main>
   );
 }

@@ -14,7 +14,7 @@ import { listBookingOpsCommunicationsForRecord } from '@/lib/booking-ops/communi
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-type RouteContext = { params: { id: string; communicationId: string } };
+type RouteContext = { params: Promise<{ id: string; communicationId: string }> };
 type Action = 'approve_send' | 'force_review' | 'block_auto_send' | 'mark_safe_type' | 'disable_booking';
 
 const ACTIONS = new Set<Action>([
@@ -28,7 +28,8 @@ const ACTIONS = new Set<Action>([
 export async function POST(req: Request, context: RouteContext): Promise<NextResponse> {
   const auth = await requireOpsAdminSession();
   if ('error' in auth) return auth.error;
-  const access = await requireBookingOpsApiAccess(auth.session, context.params.id);
+  const params = await context.params;
+  const access = await requireBookingOpsApiAccess(auth.session, params.id);
   if (!access.ok) return access.response;
 
   let body: { action?: unknown };
@@ -45,8 +46,8 @@ export async function POST(req: Request, context: RouteContext): Promise<NextRes
   const { data, error } = await supabase
     .from('booking_ops_communication_intents')
     .select('id,booking_ops_record_id,booking_id,purpose')
-    .eq('id', context.params.communicationId)
-    .eq('booking_ops_record_id', context.params.id)
+    .eq('id', params.communicationId)
+    .eq('booking_ops_record_id', params.id)
     .maybeSingle();
   if (error) {
     return NextResponse.json({ ok: false, message: 'Не удалось проверить коммуникацию.' }, { status: 500 });
@@ -103,7 +104,7 @@ export async function POST(req: Request, context: RouteContext): Promise<NextRes
     }, { status: unsafe ? 409 : 500 });
   }
 
-  const refreshed = await listBookingOpsCommunicationsForRecord(context.params.id);
+  const refreshed = await listBookingOpsCommunicationsForRecord(params.id);
   return NextResponse.json({
     ok: true,
     communications: refreshed.ok ? refreshed.communications : undefined,

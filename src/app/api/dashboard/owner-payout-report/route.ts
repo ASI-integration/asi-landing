@@ -1,3 +1,4 @@
+import { isOwnerStatement } from '@/lib/booking-ops/owner-journal';
 import { NextResponse } from 'next/server';
 import { getSession, isSessionSecretConfigured } from '@/lib/auth';
 import { requirePropertyPermission } from '@/lib/booking-ops/property-role-access';
@@ -39,7 +40,7 @@ export async function GET(req: Request): Promise<NextResponse> {
 
   const [report, entries] = await Promise.all([
     supabase.from('owner_payout_reports')
-      .select('id,booking_id,currency,gross_revenue_cents,deposit_hold_cents,deposit_retained_cents,management_commission_cents,operational_expenses_cents,owner_payout_cents,balance_difference_cents')
+      .select('id,booking_id,finance_origin,currency,gross_revenue_cents,deposit_hold_cents,deposit_retained_cents,management_commission_cents,ota_commission_cents,booking_refund_cents,cancellation_penalty_cents,operational_expenses_cents,owner_payout_cents,balance_difference_cents')
       .eq('booking_id', bookingId).eq('account_id', accountId).eq('property_id', propertyId).maybeSingle(),
     supabase.from('financial_ledger_entries')
       .select('entry_type,account_code,debit_cents,credit_cents,currency')
@@ -50,11 +51,22 @@ export async function GET(req: Request): Promise<NextResponse> {
   }
   if (!report.data) return NextResponse.json({ ok: false, error: 'not_found' }, { status: 404 });
 
+  if (report.data.finance_origin === null) {
+    return NextResponse.json({ ok: false, error: 'finance_review_required' }, { status: 422 });
+  }
+  if (!isOwnerStatement(report.data, entries.data, bookingId)) {
+    return NextResponse.json({ ok: false, error: 'journal_mismatch' }, { status: 422 });
+  }
+  try {
+    await requirePropertyPermission({ userId: session.userId, accountId, propertyId }, 'view_owner_finance');
+  } catch {
+    return NextResponse.json({ ok: false, error: 'forbidden' }, { status: 403 });
+  }
   // This is a calculation, not evidence that the actual bank transfer cleared.
   return NextResponse.json({
     ok: true,
     settlementStatus: 'CALCULATED_NOT_BANK_VERIFIED',
     report: report.data,
     journal: entries.data ?? [],
-  });
+  }, { headers: { 'Cache-Control': 'private, no-store' } });
 }

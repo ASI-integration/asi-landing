@@ -4,7 +4,7 @@ import { operationsApiErrorResponse, readJsonObject, requireOperationsContext } 
 
 export const dynamic = 'force-dynamic';
 
-type RouteParams = { params: { id: string } };
+type RouteParams = { params: Promise<{ id: string }> };
 
 export async function POST(req: Request, { params }: RouteParams) {
   const auth = await requireOperationsContext();
@@ -17,7 +17,7 @@ export async function POST(req: Request, { params }: RouteParams) {
   }
 
   try {
-    const note = await addOperationNote(auth.ctx, params.id, noteBody);
+    const note = await addOperationNote(auth.ctx, (await params).id, noteBody);
     return NextResponse.json({ ok: true, note }, { status: 201 });
   } catch (err) {
     return operationsApiErrorResponse(err);
