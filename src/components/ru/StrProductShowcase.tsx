@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import type { Metadata } from 'next';
 import { BrandHeadline, BrandPrimaryCta, BrandSection } from '@/components/brand';
+import { RU_CONNECT_HREF } from '@/components/ru/ConnectCta';
 import { RuPublicNavHeader } from '@/components/ru/RuPublicNavHeader';
 import { RuComplianceFooter } from '@/components/ru/RuComplianceFooter';
 import { RuCommercialTimeline } from '@/components/ru/RuCommercialTimeline';
@@ -8,8 +9,20 @@ import { StrCommercialOffer } from '@/components/ru/StrCommercialOffer';
 import { RU_PUBLIC_ORIGIN } from '@/config/publicOrigins';
 import { MARIA_CONVERSATION_HREF, STR_DEMO_HREF, STR_NAV_LINKS, STR_PRODUCTS, strProductHref, type StrProduct } from '@/config/strProductShowcase';
 
-export function StrShowcaseHeader({ primaryCta }: { primaryCta?: { href: string; label: string } }) {
-  return <RuPublicNavHeader density="landing" brandLabel="ASI Global" showContacts showLogin mainLinks={STR_NAV_LINKS} primaryCta={primaryCta} />;
+// Sign-in and first-time registration use the same self-service route on main.
+export function StrShowcaseHeader({
+  primaryCta = { href: RU_CONNECT_HREF, label: 'Подключиться' },
+}: { primaryCta?: { href: string; label: string } }) {
+  return (
+    <RuPublicNavHeader
+      density="landing"
+      brandLabel="ASI Global"
+      showContacts
+      showLogin={false}
+      mainLinks={STR_NAV_LINKS}
+      primaryCta={{ href: primaryCta.href, label: `Войти / ${primaryCta.label.toLowerCase()}` }}
+    />
+  );
 }
 
 export function MariaShowcase({ question }: { question?: string }) {

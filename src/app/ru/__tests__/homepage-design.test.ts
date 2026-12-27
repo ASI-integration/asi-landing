@@ -72,7 +72,7 @@ describe('RU owner connection journey — approved 2026-09-21', () => {
     expect(hero).toContain('/ru/early-access');
     expect(hero).toContain('Откроется живой текстовый диалог — без регистрации и звонков. Голосовой режим сейчас проходит проверку.');
     expect(hero).toContain('Поговорить с Марией');
-    expect(hero).toMatch(/<a\b[^>]* href="\/ru\/connect"[^>]*>Войти<\/a>/);
+    expect(hero).toMatch(/<a\b[^>]* href="\/ru\/connect"[^>]*>Войти \/ подключиться<\/a>/);
     expect(hero).not.toContain('app.asi-global.ru/owner');
     expect(hero).not.toContain('<iframe');
     expect(html.match(/data-testid="maria-conversation"/g)).toHaveLength(1);
@@ -85,11 +85,16 @@ describe('RU owner connection journey — approved 2026-09-21', () => {
     for (const action of wideActions) expect(action).toContain(`href="${RU_CONNECT_HREF}"`);
 
     expect(html).toContain('id="special-offer"');
+    expect(html).toContain('href="/ru#special-offer"');
+    for (const fold of html.match(/<details\b[^>]*>[\s\S]*?<\/details>/g) ?? []) {
+      expect(fold).not.toContain('data-testid="start-connection"');
+      expect(fold).not.toContain('Shiro');
+    }
     expect(html).not.toContain('id="pricing"');
     expect(html).not.toContain('href="/ru#pricing"');
-    expect(html).toContain('>Войти<');
+    expect(html).toContain('>Войти / подключиться<');
     expect(html).toContain('ПОДКЛЮЧИТЬСЯ');
-    expect(html).toContain('Подключиться');
+    expect(html).toContain('Войти / подключиться');
     expect(html).toContain('href="/ru/how-it-works#automation-history"');
     expect(html).toContain('href="/ru/location-analysis?mode=residential#location-check"');
     expect(html).toContain('href="/ru/location-report/sample"');
@@ -140,7 +145,7 @@ describe('RU owner connection journey — approved 2026-09-21', () => {
     expect(html).not.toContain('id="principle"');
     expect(html).not.toContain('id="example"');
     expect(html.slice(0, html.indexOf('<details'))).not.toContain('Shiro');
-    expect(html).toContain('Shiro — официальный маскот бренда ASI Global');
+    expect(html.match(/alt="Shiro — официальный маскот бренда ASI Global"/g)).toHaveLength(1);
     expect(html).toContain('bg-asi-ivory');
     expect(html).not.toMatch(/95%|99%|полностью автономн|заменяет сотрудников|автоматическая синхронизация/);
   });
@@ -186,7 +191,7 @@ describe('Six-page ASI residential showcase', () => {
     expect(hero).toContain('Одна квартира. Три ночи. Вся работа как на ладони.');
     expect(hero).toContain('3 600 ₽');
     expect(hero).toContain('2 504 ₽');
-    expect(html.indexOf('id="special-offer"')).toBeGreaterThan(html.indexOf('</details>'));
+    expect(html.indexOf('id="special-offer"')).toBeGreaterThan(html.lastIndexOf('</details>'));
   });
 
   it('renders each product with its own heading, demo, all product links and the same Maria conversation', () => {
@@ -261,7 +266,7 @@ describe('Six-page ASI residential showcase', () => {
       const pilot = html.match(/<a\b[^>]*>Оставить заявку на пилот<\/a>/g) ?? [];
       expect(pilot.length).toBeGreaterThan(0);
       for (const link of pilot) expect(link).toContain('href="/ru/early-access"');
-      expect(html).toMatch(/<a\b[^>]* href="\/ru\/connect"[^>]*>Войти<\/a>/);
+      expect(html).toMatch(/<a\b[^>]* href="\/ru\/connect"[^>]*>Войти \/ подключиться<\/a>/);
       expect(html.match(/<footer/g)).toHaveLength(1);
       return text;
     });

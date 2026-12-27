@@ -5,12 +5,11 @@ import {
   BrandPrimaryCta,
   BrandSection,
 } from '@/components/brand';
-import { ConnectCta, RU_CONNECT_HREF } from '@/components/ru/ConnectCta';
+import { ConnectCta, RU_CONNECT_HREF, RU_SPECIAL_OFFER_HREF } from '@/components/ru/ConnectCta';
 import { RuComplianceFooter } from '@/components/ru/RuComplianceFooter';
 import { MariaShowcase, StrProductCards, StrShowcaseHeader } from '@/components/ru/StrProductShowcase';
 import { STR_DEMO_HREF, STR_PRODUCTS, STR_REMOTE_HREF, strProductHref } from '@/config/strProductShowcase';
 import { RuCommunicationDemo } from '@/components/ru/RuCommunicationDemo';
-import { RuAutomationStoryPreview } from '@/components/ru/RuAutomationStory';
 import { RuCommercialTimeline } from '@/components/ru/RuCommercialTimeline';
 import { StrCommercialOffer } from '@/components/ru/StrCommercialOffer';
 
@@ -114,14 +113,14 @@ export default function HomeRu() {
           <div className="mt-8 border-t border-asi-border pt-6">
             <h2 className="font-serif text-2xl text-asi-navy">Начните с одной квартиры</h2>
             <p className="mt-2 text-base text-asi-navy/70">Без оплаты на старте. Мы бесплатно подключаем и настраиваем объект. После согласования даты пилота у вас будет 14 дней, чтобы проверить работу ASI.</p>
-            <a href="#special-offer" className="mt-3 inline-flex min-h-11 items-center font-semibold underline underline-offset-4">Посмотреть условия пилота и тарифы</a>
+            <a href={`/ru${RU_SPECIAL_OFFER_HREF}`} className="mt-3 inline-flex min-h-11 items-center font-semibold underline underline-offset-4">Посмотреть условия пилота и тарифы</a>
             <div className="mt-4"><ConnectCta href={RU_CONNECT_HREF} title="ПОДКЛЮЧИТЬСЯ" description="Уже подали заявку? Войдите или зарегистрируйтесь для настройки объекта." /></div>
           </div>
 
         </BrandSection>
 
         <details className="mx-auto max-w-6xl bg-asi-ivory px-5 sm:px-8">
-          <summary className="cursor-pointer py-6 font-serif text-xl font-semibold">Что проверить перед подключением</summary>
+          <summary className="cursor-pointer py-6 font-serif text-xl font-semibold">Как оценить локацию и расходы</summary>
           <div className="space-y-7 pb-8 leading-relaxed">
             <section id="coordination" className="scroll-mt-24">
               <h3 className="font-serif text-xl font-semibold">Больше объектов не обязательно означает больше чистой прибыли</h3>
@@ -136,11 +135,18 @@ export default function HomeRu() {
                 <Link href="/ru/location-analysis" className="inline-flex min-h-11 items-center underline underline-offset-4">Как оцениваем адрес</Link>
               </div>
             </section>
+          </div>
+        </details>
+        <div className="mx-auto max-w-6xl px-5 sm:px-8 pb-5">
             <div id="quick-connect-1" className="scroll-mt-24">
               <ConnectCta href={RU_CONNECT_HREF} title="ДОБАВИТЬ ОБЪЕКТ" description="Регистрация или вход, затем настройка объекта." />
             </div>
+        </div>
+
+        <details className="mx-auto max-w-6xl bg-asi-ivory px-5 sm:px-8">
+          <summary className="cursor-pointer py-6 font-serif text-xl font-semibold">Четыре шага подключения</summary>
+          <div className="pb-8 leading-relaxed">
             <section id="how-it-works" className="scroll-mt-24">
-              <h2 className="font-serif text-2xl">Как подготовить квартиру к пилоту</h2>
               <ol className="mt-4 grid gap-4 sm:grid-cols-2">
                 {CLIENT_STEPS.map(step => (
                   <li key={step.n} className="border-t border-asi-border pt-3">
@@ -155,13 +161,23 @@ export default function HomeRu() {
                 <Link href="/ru/how-it-works#what-asi-does" className="inline-flex min-h-11 items-center underline underline-offset-4">Как устроена работа с гостями</Link>
               </div>
             </section>
+          </div>
+        </details>
+        <div className="mx-auto max-w-6xl px-5 sm:px-8 pb-5">
             <div id="quick-connect-2" className="scroll-mt-24">
               <ConnectCta href={RU_CONNECT_HREF} title="ПРОДОЛЖИТЬ НАСТРОЙКУ" description="Войдите, чтобы указать площадки и правила дома." />
             </div>
+        </div>
+
+        <details className="mx-auto max-w-6xl bg-asi-ivory px-5 sm:px-8">
+          <summary className="cursor-pointer py-6 font-serif text-xl font-semibold">Примеры диалогов и тестовое общение</summary>
+          <div className="space-y-7 pb-8 leading-relaxed">
             <section id="automation-gap" className="scroll-mt-24">
               <h3 className="font-serif text-xl font-semibold">Почему обычных сервисов уже недостаточно</h3>
               <p className="mt-2">Даже с календарём приходится сверять изменения с уборкой и расчётами. Меньше повторяемой работы — цель пилота. Синхронизацию с каждой площадкой проверим отдельно.</p>
-              <RuAutomationStoryPreview />
+              <p id="automation-story-preview" className="mt-3 scroll-mt-24">
+                <Link href="/ru/how-it-works#automation-history" className="inline-flex min-h-11 items-center underline underline-offset-4">История автоматизации →</Link>
+              </p>
             </section>
             <section id="capabilities" className="scroll-mt-24">
               <h3 className="font-serif text-xl font-semibold">Как это выглядит на практике</h3>
