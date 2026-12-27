@@ -50,7 +50,11 @@ vi.mock('@/lib/supabase', () => ({ supabase: { from(table: string) {
         const keys = conflict.split(',');
         const existing = action === 'upsert' ? rows.find((row) => keys.every((key) => row[key] === item[key])) : undefined;
         if (existing) { Object.assign(existing, item); selected.push(existing); }
-        else { const row = { id: `${table}-${rows.length + 1}`, ...item }; rows.push(row); selected.push(row); }
+        else {
+          const id = table === 'users' || table === 'accounts'
+            ? `10000000-0000-4000-8000-${String((table === 'users' ? 100 : 200) + rows.length).padStart(12, '0')}`
+            : `${table}-${rows.length + 1}`;
+          const row = { id, ...item }; rows.push(row); selected.push(row); }
       }
     } else if (action === 'update') selected.forEach((row) => Object.assign(row, payload[0]));
     else if (action === 'delete') fixture.rows[table] = rows.filter((row) => !selected.includes(row));
@@ -86,7 +90,14 @@ const credentials = { email: 'owner@example.test', password: 'fixture-password-2
 const property = { name: 'Тестовая квартира', address: 'Тестовый адрес', description: 'Описание для проверки', rules: 'Не курить', checkIn: '14:00', checkOut: '12:00', wifiName: 'TestNetwork', wifiPassword: 'synthetic-wifi', instructions: 'Инструкция для теста', photosLater: true };
 const createOwner = async () => { expect((await signup(request(credentials))).status).toBe(200); };
 const saveManager = () => save(request({ step: 0, values: { manager: 'bnovo', otherManager: '' } }));
-async function prepare() { await createOwner(); await saveManager(); await save(request({ step: 1, values: { channels: ['direct'] } })); }
+// Existing assignments in the synthetic store only. Intake never issues grants.
+function assignFixture(slot?: string) {
+  const account = fixture.rows.accounts[0].id;
+  (fixture.rows.property_access_grants ??= []).push({
+    user_id: fixture.session.userId, account_id: account, role: 'owner', property_id: connectionPropertyId(account, slot),
+  });
+}
+async function prepare() { await createOwner(); assignFixture(); await saveManager(); await save(request({ step: 1, values: { channels: ['direct'] } })); }
 
 beforeEach(() => {
   fixture.rows = {}; fixture.failTable = ''; fixture.ruHost = true; fixture.noLifecycleColumn = true;
@@ -166,6 +177,28 @@ describe('RU connection route and persistence contracts', () => {
     expect(fixture.rows.tg_property_knowledge[0]).toMatchObject({ object_name: property.name, communication_autopilot: 'disabled' });
     expect(fixture.rows.ru_commercial_pilot_lifecycle[0].pilot_started_at).toBeNull();
     expect(fixture.rows.ops_v17_onboardings[0].data.rentalConnection.manager).toBe('bnovo');
+  });
+
+  it('returns no pilot or completed draft after an individual revocation, including action replies', async () => {
+    await prepare();
+    const saved = await save(request({ step: 2, values: property }));
+    expect((await saved.json()).pilotStatus).toBe('setup');
+    fixture.rows.property_access_grants = [];
+    const hidden = await read(new Request('http://localhost/api/cabinet/connect'));
+    expect(hidden.status).toBe(403);
+    expect(Object.keys(await hidden.json())).toEqual(['message']);
+    const blocked = await save(request({ action: 'generate_report' }));
+    expect(blocked.status).toBe(409);
+    expect(await blocked.text()).not.toContain('pilotStatus');
+  });
+
+  it('acknowledges a new intake without inventing access or disclosing a pilot', async () => {
+    await prepare();
+    fixture.rows.property_access_grants = [];
+    const saved = await save(request({ step: 2, values: property }));
+    expect(saved.status).toBe(200);
+    expect(await saved.json()).toEqual({ ok: true, draft: { step: 3 }, slots: [], readiness: null, pilotStatus: null });
+    expect(fixture.rows.property_access_grants).toEqual([]);
   });
 
   it('requires the manager, a named other service and prior steps', async () => {
@@ -345,6 +378,7 @@ describe('LAUNCH-01 multi-property owner journey',()=>{
    const slots=['10000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000002'];
    const managers=['realtycalendar','travelline'];
    for(const [i,slot] of slots.entries()){
+     assignFixture(slot);
      const req=(body:unknown)=>new Request('http://localhost/api/cabinet/connect?slot='+slot,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
      expect((await save(req({step:0,values:{manager:managers[i],otherManager:''}}))).status).toBe(200);
      const channels=i===0?['avito','sutochno','direct']:['yandex_travel','ostrovok','ozon_travel'];

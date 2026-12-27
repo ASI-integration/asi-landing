@@ -70,7 +70,10 @@ const modules = [
 ] as const;
 
 export default function DashboardPage() {
-  const { session } = useSession();
+  const { session, refresh } = useSession();
+  const properties = session?.ownerProperties;
+  const active = properties?.find(p => p.accountId === session?.account?.id && p.propertyId === session?.selectedPropertyId);
+  const ownerView = !!session?.primaryOwnerAccountId;
   const account = session?.account ?? null;
   const isCrmOperator = session?.isCrmOperator === true;
   const [pilotMetrics, setPilotMetrics] = useState<PilotRolloutMetrics | null>(null);
@@ -90,11 +93,12 @@ export default function DashboardPage() {
     })();
   }, [isCrmOperator]);
 
-  const ruPilot = session?.ruCommercialPilot ?? null;
-  const trialEnds = ruPilot ? ruPilot.pilot_ends_at : account?.trial_ends_at ?? null;
+  const pilot = session?.ruCommercialPilot;
+  const ruPilot = pilot && (!ownerView || (pilot.propertyId === active?.propertyId && pilot.accountId === active?.accountId)) ? pilot : null;
+  const trialEnds = ruPilot ? ruPilot.pilot_ends_at : ownerView ? null : account?.trial_ends_at ?? null;
   const subStatus = ruPilot
     ? ruPilotStatusLabel(ruPilot.status)
-    : subscriptionStatusLabel(account?.subscription_status);
+    : ownerView ? (active ? 'Нет данных о пилоте' : 'Объект не выбран') : subscriptionStatusLabel(account?.subscription_status);
 
   return (
     <div className="space-y-8 max-w-6xl">
@@ -108,7 +112,7 @@ export default function DashboardPage() {
           Один центр для управления объектами: сообщения, операции, каналы бронирования и аналитика локации.
         </p>
 
-        <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div id="owner-pilot" className="mt-5 grid scroll-mt-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="bg-white rounded-xl border border-slate-200 p-5">
             <p className="text-sm text-slate-500">Рабочее пространство</p>
             <p className="mt-2 text-lg font-semibold text-slate-900 leading-snug">
@@ -122,9 +126,10 @@ export default function DashboardPage() {
             </p>
           </div>
           <div className="bg-white rounded-xl border border-slate-200 p-5">
-            <p className="text-sm text-slate-500">Доступ</p>
+            <p className="text-sm text-slate-500">{ownerView ? 'Пилот по объекту' : 'Доступ'}</p>
             <p className="mt-2 text-lg font-semibold text-slate-900 leading-snug">
               {subStatus}
+              {active && <span className="block break-words text-sm font-normal text-slate-600">{active.name || 'Без названия'}</span>}
             </p>
             {trialEnds && (
               <p className="mt-1 text-sm text-slate-400">до {formatDateRu(trialEnds)}</p>
@@ -139,7 +144,37 @@ export default function DashboardPage() {
         </div>
       </section>
 
-      {ruPilot?.report ? <RuPilotReportSummary report={ruPilot.report} /> : null}
+      {ruPilot?.report ? <RuPilotReportSummary report={ruPilot.report} propertyName={active?.name}
+        showBilling={!ownerView || active?.accountId === session?.primaryOwnerAccountId} /> : null}
+
+      {ownerView && (
+        <section id="owner-properties" className="scroll-mt-4 space-y-4" aria-labelledby="owner-title">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 id="owner-title" className="text-2xl font-bold text-slate-900">Мои объекты</h2>
+            <button type="button" onClick={() => void refresh()} className="rounded-lg border bg-white px-4 py-2 text-sm">Обновить список</button>
+          </div>
+          {properties == null ? <p role="status">Не удалось проверить доступ. Обновите список.</p> :
+            !properties.length ? <p>Пока нет назначенных объектов.</p> :
+            !active && <p role="status">Выберите доступный объект для просмотра пилота.</p>}
+          <ul className="grid gap-3 md:grid-cols-2">
+            {properties?.map(p => {
+              const query = new URLSearchParams({ accountId: p.accountId, pilotProperty: p.propertyId });
+              const chosen = p === active;
+              return <li key={p.propertyId} className={`min-w-0 rounded-xl border bg-white p-5 ${chosen ? 'border-teal-700 ring-1 ring-teal-700' : 'border-slate-200'}`}>
+                <span className="block break-words text-sm text-slate-500">{p.accountName || 'Рабочее пространство'}</span>
+                <h3 className="mt-1 break-words text-lg font-semibold text-slate-900">{p.name || 'Без названия'}</h3>
+                <div className="mt-4 flex flex-wrap items-center gap-3 text-sm font-medium">
+                  <Link prefetch={false} className="rounded-lg bg-teal-800 px-3 py-2 text-white" href={`/dashboard/booking-ops?${query}`}>
+                    Брони, уборка и расчёты
+                  </Link>
+                  <Link prefetch={false} className="text-teal-800 underline" aria-current={chosen ? 'true' : undefined}
+                    href={`/dashboard?${query}#owner-pilot`}>{chosen ? 'Пилот выбран' : 'Пилот и отчёт'}</Link>
+                </div>
+              </li>;
+            })}
+          </ul>
+        </section>
+      )}
 
       {isCrmOperator && pilotMetrics ? (
         <section className="rounded-xl border border-slate-200 bg-white p-7">
@@ -192,7 +227,9 @@ export default function DashboardPage() {
           {modules.map((module) => (
             <Link
               key={module.title}
-              href={module.href}
+              href={ownerView && !isCrmOperator && module.href === '/dashboard/ops'
+                ? active ? '/dashboard/booking-ops?pilotProperty=' + active.propertyId : '/dashboard#owner-properties'
+                : module.href}
               className="group flex min-h-[168px] flex-col justify-between rounded-xl border border-slate-200 bg-slate-50 p-5 transition-colors hover:border-slate-300 hover:bg-white"
             >
               <div>

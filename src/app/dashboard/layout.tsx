@@ -1,8 +1,8 @@
 'use client';
 
-import { useState, useRef, useEffect } from 'react';
+import { Suspense, useState, useRef, useEffect } from 'react';
 import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useTranslation } from '@/i18n/useTranslation';
 import { SessionProvider, useSession } from '@/contexts/SessionContext';
 import { DashboardAuthGuard } from '@/components/DashboardAuthGuard';
@@ -61,7 +61,13 @@ function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
   const pathname = usePathname();
   const { session } = useSession();
 
-  const visibleNavItems = navItems.filter((item) => {
+  const ownerView = !!session?.primaryOwnerAccountId && !session.isCrmOperator;
+  const visibleNavItems = navItems.map((item) => {
+    if (ownerView && item.key === 'properties') return { ...item, href: '/dashboard#owner-properties', label: 'Мои объекты' };
+    if (ownerView && item.key === 'bookings') return { ...item, label: 'Бронирования',
+      href: session.selectedPropertyId ? '/dashboard/booking-ops?pilotProperty=' + session.selectedPropertyId : '/dashboard#owner-properties' };
+    return item;
+  }).filter((item) => {
     if (item.key === 'crm' || item.key === 'crmQueue' || item.key === 'operations' || item.key === 'bookingOps' || item.key === 'propertyKnowledge') {
       return session?.isCrmOperator === true;
     }
@@ -97,7 +103,7 @@ function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
         </Link>
         <nav className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-y-contain touch-pan-y px-4 py-4 space-y-1.5">
           {visibleNavItems.map(({ href, key, label }) => {
-            const isActive = pathname === href || (href !== '/dashboard' && pathname.startsWith(href));
+            const isActive = ownerView && key === 'bookings' ? pathname === '/dashboard/booking-ops' : pathname === href || (href !== '/dashboard' && pathname.startsWith(href));
             return (
               <Link
                 key={key}
@@ -222,14 +228,24 @@ function DashboardLayoutInner({ children }: { children: React.ReactNode }) {
   );
 }
 
-export default function DashboardLayout({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
+function ScopedDashboard({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+  const params = useSearchParams();
+  const selection = new URLSearchParams();
+  const ownerPage = pathname === '/dashboard' || pathname === '/dashboard/booking-ops';
+  if (ownerPage) {
+    for (const key of ['pilotProperty', 'accountId']) {
+      for (const value of params.getAll(key)) selection.append(key, value);
+    }
+  }
+  const query = selection.size ? '?' + selection.toString() : '';
   return (
-    <SessionProvider>
+    <SessionProvider key={ownerPage ? pathname + query : 'default'} selection={query}>
       <DashboardLayoutInner>{children}</DashboardLayoutInner>
     </SessionProvider>
   );
+}
+
+export default function DashboardLayout({ children }: { children: React.ReactNode }) {
+  return <Suspense fallback={null}><ScopedDashboard>{children}</ScopedDashboard></Suspense>;
 }
