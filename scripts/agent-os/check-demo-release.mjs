@@ -42,7 +42,7 @@ const OWNER_ID = 207600140;
 const SHA = /^[a-f0-9]{40}$/;
 export const ENVELOPE_SECURITY_REQUIRED = Object.freeze([
   'AGENTS.md', 'package.json', 'package-lock.json', CONTRACT,
-  '.coderabbit.yaml', '.eslintrc.json', 'tsconfig.json', 'tsconfig.typecheck.json',
+  '.coderabbit.yaml', 'eslint.config.mjs', 'tsconfig.json', 'tsconfig.typecheck.json',
   'next.config.js',
   'docs/agent-os/AUTONOMY_POLICY.md', 'docs/agent-os/OWNER_GATE.md',
   'docs/agent-os/RELEASE-GOVERNANCE.md', 'scripts/agent-os/check-demo-release.mjs',
@@ -53,7 +53,12 @@ export const ENVELOPE_SECURITY_REQUIRED = Object.freeze([
     'ci-reader', 'coderabbit-analyzer', 'change-preparer'].map(name =>
     'scripts/strigunov4/execution-adapters/' + name + '.mjs'),
 ]);
+// The active flat config is mandatory. A legacy or competing root config
+// must never become an ordinary path or silently take precedence.
+const conflictingLintConfig = p => p !== 'eslint.config.mjs' &&
+  /^(?:\.eslintrc(?:\.[^/]+)?|\.eslintignore|eslint\.config\.[cm]?[jt]s)$/i.test(p);
 const envelopeProtectedPath = p => ENVELOPE_SECURITY_REQUIRED.includes(p) || GOVERNANCE.has(p) ||
+  conflictingLintConfig(p) ||
   ['.github/', '.agents/', 'scripts/agent-os/', 'docs/agent-os/',
     'scripts/strigunov4/execution-adapters/'].some(prefix => p.startsWith(prefix)) ||
   /(^|\/)(secrets?|authority|permissions)(\/|\.)/i.test(p);
@@ -1021,6 +1026,7 @@ export function inspectProtectedRepositorySecurity({repoRoot, baseSha, headSha} 
       return {mode:match[1], type:match[2], oid:match[3], path:match[4]};
     }).filter(entry => envelopeProtectedPath(entry.path));
     must(ENVELOPE_SECURITY_REQUIRED.every(p => entries.some(e => e.path === p)) &&
+      !entries.some(e => conflictingLintConfig(e.path)) &&
       entries.every(e => e.type === 'blob' && ['100644','100755'].includes(e.mode)),
       'ENVELOPE_SECURITY_INVENTORY');
     return entries;

@@ -30,10 +30,10 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0 # The full-checkout host test uses the immutable b27b07b base.
-      - name: Use Node 20
+      - name: Use Node 24.22.2
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
-          node-version: '20'
+          node-version: '24.22.2'
       - name: Verify dispatcher and bridge source syntax
         run: |
           node --check scripts/strigunov4/ASI-STRIGUNOV4-MULTIJOB-20261020.mjs

@@ -39,7 +39,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: '24.22.2'
           cache: npm
 
       - name: Draft release-envelope model (no authority)
@@ -477,7 +477,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: '24.22.2'
       - name: Validate demo release milestones and PR scope
         if: ${{ success() }}
         timeout-minutes: 5
@@ -531,7 +531,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: '24.22.2'
           cache: npm
 
       - name: Install deps
