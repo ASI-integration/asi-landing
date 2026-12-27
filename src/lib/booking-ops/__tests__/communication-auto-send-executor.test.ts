@@ -48,6 +48,11 @@ class Query {
     return { data, error: null };
   }
 
+  async single() {
+    const { data } = this.run();
+    if (!Array.isArray(data) || data.length !== 1) throw new Error('expected_one_test_row');
+    return { data: data[0], error: null };
+  }
   async maybeSingle() {
     const result = this.run();
     return { ...result, data: Array.isArray(result.data) ? result.data[0] ?? null : result.data };
@@ -57,8 +62,23 @@ class Query {
   }
 }
 
+const leases = new Map<string, string>();
 vi.mock('@/lib/supabase', () => ({
-  supabase: { from: (table: string) => new Query(table) },
+  supabase: {
+    from: (table: string) => new Query(table),
+    async rpc(name: string, { p_booking: id, p_token: token }: { p_booking: string; p_token: string }) {
+      const row = tables.booking_ops_records.find(booking => booking.id === id);
+      if (!row || !token) throw new Error('unexpected_test_lease_scope');
+      if (name === 'g0_begin_automation') {
+        if (row.automation_paused !== false) return { data: false, error: { message: 'booking_automation_manually_paused' } };
+        if (leases.has(token)) throw new Error('duplicate_lease_token');
+        leases.set(token, id);
+        return { data: true, error: null };
+      }
+      if (name === 'g0_end_automation') return { data: leases.get(token) === id && leases.delete(token), error: null };
+      throw new Error('unexpected_test_rpc:' + name);
+    },
+  },
 }));
 
 const requireBookingOpsRecordScope = vi.fn(async (..._args: unknown[]): Promise<any> => ({
@@ -174,11 +194,13 @@ function seedIntent(overrides: Row = {}) {
 }
 
 beforeEach(() => {
+  leases.clear();
   tables.booking_ops_communication_intents = [];
   tables.booking_ops_communication_deliveries = [];
   tables.booking_ops_records = [{
     id: '11111111-1111-4111-8111-111111111111',
     account_id: 'account-1',
+    automation_paused: false,
   }];
   policyDecision.mockReset();
   policyDecision.mockResolvedValue({ ...allowedDecision });
@@ -286,20 +308,34 @@ describe('controlled actual auto-send executor', () => {
       .mockRejectedValueOnce(new Error('booking_scope_mismatch'));
     const sender = vi.fn(async () => ({ ok: true, providerMessageId: 'provider-1' }));
 
-    const result = await executeAutoSendDelivery(queued.ok ? queued.delivery.id : '', { sender });
-
-    expect(result).toMatchObject({ ok: true, delivery: null, deliveryStatusDeferred: true });
+    await expect(executeAutoSendDelivery(queued.ok ? queued.delivery.id : '', { sender }))
+      .rejects.toThrow('auto_send_completion_uncertain');
+    expect([...leases.values()]).toEqual([intent.booking_ops_record_id]);
     expect(sender).toHaveBeenCalledTimes(1);
     expect(tables.booking_ops_communication_deliveries[0]?.status).toBe('sending');
     expect(tables.booking_ops_communication_intents[0]?.status).toBe('draft_ready');
   });
 
+  it('rejects a paused booking before calling the sender or claiming the delivery', async () => {
+    const intent = seedIntent();
+    const queued = await enqueueAutoSendDelivery(intent.id);
+    tables.booking_ops_records[0].automation_paused = true;
+    const sender = vi.fn();
+    await expect(executeAutoSendDelivery(queued.ok ? queued.delivery.id : '', { sender }))
+      .rejects.toThrow('booking_automation_manually_paused');
+    expect(sender).not.toHaveBeenCalled();
+    expect(leases.size).toBe(0);
+    expect(tables.booking_ops_communication_deliveries[0].status).toBe('queued');
+  });
+
   it('sends an allowlisted guest message only with explicit actual-send policy permission', async () => {
+    expect(leases.size).toBe(0);
     const intent = seedIntent();
     const queued = await enqueueAutoSendDelivery(intent.id);
     const sender = vi.fn(async () => ({ ok: true, providerMessageId: 'guest-provider-1' }));
     const result = await executeAutoSendDelivery(queued.ok ? queued.delivery.id : '', { sender });
     expect(result).toMatchObject({ ok: true, delivery: { status: 'sent', providerMessageId: 'guest-provider-1' } });
+    expect(leases.size).toBe(0);
     expect(sender).toHaveBeenCalledTimes(1);
   });
 

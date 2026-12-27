@@ -51,7 +51,19 @@ const database = vi.hoisted(() => {
       }
       if (this.operation === 'update') {
         const rows = this.matching();
-        for (const row of rows) Object.assign(row, this.payload);
+        for (const row of rows) {
+          // Model g0_alert_revision for the alert updates used by these scenarios.
+          if (this.table === 'booking_ops_alerts') {
+            row.revision = Number(row.revision ?? 1) + 1;
+            const changed = Object.entries(this.payload ?? {}).some(([key, value]) =>
+              !['revision', 'updated_at', 'acknowledged_at', 'acknowledged_by'].includes(key)
+              && JSON.stringify(row[key]) !== JSON.stringify(value));
+            if (row.status === 'acknowledged' && (this.payload?.status ?? row.status) === 'acknowledged' && changed) {
+              Object.assign(row, { status: 'open', acknowledged_at: null, acknowledged_by: null });
+            }
+          }
+          Object.assign(row, this.payload);
+        }
         return { data: single ? (rows[0] ? { ...rows[0] } : null) : rows.map((row) => ({ ...row })), error: null };
       }
       if (this.table === 'booking_ops_alerts' && state.duplicateRaceRow) {
@@ -67,7 +79,23 @@ const database = vi.hoisted(() => {
 
   return {
     state,
-    supabase: { from: (table: string) => new Query(table) },
+    supabase: {
+      from: (table: string) => new Query(table),
+      async rpc(name: string, args: Row) {
+        if (name !== 'g0_acknowledge_operator_alert') throw new Error('unexpected_test_rpc:' + name);
+        const row = state.alerts.find(item => item.id === args.p_alert && item.account_id === args.p_account);
+        const booking = state.bookings.find(item => item.id === row?.booking_id
+          && item.account_id === args.p_account && item.property_id === row?.property_id);
+        if (!row || !booking || args.p_actor !== 'operator-1') throw new Error('unexpected_test_scope');
+        if (row.status !== 'open' || row.revision !== args.p_revision) {
+          return { data: null, error: { message: 'alert_revision_conflict' } };
+        }
+        booking.automation_paused = true;
+        Object.assign(row, { status: 'acknowledged', acknowledged_by: args.p_actor,
+          acknowledged_at: now, revision: Number(row.revision) + 1 });
+        return { data: { ...row }, error: null };
+      },
+    },
   };
 });
 
@@ -117,7 +145,7 @@ const reconcile = (conditions: OperatorAlertCondition[] = [condition], at = now)
 
 function alertRow(overrides: Record<string, unknown> = {}) {
   return {
-    id: 'alert-1', account_id: 'account-a', booking_id: 'booking-1', property_id: 'property-1',
+    id: 'alert-1', account_id: 'account-a', booking_id: 'booking-1', property_id: 'property-1', revision: 1,
     alert_code: condition.code, incident_family: condition.incidentFamily, source_domain: condition.sourceDomain,
     source_gate: condition.sourceGate, severity: condition.severity, status: 'open', title: condition.title,
     description: condition.description, recommended_action: condition.recommendedAction,
@@ -195,21 +223,30 @@ describe('canonical Operator Alert reconciliation', () => {
     expect(database.state.alerts).toHaveLength(1);
   });
 
-  it('keeps acknowledgement active and allows later escalation', async () => {
+  it('requires a fresh acknowledgement after escalation without resuming automation', async () => {
     database.state.alerts = [alertRow()];
-    const acknowledged = await acknowledgeOperatorAlert('account-a', 'alert-1', 'operator-1');
+    const acknowledged = await acknowledgeOperatorAlert('account-a', 'alert-1', 'operator-1', 1);
     expect(acknowledged.status).toBe('acknowledged');
     const escalated = await reconcile([{ ...condition, severity: 'critical' }]);
     expect(escalated.alertsEscalated).toBe(1);
-    expect(database.state.alerts[0]).toMatchObject({ id: 'alert-1', status: 'acknowledged', severity: 'critical', resolved_at: null });
+    expect(database.state.alerts[0]).toMatchObject({ id: 'alert-1', status: 'open', severity: 'critical',
+      resolved_at: null, revision: 3, acknowledged_by: null, acknowledged_at: null });
+    await expect(acknowledgeOperatorAlert('account-a', 'alert-1', 'operator-1', acknowledged.revision))
+      .rejects.toThrow('alert_revision_conflict');
+    expect(database.state.bookings[0].automation_paused).toBe(true);
   });
 
-  it('records acknowledgement identity and treats a repeated acknowledgement as success', async () => {
+  it('records one acknowledgement and rejects missing, stale or already acknowledged revisions', async () => {
     database.state.alerts = [alertRow()];
-    const first = await acknowledgeOperatorAlert('account-a', 'alert-1', 'operator-1');
-    const second = await acknowledgeOperatorAlert('account-a', 'alert-1', 'operator-1');
-    expect(first).toMatchObject({ status: 'acknowledged', acknowledgedBy: 'operator-1' });
-    expect(second).toMatchObject({ status: 'acknowledged', acknowledgedBy: 'operator-1' });
+    await expect(acknowledgeOperatorAlert('account-a', 'alert-1', 'operator-1')).rejects.toThrow('alert_revision_required');
+    const first = await acknowledgeOperatorAlert('account-a', 'alert-1', 'operator-1', 1);
+    expect(first).toMatchObject({ status: 'acknowledged', acknowledgedBy: 'operator-1', revision: 2 });
+    for (const revision of [1, first.revision]) {
+      await expect(acknowledgeOperatorAlert('account-a', 'alert-1', 'operator-1', revision))
+        .rejects.toThrow('alert_revision_conflict');
+    }
+    expect(database.state.alerts[0]).toMatchObject({ status: 'acknowledged', acknowledged_by: 'operator-1', revision: 2 });
+    expect(database.state.bookings[0].automation_paused).toBe(true);
     expect(recordBookingOpsEvent).toHaveBeenCalledTimes(1);
   });
 

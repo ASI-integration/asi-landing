@@ -367,7 +367,7 @@ describe('Booking Ops dashboard routes', () => {
   it('stale pre-checkin readiness fails closed instead of proposing release work', async () => {
     const preCheckin = await import('@/lib/booking-ops/pre-checkin-control-center');
     vi.mocked(preCheckin.getPreCheckinStatus).mockClear();
-    vi.mocked(preCheckin.readPreCheckinStatus).mockResolvedValueOnce({
+    vi.mocked(preCheckin.readPreCheckinStatus).mockClear().mockResolvedValueOnce({
       bookingId: 'ops-route', status: 'ready_for_checkin', readinessScore: 100,
       hardBlockers: [], warnings: [], requiredActions: [], timeline: [], topBlocker: null,
       lifecycleScore: 100, lastRecomputedAt: '2026-01-01T00:00:00.000Z', metadata: {},
