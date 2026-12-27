@@ -4,9 +4,9 @@ import { sendPaymentConfirmation } from '@/lib/communication/notifications';
 
 export async function POST(
   _req: Request,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ): Promise<NextResponse> {
-  const payment = await getPaymentById(params.id);
+  const payment = await getPaymentById((await params).id);
 
   if (!payment) {
     return NextResponse.json({ error: 'Payment not found' }, { status: 404 });

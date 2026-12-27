@@ -7,13 +7,13 @@ import type { BookingChannel, BookingStatus } from '@/lib/bookings/types';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-type RouteContext = { params: { id: string } };
+type RouteContext = { params: Promise<{ id: string }> };
 
 export async function GET(_req: Request, context: RouteContext): Promise<NextResponse> {
   const auth = await requireOpsAdminSession();
   if ('error' in auth) return auth.error;
 
-  const booking = await getPilotBooking(context.params.id);
+  const booking = await getPilotBooking((await context.params).id);
   if (!booking) {
     return NextResponse.json({ ok: false, message: 'Бронь не найдена.' }, { status: 404 });
   }
@@ -31,7 +31,7 @@ export async function PATCH(req: Request, context: RouteContext): Promise<NextRe
     return NextResponse.json({ ok: false, message: 'Некорректный JSON.' }, { status: 400 });
   }
 
-  const result = await updatePilotBooking(context.params.id, {
+  const result = await updatePilotBooking((await context.params).id, {
     propertyId: body.propertyId != null ? String(body.propertyId) : undefined,
     guestName: body.guestName != null ? String(body.guestName) : undefined,
     guestContact: body.guestContact != null ? String(body.guestContact) : undefined,

@@ -4,7 +4,7 @@ import { operationsApiErrorResponse, readJsonObject, requireOperationsContext } 
 
 export const dynamic = 'force-dynamic';
 
-type RouteParams = { params: { id: string } };
+type RouteParams = { params: Promise<{ id: string }> };
 
 export async function PATCH(req: Request, { params }: RouteParams) {
   const auth = await requireOperationsContext();
@@ -19,7 +19,7 @@ export async function PATCH(req: Request, { params }: RouteParams) {
   }
 
   try {
-    const issue = await closeOperationIssue(auth.ctx, params.id);
+    const issue = await closeOperationIssue(auth.ctx, (await params).id);
     if (!issue) return NextResponse.json({ ok: false, error: 'issue_not_found' }, { status: 404 });
     return NextResponse.json({ ok: true, issue });
   } catch (err) {

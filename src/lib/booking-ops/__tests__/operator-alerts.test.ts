@@ -304,7 +304,7 @@ describe('account-scoped alert routes', () => {
 
   it('returns not found for a cross-account GET', async () => {
     database.state.alerts = [alertRow({ id: 'alert-b', account_id: 'account-b' })];
-    const response = await getAlert(new Request('http://localhost'), { params: { id: 'alert-b' } });
+    const response = await getAlert(new Request('http://localhost'), { params: Promise.resolve({ id: 'alert-b' }) });
     expect(response.status).toBe(404);
   });
 
@@ -312,7 +312,7 @@ describe('account-scoped alert routes', () => {
     database.state.alerts = [alertRow({ id: 'alert-b', account_id: 'account-b' })];
     const response = await patchAlert(new Request('http://localhost', {
       method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'acknowledge' }),
-    }), { params: { id: 'alert-b' } });
+    }), { params: Promise.resolve({ id: 'alert-b' }) });
     expect(response.status).toBe(404);
     expect(database.state.alerts[0].status).toBe('open');
   });
@@ -321,7 +321,7 @@ describe('account-scoped alert routes', () => {
     database.state.alerts = [alertRow()];
     const response = await patchAlert(new Request('http://localhost', {
       method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'update_any_table' }),
-    }), { params: { id: 'alert-1' } });
+    }), { params: Promise.resolve({ id: 'alert-1' }) });
     expect(response.status).toBe(400);
     expect(database.state.alerts[0].status).toBe('open');
   });

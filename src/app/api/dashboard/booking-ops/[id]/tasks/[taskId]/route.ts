@@ -12,12 +12,13 @@ import { syncBookingOpsCommunications } from '@/lib/booking-ops/communication-or
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-type RouteContext = { params: { id: string; taskId: string } };
+type RouteContext = { params: Promise<{ id: string; taskId: string }> };
 
 export async function PATCH(req: Request, context: RouteContext): Promise<NextResponse> {
   const auth = await requireOpsAdminSession();
   if ('error' in auth) return auth.error;
-  const access = await requireBookingOpsApiAccess(auth.session, context.params.id);
+  const params = await context.params;
+  const access = await requireBookingOpsApiAccess(auth.session, params.id);
   if (!access.ok) return access.response;
 
   let body: Record<string, unknown>;
@@ -49,7 +50,7 @@ export async function PATCH(req: Request, context: RouteContext): Promise<NextRe
   try {
     result = await updateBookingOpsTaskWithCompletionEffects(
       access.bookingId,
-      context.params.taskId,
+      params.taskId,
       parsed.input,
       undefined,
       expectedScope,

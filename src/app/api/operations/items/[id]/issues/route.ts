@@ -5,7 +5,7 @@ import type { OperationsIssueType, OperationsIssueUrgency } from '@/lib/operatio
 
 export const dynamic = 'force-dynamic';
 
-type RouteParams = { params: { id: string } };
+type RouteParams = { params: Promise<{ id: string }> };
 
 function optionalString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined;
@@ -25,7 +25,7 @@ export async function POST(req: Request, { params }: RouteParams) {
   }
 
   try {
-    const issue = await createOperationIssue(auth.ctx, params.id, {
+    const issue = await createOperationIssue(auth.ctx, (await params).id, {
       title,
       issueType,
       urgency,

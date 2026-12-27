@@ -9,16 +9,16 @@ import { getBookingOpsTask } from '@/lib/booking-ops/tasks';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-type RouteContext = { params: { id: string; taskId: string } };
+type RouteContext = { params: Promise<{ id: string; taskId: string }> };
 
 export async function POST(_req: Request, context: RouteContext): Promise<NextResponse> {
   const auth = await requireOpsAdminSession();
   if ('error' in auth) return auth.error;
-  const access = await requireBookingOpsApiAccess(auth.session, context.params.id);
+  const access = await requireBookingOpsApiAccess(auth.session, (await context.params).id);
   if (!access.ok) return access.response;
 
   const recordId = access.bookingId;
-  const taskId = context.params.taskId;
+  const taskId = (await context.params).taskId;
   const expectedScope = { accountId: access.accountId, propertyId: access.propertyId };
 
   let record;

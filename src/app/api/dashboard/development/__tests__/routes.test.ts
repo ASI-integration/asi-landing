@@ -129,7 +129,7 @@ describe('development console API access', () => {
     getSession.mockResolvedValue({ userId: 'crm-1', email: 'crm@asi-global.ru' });
     const { GET } = await import('@/app/api/dashboard/development/tasks/[taskId]/route');
     const res = await GET(new Request('http://localhost/api/dashboard/development/tasks/x'), {
-      params: { taskId: '11111111-1111-4111-8111-111111111111' },
+      params: Promise.resolve({ taskId: '11111111-1111-4111-8111-111111111111' }),
     });
     expect(res.status).toBe(403);
     expect(buildDevelopmentTaskSnapshot).not.toHaveBeenCalled();
@@ -512,7 +512,7 @@ describe('development console task read API', () => {
     });
     const { GET } = await import('@/app/api/dashboard/development/tasks/[taskId]/route');
     const res = await GET(new Request('http://localhost/x'), {
-      params: { taskId: taskBase.taskId },
+      params: Promise.resolve({ taskId: taskBase.taskId }),
     });
     expect(res.headers.get('cache-control')).toBe('no-store');
     const json = await res.json();
@@ -531,7 +531,7 @@ describe('development console task read API', () => {
     );
     const { GET } = await import('@/app/api/dashboard/development/tasks/[taskId]/route');
     const res = await GET(new Request('http://localhost/x'), {
-      params: { taskId: '99999999-9999-4999-8999-999999999999' },
+      params: Promise.resolve({ taskId: '99999999-9999-4999-8999-999999999999' }),
     });
     expect(res.status).toBe(404);
     const json = await res.json();
@@ -573,7 +573,7 @@ describe('development console owner decision API', () => {
           source: 'forged_client_source',
         }),
       }),
-      { params: { taskId: '11111111-1111-4111-8111-111111111111' } },
+      { params: Promise.resolve({ taskId: '11111111-1111-4111-8111-111111111111' }) },
     );
     expect(res.status).toBe(200);
     expect(submitDevelopmentOwnerDecision).toHaveBeenCalledWith(
@@ -632,7 +632,7 @@ describe('development console merge API', () => {
         gateState: 'merge_allowed',
         approved: true,
       }),
-    }), { params: { taskId: '11111111-1111-4111-8111-111111111111' } });
+    }), { params: Promise.resolve({ taskId: '11111111-1111-4111-8111-111111111111' }) });
     const json = await res.json();
 
     expect(res.status).toBe(409);

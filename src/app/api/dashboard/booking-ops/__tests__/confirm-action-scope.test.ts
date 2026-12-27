@@ -39,7 +39,7 @@ describe('Booking Ops confirm-action tenant scope', () => {
     const response = await route.POST(new Request('https://asi.test', {
       method: 'POST',
       body: JSON.stringify({ actionId: 'request_guest_documents' }),
-    }), { params: { id: 'ops-route' } });
+    }), { params: Promise.resolve({ id: 'ops-route' }) });
     const payload = await response.json();
 
     expect(response.status).toBe(200);
@@ -59,7 +59,7 @@ describe('Booking Ops confirm-action tenant scope', () => {
     const response = await route.POST(new Request('https://asi.test', {
       method: 'POST',
       body: JSON.stringify({ actionId: 'request_guest_documents' }),
-    }), { params: { id: 'ops-route' } });
+    }), { params: Promise.resolve({ id: 'ops-route' }) });
     const payload = await response.json();
 
     expect(response.status).toBe(403);
@@ -74,7 +74,7 @@ describe('Booking Ops confirm-action tenant scope', () => {
     const response = await route.POST(new Request('https://asi.test', {
       method: 'POST',
       body: JSON.stringify({ actionId: 'request_guest_documents' }),
-    }), { params: { id: 'ops-route' } });
+    }), { params: Promise.resolve({ id: 'ops-route' }) });
 
     expect(response.status).toBe(409);
     expect(mocks.apply).toHaveBeenCalledWith('ops-route', 'request_guest_documents', {
@@ -92,7 +92,7 @@ describe('Booking Ops confirm-action tenant scope', () => {
     const response = await route.POST(new Request('https://asi.test', {
       method: 'POST',
       body: JSON.stringify({ actionId: 'request_guest_documents' }),
-    }), { params: { id: 'ops-route' } });
+    }), { params: Promise.resolve({ id: 'ops-route' }) });
 
     expect(response.status).toBe(409);
     expect(mocks.apply).not.toHaveBeenCalled();

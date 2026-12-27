@@ -5,7 +5,7 @@ import type { OperationsAuditEvent, OperationsAuditEventType } from '@/lib/opera
 
 export const dynamic = 'force-dynamic';
 
-type RouteParams = { params: { id: string } };
+type RouteParams = { params: Promise<{ id: string }> };
 
 function optionalString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined;
@@ -24,7 +24,7 @@ export async function POST(req: Request, { params }: RouteParams) {
   }
 
   try {
-    const event = await appendOperationAuditEvent(auth.ctx, params.id, {
+    const event = await appendOperationAuditEvent(auth.ctx, (await params).id, {
       eventType,
       label,
       detail: optionalString(body.detail),

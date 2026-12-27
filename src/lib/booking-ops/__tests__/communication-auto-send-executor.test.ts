@@ -479,7 +479,7 @@ describe('controlled actual auto-send executor', () => {
       execute.POST(new Request('https://asi.test/api/dashboard/booking-ops/communications/auto-send/execute', { method: 'POST', body: '{}' })),
       dryRun.POST(new Request('https://asi.test/api/dashboard/booking-ops/communications/auto-send/dry-run', { method: 'POST', body: '{}' })),
       individual.POST(new Request('https://asi.test/api/dashboard/booking-ops/record/communications/33333333-3333-4333-8333-333333333333/auto-send/execute', { method: 'POST', body: '{}' }), {
-        params: { id: 'record', communicationId: '33333333-3333-4333-8333-333333333333' },
+        params: Promise.resolve({ id: 'record', communicationId: '33333333-3333-4333-8333-333333333333' }),
       }),
       status.GET(),
       enable.POST(new Request('https://asi.test/api/dashboard/booking-ops/communications/auto-send/scope/enable', { method: 'POST', body: '{}' })),

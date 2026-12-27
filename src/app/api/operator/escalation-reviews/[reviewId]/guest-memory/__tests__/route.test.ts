@@ -105,7 +105,7 @@ describe('operator guest-memory tenant boundary', () => {
         escalationReason: 'maintenance',
         source: { guest_id: 'guest-1', ...(current ? { source: marker } : marker ? { reservation_source: marker } : {}) },
       });
-      const ctx = { params: { reviewId: review.reviewId } };
+      const ctx = { params: Promise.resolve({ reviewId: review.reviewId }) };
       const edit = () => PATCH(new NextRequest('http://localhost', {
         method: 'PATCH', body: JSON.stringify({ action: 'correct_preference', key: 'language', value: 'ru' }),
       }), ctx);
@@ -149,14 +149,14 @@ describe('operator guest-memory tenant boundary', () => {
       source: { guest_id: 'guest-1' },
     });
     const { GET } = await import('../route');
-    const res = await GET(new NextRequest('http://localhost'), { params: { reviewId: review.reviewId } });
+    const res = await GET(new NextRequest('http://localhost'), { params: Promise.resolve({ reviewId: review.reviewId }) });
 
     expect(res.status).toBe(200);
     expect(mocks.loadMemory).toHaveBeenCalledOnce();
     expect(mocks.loadMemory).toHaveBeenCalledWith({ accountId: 'account-a', guestId: 'guest-1' });
   });
 
-  it('denies read and write when canonical ownership conflicts',async()=>{const review=createOrUpdateEscalationReview({accountId:'account-a',propertyId:'p-b',sessionId:'mismatch',channel:'telegram',targetId:'8',escalationReason:'REQUIRES_OPERATOR',source:{guest_id:'guest-1'}});mocks.canonicalOwner='account-b';const {GET,PATCH}=await import('../route');const ctx={params:{reviewId:review.reviewId}};expect((await GET(new NextRequest('http://localhost'),ctx)).status).toBe(403);expect((await PATCH(new NextRequest('http://localhost',{method:'PATCH',body:JSON.stringify({action:'forget_all'})}),ctx)).status).toBe(403);expect(mocks.loadMemory).not.toHaveBeenCalled();expect(mocks.forgetAll).not.toHaveBeenCalled();});
+  it('denies read and write when canonical ownership conflicts',async()=>{const review=createOrUpdateEscalationReview({accountId:'account-a',propertyId:'p-b',sessionId:'mismatch',channel:'telegram',targetId:'8',escalationReason:'REQUIRES_OPERATOR',source:{guest_id:'guest-1'}});mocks.canonicalOwner='account-b';const {GET,PATCH}=await import('../route');const ctx={params:Promise.resolve({reviewId:review.reviewId})};expect((await GET(new NextRequest('http://localhost'),ctx)).status).toBe(403);expect((await PATCH(new NextRequest('http://localhost',{method:'PATCH',body:JSON.stringify({action:'forget_all'})}),ctx)).status).toBe(403);expect(mocks.loadMemory).not.toHaveBeenCalled();expect(mocks.forgetAll).not.toHaveBeenCalled();});
 
   it('hides a foreign review before any guest-memory read', async () => {
     const review = createOrUpdateEscalationReview({
@@ -168,7 +168,7 @@ describe('operator guest-memory tenant boundary', () => {
       source: { guest_id: 'guest-shared' },
     });
     const { GET } = await import('../route');
-    const res = await GET(new NextRequest('http://localhost'), { params: { reviewId: review.reviewId } });
+    const res = await GET(new NextRequest('http://localhost'), { params: Promise.resolve({ reviewId: review.reviewId }) });
 
     expect(res.status).toBe(404);
     expect(mocks.loadMemory).not.toHaveBeenCalled();
@@ -189,7 +189,7 @@ describe('operator guest-memory tenant boundary', () => {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ action: 'correct_preference', key: 'parking', value: 'needed' }),
     });
-    const res = await PATCH(req, { params: { reviewId: review.reviewId } });
+    const res = await PATCH(req, { params: Promise.resolve({ reviewId: review.reviewId }) });
 
     expect(res.status).toBe(404);
     expect(mocks.upsertPreference).not.toHaveBeenCalled();
@@ -204,7 +204,7 @@ describe('operator guest-memory tenant boundary', () => {
     const { PATCH } = await import('../route');
     const call = (body: Record<string, unknown>) => PATCH(new NextRequest('http://localhost', {
       method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
-    }), { params: { reviewId: review.reviewId } });
+    }), { params: Promise.resolve({ reviewId: review.reviewId }) });
     expect((await call({ action: 'confirm_corporate_profile', companyId: 'c1', companyName: 'Company' })).status).toBe(400);
     expect(mocks.recordCorporate).not.toHaveBeenCalled();
     expect((await call({ action: 'confirm_corporate_profile', confirmed: true, companyId: 'c1', companyName: 'Company', accountId: 'account-b', guestId: 'guest-b' })).status).toBe(200);
@@ -227,7 +227,7 @@ describe('operator guest-memory tenant boundary', () => {
     });
     __setEscalationReviewStoreHealthForTests(false);
     const { GET } = await import('../route');
-    const res = await GET(new NextRequest('http://localhost'), { params: { reviewId: review.reviewId } });
+    const res = await GET(new NextRequest('http://localhost'), { params: Promise.resolve({ reviewId: review.reviewId }) });
 
     expect(res.status).toBe(503);
     expect(mocks.loadMemory).not.toHaveBeenCalled();

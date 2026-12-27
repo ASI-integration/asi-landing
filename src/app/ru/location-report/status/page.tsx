@@ -73,11 +73,12 @@ function StatusPageShell({
   );
 }
 
-export default function RuLocationReportStatusPage(props: {
-  searchParams?: { requestId?: string };
+export default async function RuLocationReportStatusPage(props: {
+  searchParams?: Promise<{ requestId?: string }>;
 }) {
-  const rawRequestId = typeof props.searchParams?.requestId === 'string'
-    ? props.searchParams.requestId.trim()
+  const searchParams = await props.searchParams;
+  const rawRequestId = typeof searchParams?.requestId === 'string'
+    ? searchParams.requestId.trim()
     : '';
   const hasRequestId = rawRequestId.length > 0;
   const requestIdValid = isValidLocationReportRequestId(rawRequestId);

@@ -6,12 +6,13 @@ export const dynamic = 'force-dynamic';
 
 export async function POST(
   request: Request,
-  context: { params: { operation: string } },
+  context: { params: Promise<{ operation: string }> },
 ) {
+  const { operation } = await context.params;
   if (!RUNTIME_BRIDGE_CHAT_OPERATIONS.includes(
-    context.params.operation as typeof RUNTIME_BRIDGE_CHAT_OPERATIONS[number],
+    operation as typeof RUNTIME_BRIDGE_CHAT_OPERATIONS[number],
   )) {
     return Response.json({ ok: false, error: 'not_found' }, { status: 404 });
   }
-  return handleRuntimeBridgeChatRequest(request, context.params.operation);
+  return handleRuntimeBridgeChatRequest(request, operation);
 }

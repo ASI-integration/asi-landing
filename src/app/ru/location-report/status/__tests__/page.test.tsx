@@ -6,8 +6,8 @@ import Page from '../page';
 import { StatusProgressClient } from '../StatusProgressClient';
 
 describe('/ru/location-report/status', () => {
-  it('renders friendly invalid state when requestId is missing', () => {
-    const html = renderToStaticMarkup(<Page searchParams={{}} />);
+  it('renders friendly invalid state when requestId is missing', async () => {
+    const html = renderToStaticMarkup(await Page({ searchParams: Promise.resolve({}) }));
 
     expect(html).toContain('data-location-report-invalid-request="true"');
     expect(html).toContain('Не удалось найти заявку на отчёт');
@@ -19,15 +19,15 @@ describe('/ru/location-report/status', () => {
     expect(html).not.toContain('в процессе');
   });
 
-  it('renders friendly invalid state when requestId format is invalid', () => {
-    const html = renderToStaticMarkup(<Page searchParams={{ requestId: '!!!' }} />);
+  it('renders friendly invalid state when requestId format is invalid', async () => {
+    const html = renderToStaticMarkup(await Page({ searchParams: Promise.resolve({ requestId: '!!!' }) }));
 
     expect(html).toContain('data-location-report-invalid-request="true"');
     expect(html).not.toContain('data-location-report-poll-path');
   });
 
-  it('renders stage labels with separated copy blocks for a valid requestId', () => {
-    const html = renderToStaticMarkup(<Page searchParams={{ requestId: 'request-1' }} />);
+  it('renders stage labels with separated copy blocks for a valid requestId', async () => {
+    const html = renderToStaticMarkup(await Page({ searchParams: Promise.resolve({ requestId: 'request-1' }) }));
 
     expect(html).toContain('data-location-report-poll-path="/api/location-full-report/request/request-1/status"');
     expect(html).toContain('data-location-report-stage="report_forming"');

@@ -88,7 +88,7 @@ describe('Booking Ops residential location route', () => {
   it('GET returns a pure advisory property-scoped location decision', async () => {
     const route = await import('../[id]/location/route');
     const response = await route.GET(new Request('https://asi.test'), {
-      params: { id: 'booking-1' },
+      params: Promise.resolve({ id: 'booking-1' }),
     });
     const payload = await response.json();
 
@@ -117,7 +117,7 @@ describe('Booking Ops residential location route', () => {
     mocks.scope.mockRejectedValueOnce(new Error('booking_scope_mismatch'));
     const route = await import('../[id]/location/route');
     const response = await route.GET(new Request('https://asi.test'), {
-      params: { id: 'booking-1' },
+      params: Promise.resolve({ id: 'booking-1' }),
     });
 
     expect(response.status).toBe(403);
@@ -129,7 +129,7 @@ describe('Booking Ops residential location route', () => {
       .mockResolvedValueOnce({ ...identity, propertyId: 'property-2' });
     const route = await import('../[id]/location/route');
     const response = await route.GET(new Request('https://asi.test'), {
-      params: { id: 'booking-1' },
+      params: Promise.resolve({ id: 'booking-1' }),
     });
 
     expect(response.status).toBe(409);
@@ -138,7 +138,7 @@ describe('Booking Ops residential location route', () => {
   it('POST runs only the controlled refresh seam and returns an advisory decision', async () => {
     const route = await import('../[id]/location/route');
     const response = await route.POST(new Request('https://asi.test', { method: 'POST' }), {
-      params: { id: 'booking-1' },
+      params: Promise.resolve({ id: 'booking-1' }),
     });
     const payload = await response.json();
 
@@ -153,7 +153,7 @@ describe('Booking Ops residential location route', () => {
     mocks.refresh.mockRejectedValueOnce(new Error('property_location_incomplete'));
     const route = await import('../[id]/location/route');
     const response = await route.POST(new Request('https://asi.test', { method: 'POST' }), {
-      params: { id: 'booking-1' },
+      params: Promise.resolve({ id: 'booking-1' }),
     });
     const payload = await response.json();
 

@@ -19,7 +19,7 @@ import type {
 
 export const dynamic = 'force-dynamic';
 
-type RouteParams = { params: { id: string } };
+type RouteParams = { params: Promise<{ id: string }> };
 
 function optionalString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined;
@@ -31,11 +31,12 @@ function nextStage(stage: OperationsWorkflowStage): OperationsWorkflowStage | nu
   return operationsLinearStageOrder[index + 1] ?? null;
 }
 
-export async function GET(_: Request, { params }: RouteParams) {
+export async function GET(_: Request, { params: pendingParams }: RouteParams) {
   const auth = await requireOperationsContext();
   if (!auth.ok) return auth.response;
 
   try {
+    const params = await pendingParams;
     const item = await getOperationItem(auth.ctx, params.id);
     if (!item) return NextResponse.json({ ok: false, error: 'operation_item_not_found' }, { status: 404 });
     return NextResponse.json({ ok: true, item });
@@ -44,7 +45,7 @@ export async function GET(_: Request, { params }: RouteParams) {
   }
 }
 
-export async function PATCH(req: Request, { params }: RouteParams) {
+export async function PATCH(req: Request, { params: pendingParams }: RouteParams) {
   const auth = await requireOperationsContext();
   if (!auth.ok) return auth.response;
 
@@ -52,6 +53,7 @@ export async function PATCH(req: Request, { params }: RouteParams) {
   const action = optionalString(body.action);
 
   try {
+    const params = await pendingParams;
     const current = await getOperationItem(auth.ctx, params.id);
     if (!current) return NextResponse.json({ ok: false, error: 'operation_item_not_found' }, { status: 404 });
 

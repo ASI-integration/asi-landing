@@ -10,11 +10,11 @@ import { runPilotChainForContact } from '@/lib/pilot-chain/orchestrator';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function PATCH(req: Request, context: { params: { id: string } }): Promise<NextResponse> {
+export async function PATCH(req: Request, context: { params: Promise<{ id: string }> }): Promise<NextResponse> {
   const auth = await requireCrmOperatorSession();
   if ('error' in auth) return auth.error;
 
-  const id = context.params.id?.trim();
+  const id = (await context.params).id?.trim();
   if (!id) {
     return NextResponse.json({ ok: false, message: 'Заявка не найдена.' }, { status: 404 });
   }
@@ -61,11 +61,11 @@ export async function PATCH(req: Request, context: { params: { id: string } }): 
   }
 }
 
-export async function DELETE(_req: Request, context: { params: { id: string } }): Promise<NextResponse> {
+export async function DELETE(_req: Request, context: { params: Promise<{ id: string }> }): Promise<NextResponse> {
   const auth = await requireCrmOperatorSession();
   if ('error' in auth) return auth.error;
 
-  const id = context.params.id?.trim();
+  const id = (await context.params).id?.trim();
   if (!id) {
     return NextResponse.json({ ok: false, message: 'Заявка не найдена.' }, { status: 404 });
   }

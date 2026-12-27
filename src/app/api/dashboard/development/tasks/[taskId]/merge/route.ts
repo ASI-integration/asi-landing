@@ -13,7 +13,7 @@ function json(body: unknown, status = 200): NextResponse {
   return NextResponse.json(body, { status, headers: { 'cache-control': 'no-store' } });
 }
 
-type RouteContext = { params: { taskId: string } };
+type RouteContext = { params: Promise<{ taskId: string }> };
 
 export async function POST(request: Request, context: RouteContext) {
   const auth = await requireDevelopmentOwnerSession();
@@ -33,7 +33,7 @@ export async function POST(request: Request, context: RouteContext) {
   try {
     const outcome = await submitDevelopmentMergeRequest({
       ownerUserId: auth.session.userId!,
-      taskId: context.params.taskId,
+      taskId: (await context.params).taskId,
       pullRequestUrl: payload.pullRequestUrl,
       expectedHeadSha: payload.expectedHeadSha,
     });
