@@ -37,6 +37,7 @@ export function RentalConnectionFlow({slot}:{slot?:string}={}) {
       if (res.status === 401) { router.replace(`/ru/connect?redirect=${encodeURIComponent(RU_SETUP_PATH+(slot?'&slot='+slot:''))}`); return; }
       const data = await res.json();
       if (signal?.aborted) return;
+      if (res.status === 403) throw new Error('Доступ к объекту пока не подтверждён. Если вы только что отправили заявку, дождитесь подтверждения от ASI. Если доступ был ранее, уточните его в ASI.');
       if (!res.ok) throw new Error(data.message);
       setConnection(data); setDraft(data.draft); setStep(data.draft.step);
     } catch (e) { if (!signal?.aborted) setError(e instanceof Error ? e.message : 'Не удалось загрузить данные.'); }

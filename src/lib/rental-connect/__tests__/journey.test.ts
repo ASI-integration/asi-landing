@@ -205,7 +205,7 @@ describe('RU connection route and persistence contracts', () => {
     await createOwner();
     expect((await save(request({ step: 0, values: { manager: 'other', otherManager: '' } }))).status).toBe(400);
     expect((await save(request({ step: 2, values: property }))).status).toBe(400);
-    expect(fixture.rows.properties).toBeUndefined();
+    expect(fixture.rows.properties ?? []).toHaveLength(0);
   });
 
   it('rejects attempts to set account IDs, property IDs, readiness or activation from the browser', async () => {
@@ -352,8 +352,18 @@ describe('all requested RU onboarding channels', () => {
     expect((await save(request({step:0,values:{manager:'travelline',otherManager:''}}))).status).toBe(200);
     const channels = ['avito','sutochno','yandex_travel','ostrovok','ozon_travel','direct'];
     expect((await save(request({step:1,values:{channels}}))).status).toBe(200);
-    expect((await save(request({step:2,values:property}))).status).toBe(200);
-    const payload = await (await read(new Request('http://localhost/api/cabinet/connect'))).json();
+    const submitted = await save(request({step:2,values:property}));
+    expect(submitted.status).toBe(200);
+    expect(await submitted.json()).toEqual({ ok: true, draft: { step: 3 }, slots: [], readiness: null, pilotStatus: null });
+    expect(fixture.rows.property_access_grants ?? []).toHaveLength(0);
+    const awaiting = await read(new Request('http://localhost/api/cabinet/connect'));
+    expect(awaiting.status).toBe(403);
+    expect(Object.keys(await awaiting.json())).toEqual(['message']);
+    // Only the test fixture simulates an independently authorised assignment.
+    assignFixture();
+    const accessible = await read(new Request('http://localhost/api/cabinet/connect'));
+    expect(accessible.status).toBe(200);
+    const payload = await accessible.json();
     expect(payload.draft.manager).toBe('travelline');
     expect(payload.draft.channels).toEqual(channels);
     expect(payload.pilotStatus).toBe('setup');
