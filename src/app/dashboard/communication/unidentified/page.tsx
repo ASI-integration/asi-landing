@@ -1,4 +1,5 @@
 'use client';
+import { afterCommit } from '@/lib/ui/after-commit';
 import { useEffect, useState } from 'react';
 type Item = { reviewId: string; channel: string; status: string; updatedAt: string };
 export default function UnidentifiedConversations() {
@@ -11,7 +12,7 @@ export default function UnidentifiedConversations() {
       ? 'Эта очередь доступна только назначенным операторам ASI.' : 'Не удалось загрузить очередь. Попробуйте ещё раз.');
     setItems((await response.json()).items);
   }
-  useEffect(() => { void load().catch((error: Error) => setError(error.message)); }, []);
+  useEffect(() => afterCommit(() => { void load().catch((error: Error) => setError(error.message)); }), []);
   async function act(reviewId: string, action: string) {
     setBusy(true); setError('');
     try {

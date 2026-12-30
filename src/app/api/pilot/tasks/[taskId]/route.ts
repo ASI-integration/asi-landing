@@ -9,7 +9,7 @@ function json(body: unknown, status = 200): NextResponse {
   return NextResponse.json(body, { status, headers: { 'cache-control': 'no-store' } });
 }
 
-type RouteContext = { params: { taskId: string } };
+type RouteContext = { params: Promise<{ taskId: string }> };
 
 /**
  * SP-04: get one owned task with normalized console status + safe result.
@@ -19,7 +19,7 @@ export async function GET(_request: Request, context: RouteContext) {
   const auth = await requirePilotBetaSession();
   if ('error' in auth) return auth.error;
 
-  const taskId = context.params.taskId;
+  const taskId = (await context.params).taskId;
 
   try {
     const detail = await getPilotTaskDetailForUser(taskId, auth.session.userId!);

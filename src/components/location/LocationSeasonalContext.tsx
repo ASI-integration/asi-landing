@@ -1,4 +1,5 @@
 'use client';
+import { afterCommit } from '@/lib/ui/after-commit';
 import {useEffect,useMemo,useState} from 'react';
 import {climatePoint,type ClimateProfile} from '@/lib/location/data-sources/climate-context';
 import type {CityCalendar} from '@/lib/location/data-sources/city-event-calendar';
@@ -12,7 +13,7 @@ export function LocationSeasonalContext({lat,lon,mix,calendar,city,locality,admi
  const [climate,setClimate]=useState<ClimateProfile|null>(null);
  const [loading,setLoading]=useState(true);
  const p=climatePoint(lat,lon),gridLat=p?.lat,gridLon=p?.lon;
- useEffect(()=>{
+ useEffect(() => afterCommit(()=>{
   setClimate(null);setLoading(true);
   if(gridLat===undefined||gridLon===undefined){setLoading(false);return;}
   const c=new AbortController();
@@ -21,7 +22,7 @@ export function LocationSeasonalContext({lat,lon,mix,calendar,city,locality,admi
    .then(r=>{if(!c.signal.aborted){if(r.status==='available'&&r.climate?.point.lat===gridLat&&r.climate?.point.lon===gridLon)setClimate(r.climate);setLoading(false);}})
    .catch(()=>{if(!c.signal.aborted)setLoading(false);});
   return()=>c.abort();
- },[gridLat,gridLon]);
+ }),[gridLat,gridLon]);
  const regional=useMemo(()=>regionalNightContext(locality,adminArea1),[locality,adminArea1]);
  const result=useMemo(()=>buildSeasonalContext({...calendar,mix,climate,city,regional}),[calendar,mix,climate,city,regional]);
  const peaks=regional?[...regional.months].sort((a,b)=>b.index-a.index||a.month-b.month).slice(0,3):[];

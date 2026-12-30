@@ -46,7 +46,7 @@ vi.mock('@/lib/booking-ops/task-action-runner', () => ({
 import { PATCH } from '../[id]/tasks/[taskId]/route';
 import { POST as RUN } from '../[id]/tasks/[taskId]/run/route';
 
-const context = { params: { id: 'requested-ops', taskId: 'task-a' } };
+const context = { params: Promise.resolve({ id: 'requested-ops', taskId: 'task-a' }) };
 const canonical = {
   ok: true,
   bookingId: 'canonical-ops',
@@ -120,7 +120,7 @@ describe('task update/run canonical scope', () => {
     expect(mocks.scope).toHaveBeenCalledWith(canonical.bookingId, expectedScope);
     expect(mocks.complete).toHaveBeenCalledWith(
       canonical.bookingId,
-      context.params.taskId,
+      (await context.params).taskId,
       { status: 'completed' },
       undefined,
       expectedScope,
@@ -154,7 +154,7 @@ describe('task update/run canonical scope', () => {
     const response = await RUN(new Request('http://localhost/run', { method: 'POST' }), context);
     expect(response.status).toBe(200);
     expect(mocks.scope).toHaveBeenCalledWith(canonical.bookingId, expectedScope);
-    expect(mocks.getTask).toHaveBeenCalledWith(canonical.bookingId, context.params.taskId);
+    expect(mocks.getTask).toHaveBeenCalledWith(canonical.bookingId, (await context.params).taskId);
     expect(mocks.runAction).toHaveBeenCalledWith(record, task, {
       createdBy: 'operator@asi.test',
       expectedScope,

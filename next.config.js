@@ -2,16 +2,8 @@ const path = require('path');
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  eslint: {
-    ignoreDuringBuilds: true,
-  },
-  typescript: {
-    ignoreBuildErrors: true,
-  },
-  experimental: {
-    instrumentationHook: true,
-    serverComponentsExternalPackages: ['playwright-core'],
-  },
+  experimental: { cpus: 2 },
+  serverExternalPackages: ['playwright-core'],
   webpack: (config) => {
     config.resolve.alias['@'] = path.join(__dirname, 'src');
     return config;

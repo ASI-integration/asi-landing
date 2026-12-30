@@ -44,7 +44,7 @@ import { GET as tasksGET } from '../[id]/tasks/route';
 import { GET as lifecycleGET, PATCH as lifecyclePATCH } from '../[id]/lifecycle/route';
 import { GET as lifecycleSummaryGET } from '../[id]/lifecycle-summary/route';
 
-const context = { params: { id: 'requested-ops' } };
+const context = { params: Promise.resolve({ id: 'requested-ops' }) };
 const expectedScope = { accountId: 'account-a', propertyId: 'property-a' };
 const access = { ok: true, bookingId: 'canonical-ops', ...expectedScope };
 const record = { id: 'canonical-ops', bookingId: 'source-a', propertyId: 'property-a', guestIntake: null };

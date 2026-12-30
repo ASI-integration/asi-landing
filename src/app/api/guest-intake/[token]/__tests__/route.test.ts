@@ -46,7 +46,7 @@ describe('guest intake lifecycle scope', () => {
   it('passes canonical account/property scope to lifecycle events', async () => {
     const response = await POST(
       new Request('https://example.test', { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' } }),
-      { params: { token: 'guest-token' } },
+      { params: Promise.resolve({ token: 'guest-token' }) },
     );
     expect(response.status).toBe(200);
     expect(mocks.event).toHaveBeenCalledTimes(2);
@@ -64,7 +64,7 @@ describe('guest intake lifecycle scope', () => {
     });
     const response = await POST(
       new Request('https://example.test', { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' } }),
-      { params: { token: 'guest-token' } },
+      { params: Promise.resolve({ token: 'guest-token' }) },
     );
     expect(response.status).toBe(200);
     expect(mocks.event).toHaveBeenNthCalledWith(1, expect.any(Object), undefined);
@@ -75,7 +75,7 @@ describe('guest intake lifecycle scope', () => {
     });
     await expect(POST(
       new Request('https://example.test', { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' } }),
-      { params: { token: 'guest-token' } },
+      { params: Promise.resolve({ token: 'guest-token' }) },
     )).rejects.toThrow('booking_scope_unavailable');
     expect(mocks.event).not.toHaveBeenCalled();
   });

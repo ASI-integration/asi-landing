@@ -1,5 +1,6 @@
 'use client';
 
+import { afterCommit } from '@/lib/ui/after-commit';
 import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { CrmAccessGuard } from '@/components/CrmAccessGuard';
 import { reservationEmptyMessages, type ReservationView } from '@/lib/reservations/views';
@@ -23,7 +24,7 @@ function Workspace() {
     setUnassignedLegacyCount(body.unassignedLegacyCount ?? 0);
   }, [view]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => afterCommit(() => { void load(); }), [load]);
 
   async function submit(event: FormEvent) {
     event.preventDefault();

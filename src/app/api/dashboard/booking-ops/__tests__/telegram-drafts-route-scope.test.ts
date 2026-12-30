@@ -27,7 +27,7 @@ vi.mock('@/lib/booking-ops/telegram-drafts', () => ({
 
 import { GET, PATCH, POST } from '../[id]/telegram-drafts/route';
 
-const context = { params: { id: 'requested-ops' } };
+const context = { params: Promise.resolve({ id: 'requested-ops' }) };
 const canonical = {
   ok: true,
   bookingId: 'canonical-ops',

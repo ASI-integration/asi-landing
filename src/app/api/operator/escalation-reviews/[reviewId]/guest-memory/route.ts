@@ -49,8 +49,8 @@ function errorResponse(error: string) {
   return NextResponse.json({ ok: true, memory: null, unavailable: true });
 }
 
-export async function GET(_req: NextRequest, ctx: { params: { reviewId: string } }) {
-  const authorized = await authorizedReview(ctx.params.reviewId);
+export async function GET(_req: NextRequest, ctx: { params: Promise<{ reviewId: string }> }) {
+  const authorized = await authorizedReview((await ctx.params).reviewId);
   if (!authorized.ok) return errorResponse(authorized.error);
   try {
     const memory = await loadGuestLongTermMemory({ accountId: authorized.accountId, guestId: authorized.guestId });
@@ -63,8 +63,8 @@ export async function GET(_req: NextRequest, ctx: { params: { reviewId: string }
   }
 }
 
-export async function PATCH(req: NextRequest, ctx: { params: { reviewId: string } }) {
-  const authorized = await authorizedReview(ctx.params.reviewId);
+export async function PATCH(req: NextRequest, ctx: { params: Promise<{ reviewId: string }> }) {
+  const authorized = await authorizedReview((await ctx.params).reviewId);
   if (!authorized.ok) return errorResponse(authorized.error);
 
   let body: Record<string, unknown>;

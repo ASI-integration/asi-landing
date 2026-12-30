@@ -15,6 +15,7 @@
  * a redirect prompt.
  */
 
+import { afterCommit } from '@/lib/ui/after-commit';
 import { useState, useEffect, useCallback } from 'react';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -111,7 +112,7 @@ export default function OperatorLeadsPage() {
     }
   }, [statusFilter]);
 
-  useEffect(() => { void fetchLeads(); }, [fetchLeads]);
+  useEffect(() => afterCommit(() => { void fetchLeads(); }), [fetchLeads]);
 
   // ── Update lead ──────────────────────────────────────────────────────────────
   async function updateLead(

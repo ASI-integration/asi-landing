@@ -1,5 +1,6 @@
 'use client';
 
+import { afterCommit } from '@/lib/ui/after-commit';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import type { EngineProgressStatus } from '@/lib/engine-progress/roadmap';
@@ -128,13 +129,13 @@ export default function EngineProgressClient() {
     }
   }, []);
   useEffect(() => {
-    void load();
+    const cancelFirstRead = afterCommit(() => { void load(); });
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible') void load();
     }, POLL_MS);
     const onFocus = () => { void load(); };
     window.addEventListener('focus', onFocus);
-    return () => { window.clearInterval(timer); window.removeEventListener('focus', onFocus); };
+    return () => { cancelFirstRead(); window.clearInterval(timer); window.removeEventListener('focus', onFocus); };
   }, [load]);
 
   const all = snapshot?.milestones ?? [];

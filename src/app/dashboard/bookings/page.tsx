@@ -1,5 +1,6 @@
 'use client';
 
+import { afterCommit } from '@/lib/ui/after-commit';
 import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { CrmAccessGuard } from '@/components/CrmAccessGuard';
 import { readResponseJson } from '@/lib/safeResponseJson';
@@ -67,9 +68,9 @@ function BookingsPageInner() {
     }
   }, [showTest]);
 
-  useEffect(() => {
+  useEffect(() => afterCommit(() => {
     void load();
-  }, [load]);
+  }), [load]);
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();

@@ -1,6 +1,7 @@
 /** Shared onboarding body for `/connect` and related auth entry flows. */
 'use client';
 
+import { afterCommit } from '@/lib/ui/after-commit';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useSearchParams } from 'next/navigation';
@@ -125,7 +126,7 @@ export default function OnboardingPageContent({ rental = false }: { rental?: boo
   }, [debugGoogle]);
 
   const googleErrorParam = useMemo(() => (searchParams.get('google_error') || '').trim(), [searchParams]);
-  useEffect(() => {
+  useEffect(() => afterCommit(() => {
     if (!googleErrorParam) return;
     if (googleErrorParam === 'not_configured') {
       setError('Вход через Google сейчас недоступен (не настроено). Используйте email.');
@@ -138,7 +139,7 @@ export default function OnboardingPageContent({ rental = false }: { rental?: boo
     } else {
       setError('Вход через Google не удался. Используйте email.');
     }
-  }, [googleErrorParam]);
+  }), [googleErrorParam]);
 
   useEffect(() => {
     if (!selectedPlan) return;

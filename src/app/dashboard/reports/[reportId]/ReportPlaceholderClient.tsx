@@ -1,5 +1,6 @@
 'use client';
 
+import { afterCommit } from '@/lib/ui/after-commit';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -53,10 +54,10 @@ export function ReportPlaceholderClient({ reportId }: { reportId: string }) {
     reportRef.current = report;
   }, [report]);
 
-  useEffect(() => {
+  useEffect(() => afterCommit(() => {
     const stored = readStoredReport(reportId);
     if (stored) setReport(stored);
-  }, [reportId]);
+  }), [reportId]);
 
   useEffect(() => {
     let cancelled = false;

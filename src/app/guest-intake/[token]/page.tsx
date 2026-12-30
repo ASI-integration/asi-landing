@@ -1,5 +1,6 @@
 'use client';
 
+import { afterCommit } from '@/lib/ui/after-commit';
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { readResponseJson } from '@/lib/safeResponseJson';
@@ -63,7 +64,7 @@ export default function GuestIntakePage() {
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
 
-  useEffect(() => {
+  useEffect(() => afterCommit(() => {
     let cancelled = false;
     setLoading(true);
     void fetch(`/api/guest-intake/${encodeURIComponent(token)}`)
@@ -77,7 +78,7 @@ export default function GuestIntakePage() {
     return () => {
       cancelled = true;
     };
-  }, [token]);
+  }), [token]);
 
   const missing = useMemo(
     () => new Set(payload.intake?.missingFields ?? []),

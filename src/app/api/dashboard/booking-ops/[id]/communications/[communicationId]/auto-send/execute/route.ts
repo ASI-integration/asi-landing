@@ -11,29 +11,30 @@ import {
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-type RouteContext = { params: { id: string; communicationId: string } };
+type RouteContext = { params: Promise<{ id: string; communicationId: string }> };
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export async function POST(req: Request, context: RouteContext): Promise<NextResponse> {
   const auth = await requireOpsAdminSession();
   if ('error' in auth) return auth.error;
-  const access = await requireBookingOpsApiAccess(auth.session, context.params.id);
+  const params = await context.params;
+  const access = await requireBookingOpsApiAccess(auth.session, params.id);
   if (!access.ok) return access.response;
-  if (!UUID_RE.test(context.params.communicationId)) {
+  if (!UUID_RE.test(params.communicationId)) {
     return NextResponse.json({ ok: false, message: 'Некорректный идентификатор коммуникации.' }, { status: 400 });
   }
   const { data, error } = await supabase
     .from('booking_ops_communication_intents')
     .select('id')
-    .eq('id', context.params.communicationId)
-    .eq('booking_ops_record_id', context.params.id)
+    .eq('id', params.communicationId)
+    .eq('booking_ops_record_id', params.id)
     .maybeSingle();
   if (error) return NextResponse.json({ ok: false, message: 'Не удалось проверить коммуникацию.' }, { status: 500 });
   if (!data) return NextResponse.json({ ok: false, message: 'Коммуникация не найдена.' }, { status: 404 });
   let body: { dryRun?: unknown } = {};
   try { body = await req.json(); } catch { /* empty body means actual execution */ }
   const queued = await enqueueAutoSendDelivery(
-    context.params.communicationId,
+    params.communicationId,
     {
       source: 'booking_ops_operator',
       dry_run: body.dryRun === true,

@@ -1,5 +1,6 @@
 'use client';
 
+import { afterCommit } from '@/lib/ui/after-commit';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { readResponseJson } from '@/lib/safeResponseJson';
 import { useSession } from '@/contexts/SessionContext';
@@ -195,7 +196,7 @@ export function ChannelManagerImportPanel() {
     if (calendarPayload.ok) setCalendar(calendarPayload.calendar ?? []);
   }, []);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => afterCommit(() => { void load(); }), [load]);
 
   const loadAcceptanceStatus = useCallback(async () => {
     if (!isDevelopmentOwner) return;
@@ -222,7 +223,7 @@ export function ChannelManagerImportPanel() {
     if (payload.recovery) setRecoveryPreview(payload.recovery);
   }, [isDevelopmentOwner]);
 
-  useEffect(() => { void loadAcceptanceStatus(); }, [loadAcceptanceStatus]);
+  useEffect(() => afterCommit(() => { void loadAcceptanceStatus(); }), [loadAcceptanceStatus]);
 
   const selected = connections.find((item) => item.id === selectedId) ?? connections[0] ?? null;
   const liveCore = selected ? liveCoreByConnection[selected.id] ?? null : null;

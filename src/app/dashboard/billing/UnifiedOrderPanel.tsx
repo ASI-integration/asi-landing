@@ -1,4 +1,5 @@
 'use client';
+import { afterCommit } from '@/lib/ui/after-commit';
 import { useEffect,useState } from 'react';
 type Order={id:string;property_ids:string[];status:string;amount_minor:number;period_days:number|null;starts_at:string;ends_at:string};
 type Portfolio={properties:{id:string;name:string}[];orders:Order[];tariff:{amountMinor:number;periodDays:number}|null};
@@ -15,7 +16,7 @@ export function UnifiedOrderPanel(){
      setSelected(old=>old.length?old.filter(id=>d.properties.some((p:{id:string})=>p.id===id)):d.properties.map((p:{id:string})=>p.id));
    }catch{setMessage('Не удалось загрузить условия оформления.');}
  }
- useEffect(()=>{void load();},[]);
+ useEffect(() => afterCommit(()=>{void load();}),[]);
  async function prepare(){
    setBusy(true);setMessage('');
    try{

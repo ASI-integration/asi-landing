@@ -1,5 +1,7 @@
 'use client';
 
+import { useLayoutEffect } from 'react';
+import { afterCommit } from '@/lib/ui/after-commit';
 import { useState, useEffect, useId, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { LocationSpatialContext } from '@/components/location/LocationSpatialContext';
@@ -3398,7 +3400,7 @@ export function LocationIntelligenceDemo({
   const c = LOC_COPY[locale];
   const locTel = useLocationTelemetryOptional();
   const locTelRef = useRef(locTel);
-  locTelRef.current = locTel;
+  useLayoutEffect(() => { locTelRef.current = locTel; }, [locTel]);
   const mode: LocationAnalysisMode = initialMode;
   const prevInitialModeRef = useRef(initialMode);
   const [selected, setSelected] = useState<SelectedAddress | null>(null);
@@ -3545,13 +3547,13 @@ export function LocationIntelligenceDemo({
     }
   }
 
-  useEffect(() => {
+  useEffect(() => afterCommit(() => {
     if (phase !== 'loading' || locale !== 'ru') return;
     const t0 = Date.now();
     setRuLoadingElapsedMs(0);
     const id = window.setInterval(() => setRuLoadingElapsedMs(Date.now() - t0), 400);
     return () => window.clearInterval(id);
-  }, [phase, locale]);
+  }), [phase, locale]);
 
   function reset() {
     setSelected(null);

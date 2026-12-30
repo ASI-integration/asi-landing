@@ -5,12 +5,12 @@ import { issueWorkerTaskLink, listWorkerTasks, revokeWorkerTaskLink } from '@/li
 import type { WorkerTaskRole } from '@/lib/booking-ops/lifecycle-autopilot';
 
 const ROLES = new Set(['cleaner', 'linen_worker', 'consumables', 'inspector', 'maintenance_technician']);
-type Context = { params: { id: string } };
+type Context = { params: Promise<{ id: string }> };
 
 export async function GET(_request: Request, context: Context) {
   const auth = await requireOpsAdminSession();
   if ('error' in auth) return auth.error;
-  const access = await requireBookingOpsApiAccess(auth.session, context.params.id);
+  const access = await requireBookingOpsApiAccess(auth.session, (await context.params).id);
   if (!access.ok) return access.response;
   const expectedScope = { accountId: access.accountId, propertyId: access.propertyId };
   return NextResponse.json({ ok: true, tasks: await listWorkerTasks(access.bookingId, expectedScope) });
@@ -19,7 +19,7 @@ export async function GET(_request: Request, context: Context) {
 export async function POST(request: Request, context: Context) {
   const auth = await requireOpsAdminSession();
   if ('error' in auth) return auth.error;
-  const access = await requireBookingOpsApiAccess(auth.session, context.params.id);
+  const access = await requireBookingOpsApiAccess(auth.session, (await context.params).id);
   if (!access.ok) return access.response;
   const body = await request.json().catch(() => ({})) as Record<string, unknown>;
   const role = String(body.role ?? '');
@@ -36,7 +36,7 @@ export async function POST(request: Request, context: Context) {
 export async function DELETE(request: Request, context: Context) {
   const auth = await requireOpsAdminSession();
   if ('error' in auth) return auth.error;
-  const access = await requireBookingOpsApiAccess(auth.session, context.params.id);
+  const access = await requireBookingOpsApiAccess(auth.session, (await context.params).id);
   if (!access.ok) return access.response;
   const body = await request.json().catch(() => ({})) as Record<string, unknown>;
   const expectedScope = { accountId: access.accountId, propertyId: access.propertyId };

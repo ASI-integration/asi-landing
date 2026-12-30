@@ -86,8 +86,8 @@ export function generateStaticParams() {
   return CABIN_PRODUCTS.map((product) => ({ slug: product.slug }));
 }
 
-export function generateMetadata({ params }: { params: { slug: string } }): Metadata {
-  const product = getCabinProduct(params.slug);
+export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
+  const product = getCabinProduct((await params).slug);
   if (!product) return {};
 
   const url = GUEST_AUTOPILOT_ORIGIN + '/cabins/' + product.slug;
@@ -105,8 +105,8 @@ export function generateMetadata({ params }: { params: { slug: string } }): Meta
   };
 }
 
-export default function CabinDetailPage({ params }: { params: { slug: string } }) {
-  const product = getCabinProduct(params.slug);
+export default async function CabinDetailPage({ params }: { params: Promise<{ slug: string }> }) {
+  const product = getCabinProduct((await params).slug);
   if (!product) notFound();
 
   const sheet = DETAIL_SHEETS[product.slug];

@@ -1,5 +1,6 @@
 'use client';
 
+import { afterCommit } from '@/lib/ui/after-commit';
 import { useCallback, useEffect, useState } from 'react';
 import { readResponseJson } from '@/lib/safeResponseJson';
 import { labelMissingField } from '@/lib/booking-ops/owner-object-setup-display';
@@ -39,9 +40,9 @@ export function ObjectSetupReadinessPanel() {
     }
   }, []);
 
-  useEffect(() => {
+  useEffect(() => afterCommit(() => {
     void load();
-  }, [load]);
+  }), [load]);
 
   if (loading) {
     return (

@@ -1,4 +1,5 @@
 'use client';
+import { afterCommit } from '@/lib/ui/after-commit';
 import {useEffect,useMemo,useState} from 'react';
 import type {AnnualCalendarSelection} from './LocationAnnualIncome';
 import {calendarScenario,FEDERAL_CALENDAR_YEARS,type CalendarYear} from '@/lib/location/federal-calendar';
@@ -8,10 +9,10 @@ export function LocationDemandCalendar({selection,onChange}:{selection:AnnualCal
   const {year,excluded,additional}=selection;
   const [month,setMonth]=useState(0);
   const [draft,setDraft]=useState('');
-  useEffect(()=>{
+  useEffect(() => afterCommit(()=>{
     const now=new Date(),y=now.getFullYear();
     if(y===2026||y===2027){onChange({year:y,excluded:[],additional:[]});setMonth(now.getMonth());}
-  },[onChange]);
+  }),[onChange]);
   const result=useMemo(()=>calendarScenario(year,excluded,additional)!,[year,excluded,additional]);
   const rows=result.base.days.filter(d=>Number(d.date.slice(5,7))===month+1);
   const changeYear=(y:CalendarYear)=>{onChange({year:y,excluded:[],additional:[]});setDraft('');};

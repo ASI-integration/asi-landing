@@ -1,15 +1,19 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { use, useEffect, useState } from 'react';
 
 type Item = { key: string; label: string; completed: boolean };
 type Task = { assigned_role: string; status: string; deadline: string | null; checklist: Item[]; notes: string | null; photo_attachments: unknown[]; issue_report: { summary?: string } | null };
 
-export default function OpsWorkspace({ params }: { params: { token: string } }) {
+export default function OpsWorkspace({ params: pendingParams }: { params: Promise<{ token: string }> }) {
+  const params = use(pendingParams);
   const [task, setTask] = useState<Task | null>(null); const [error, setError] = useState(''); const [busy, setBusy] = useState(false); const [issue, setIssue] = useState('');
-  const load = async () => { const res = await fetch(`/api/ops-workspace/${encodeURIComponent(params.token)}`, { cache: 'no-store' }); const data = await res.json(); if (!res.ok) setError(data.error); else setTask(data.task); };
-  // The token is fixed for the lifetime of this route instance.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { void load(); }, [params.token]);
+  useEffect(() => {
+    void fetch(`/api/ops-workspace/${encodeURIComponent(params.token)}`, { cache: 'no-store' }).then(async (res) => {
+      const data = await res.json();
+      if (!res.ok) setError(data.error);
+      else setTask(data.task);
+    });
+  }, [params.token]);
   const act = async (action: string, extra: Record<string, unknown> = {}) => { setBusy(true); setError(''); const res = await fetch(`/api/ops-workspace/${encodeURIComponent(params.token)}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action, checklist: task?.checklist, notes: task?.notes, ...extra }) }); const data = await res.json(); setBusy(false); if (!res.ok) setError(data.error); else setTask(data.task); };
   if (error && !task) return <main className="mx-auto max-w-xl p-6"><p className="rounded-lg bg-rose-50 p-4 text-rose-900">{error}</p></main>;
   if (!task) return <main className="p-6">Загрузка задачи…</main>;

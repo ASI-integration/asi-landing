@@ -32,12 +32,12 @@ function storeFailureResponse(error: unknown) {
   return null;
 }
 
-export async function GET(_req: NextRequest, ctx: { params: { reviewId: string } }) {
+export async function GET(_req: NextRequest, ctx: { params: Promise<{ reviewId: string }> }) {
   const auth = await requireAccount();
   if (!auth.ok) return auth.response;
 
   try {
-    const review = getEscalationReviewForAccount(ctx.params.reviewId, auth.accountId);
+    const review = getEscalationReviewForAccount((await ctx.params).reviewId, auth.accountId);
     if (!review) return NextResponse.json({ ok: false, error: 'not_found' }, { status: 404 });
     return NextResponse.json({ ok: true, review });
   } catch (error) {
@@ -45,11 +45,11 @@ export async function GET(_req: NextRequest, ctx: { params: { reviewId: string }
   }
 }
 
-export async function PATCH(req: NextRequest, ctx: { params: { reviewId: string } }) {
+export async function PATCH(req: NextRequest, ctx: { params: Promise<{ reviewId: string }> }) {
   const auth = await requireAccount();
   if (!auth.ok) return auth.response;
 
-  const reviewId = ctx.params.reviewId;
+  const reviewId = (await ctx.params).reviewId;
   let existing;
   try {
     existing = getEscalationReviewForAccount(reviewId, auth.accountId);

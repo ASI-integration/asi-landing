@@ -9,7 +9,7 @@ vi.mock('@/lib/booking-ops/tasks', async importOriginal => ({
   createBookingOpsTask: mocks.create, listBookingOpsTasksForRecord: mocks.list,
 }));
 import { GET, POST } from '../[id]/tasks/route';
-const context = { params: { id: 'requested-id' } };
+const context = { params: Promise.resolve({ id: 'requested-id' }) };
 const canonical = { ok: true, bookingId: 'canonical-ops', accountId: 'account-a', propertyId: 'property-a' };
 const scope = { accountId: canonical.accountId, propertyId: canonical.propertyId };
 function request(payload: Record<string, unknown> = {}) {

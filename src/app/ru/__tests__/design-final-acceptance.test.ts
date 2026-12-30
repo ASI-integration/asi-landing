@@ -52,19 +52,19 @@ describe('RU-DESIGN-FINAL acceptance', () => {
   });
 
   it('keeps guest pilot CTA contract separate from location product', () => {
-    const home = readSrc('src/app/ru/page.tsx');
+    const home = readSrc('src/components/ru/MariaNinePages.tsx');
     const locationLanding = readSrc('src/app/ru/otchet-po-dohodnosti-obektov/page.tsx');
     const analysis = readSrc('src/app/ru/location-analysis/page.tsx');
     const methodology = readSrc('src/app/ru/kak-my-ocenivaem-dohodnost-obektov/page.tsx');
     const report = readSrc('src/app/ru/location-report/page.tsx');
 
     expect(home).toContain('ConnectCta');
-    expect(home).toContain('href: RU_CONNECT_HREF');
-    expect(home).toContain('RuCommercialTimeline');
+    expect(home).toContain('href={RU_CONNECT_HREF}');
+    expect(home).toContain('href={STR_OWNER_HREF}');
     expect(home).not.toContain('COMMUNICATION_PILOT_PRICE_RUB');
     expect(home).toContain('id="pilot-form"');
-    expect(home).toContain('location-precheck');
-    expect(home).toContain('Проверить локацию');
+    expect(home).toContain('location-reception');
+    expect(home).toContain('/ru/location-report/sample/print');
     expect(home).not.toContain('Работает вместе с вашим менеджером каналов');
 
     for (const page of [locationLanding, analysis, methodology, report]) {
@@ -126,16 +126,16 @@ describe('RU-DESIGN-FINAL acceptance', () => {
     expect(primitives).toContain('focus-visible:outline');
     expect(tokens).toContain('focus-visible:outline');
 
-    const home = readSrc('src/app/ru/page.tsx');
+    const home = readSrc('src/components/ru/MariaNinePages.tsx');
     const how = readSrc('src/app/ru/how-it-works/page.tsx');
-    expect(home).toContain('export const metadata');
-    expect(home.replace(/\s+/g, ' ')).toContain('Реальные ответы зависят от правил и данных конкретного объекта');
+    expect(readSrc('src/app/ru/page.tsx')).toContain('export const metadata');
+    expect(home.replace(/\s+/g, ' ')).toContain('реальные подключения проверяем в пилоте.');
     expect(home).not.toContain('Полная операционная автоматизация');
     expect(home).toContain('ConnectCta');
-    expect(home).toContain('RuCommercialTimeline');
-    expect(home).toContain('Без оплаты на старте');
+    expect(home).toContain('href={STR_OWNER_HREF}');
+    expect(home).toContain('Подключение и настройка — 0 ₽');
     expect(home).toContain('14 дней');
-    expect(home).toContain('бесплатно подключаем');
+    expect(home).toContain('только с вашего отдельного согласия');
     expect(home).not.toContain('Оплата пилота');
     expect(home).not.toContain('Платный MVP');
     expect(home).not.toContain('1 объект · 1 месяц');

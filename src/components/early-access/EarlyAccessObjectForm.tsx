@@ -2,6 +2,7 @@
 
 import type { FormEvent } from 'react';
 import { useState } from 'react';
+import { pilotAccepted } from '@/components/ru/mariaEvents';
 import { readResponseJson } from '@/lib/safeResponseJson';
 
 type FormState = {
@@ -80,6 +81,7 @@ export function EarlyAccessObjectForm({
         setStatus(data.message || 'Не удалось отправить заявку.');
         return;
       }
+      pilotAccepted();
       setStatus('Заявка отправлена. Свяжемся с вами в ближайшее время.');
       setForm(initialState);
     } catch {

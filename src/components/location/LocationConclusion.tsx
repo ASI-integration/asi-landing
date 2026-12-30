@@ -1,3 +1,4 @@
+import { useRenderTime } from '@/lib/ui/use-render-time';
 import {buildLocationConclusion,type AnnualResult} from '@/lib/location/location-conclusion';
 import type {LocationAnalysis} from '@/lib/location/types';
 import type {AudienceMix} from '@/lib/location/temporal-demand';
@@ -7,7 +8,8 @@ import type {CityCalendar} from '@/lib/location/data-sources/city-event-calendar
 const months=['январь','февраль','март','апрель','май','июнь','июль','август','сентябрь','октябрь','ноябрь','декабрь'];
 const rub=(n:number)=>n.toLocaleString('ru-RU',{maximumFractionDigits:0})+' ₽';
 export function LocationConclusion({analysis,mix,radius,market,regional,city,annual,recommendedAnnual}:{analysis:LocationAnalysis;mix:AudienceMix;radius:MarketRadius;market:LocalOfferSummary|null;regional:RegionalSeasonality|null;city:CityCalendar|null;annual:AnnualResult;recommendedAnnual:AnnualResult|null}){
- const result=buildLocationConclusion({analysis,mix,radius,market,regional,city,annual,recommendedAnnual,now:Date.now()});
+  const now = useRenderTime();
+ const result=buildLocationConclusion({analysis,mix,radius,market,regional,city,annual,recommendedAnnual,now:now});
  if(!result)return null;
  return <section aria-label="Итоговое заключение ASI" className="space-y-3 rounded-xl border border-slate-700 p-3 text-sm text-slate-300">
   <h3 className="text-xl font-semibold text-slate-100">Итоговое заключение ASI</h3>

@@ -1,16 +1,17 @@
 'use client';
+import { afterCommit } from '@/lib/ui/after-commit';
 import {useEffect,useState} from 'react';
 import {cityCalendarCode,SPB_COMMITTEE_URL,MOSCOW_SPORT_URL,type CityCalendar} from '@/lib/location/data-sources/city-event-calendar';
 export function LocationCityEvents({locality,adminArea1,onCalendar}:{locality?:string;adminArea1?:string;onCalendar?:(data:CityCalendar|null)=>void}){
  const city=cityCalendarCode(locality,adminArea1);
  const [data,setData]=useState<CityCalendar|null>(null);
  const [failed,setFailed]=useState(false);
- useEffect(()=>{
+ useEffect(() => afterCommit(()=>{
    setData(null);setFailed(false);onCalendar?.(null);if(!city)return;
    const controller=new AbortController();
    fetch('/api/location-city-events?city='+city,{signal:controller.signal}).then(async res=>{if(!res.ok)throw Error('calendar_unavailable');return await res.json() as CityCalendar;}).then(value=>{if(!controller.signal.aborted){setData(value);onCalendar?.(value);}}).catch(()=>{if(!controller.signal.aborted)setFailed(true);});
    return ()=>controller.abort();
- },[city,onCalendar]);
+ }),[city,onCalendar]);
  return <section aria-label="Городские мероприятия" className="space-y-3 border-t border-slate-800 pt-4">
    <h3 className="text-lg font-semibold text-slate-100">Официальные городские мероприятия</h3>
    {!city?<p className="text-sm text-slate-400">Для этого города автоматический источник пока не подключён или город не подтверждён геокодером.</p>:<>

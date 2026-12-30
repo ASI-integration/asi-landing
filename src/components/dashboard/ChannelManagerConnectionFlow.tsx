@@ -1,5 +1,6 @@
 'use client';
 
+import { afterCommit } from '@/lib/ui/after-commit';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CHANNEL_MANAGER_ACCESS_SITUATION_LABELS,
@@ -123,9 +124,9 @@ export function ChannelManagerConnectionFlow({ contactId, objectId, source }: Fl
     }
   }, [contactId, objectId, source]);
 
-  useEffect(() => {
+  useEffect(() => afterCommit(() => {
     void load();
-  }, [load]);
+  }), [load]);
 
   const connection = context?.connection;
   const statusLabel = connection

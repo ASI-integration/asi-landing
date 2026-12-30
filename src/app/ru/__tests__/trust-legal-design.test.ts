@@ -56,7 +56,16 @@ describe('RU-DESIGN-05 trust/legal visual unification', () => {
     expect(COMMUNICATION_PILOT_SERVICE_TITLE).toContain('AI-коммуникации');
 
     for (const src of [payment, contacts, offer, refund, privacy]) {
-      expect(src).toContain('ruCompliance.');
+      if (src === offer) {
+        // The current public offer renders the versioned legal document verbatim.
+        expect(src).toContain('RU_OFFER_DOCUMENT.sections.map');
+        const agreement = readSrc('src/lib/ru-legal/documents.ts').split('export const RU_OFFER_DOCUMENT:')[1].split('export const RU_PD_CONSENT_DOCUMENT:')[0];
+        expect(agreement).toContain(ruCompliance.fullName);
+        expect(agreement).toContain(ruCompliance.inn);
+        expect(agreement).toContain(ruCompliance.email);
+      } else {
+        expect(src).toContain('ruCompliance.');
+      }
       expect(src).toContain('RuLegalPageLayout');
       expect(src).not.toContain('ThemeProvider');
       expect(src).not.toContain('Japan');

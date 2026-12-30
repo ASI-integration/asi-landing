@@ -5,7 +5,7 @@ import { getOwnerSetupStatus } from '@/lib/booking-ops/owner-object-setup-autopi
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-type RouteContext = { params: { leadId: string } };
+type RouteContext = { params: Promise<{ leadId: string }> };
 
 function safeOwnerSetupResponse(status: Awaited<ReturnType<typeof getOwnerSetupStatus>>) {
   return {
@@ -29,6 +29,6 @@ export async function GET(_req: Request, context: RouteContext): Promise<NextRes
   const auth = await requireCrmOperatorSession();
   if ('error' in auth) return auth.error;
 
-  const status = await getOwnerSetupStatus({ leadId: context.params.leadId });
+  const status = await getOwnerSetupStatus({ leadId: (await context.params).leadId });
   return NextResponse.json(safeOwnerSetupResponse(status));
 }

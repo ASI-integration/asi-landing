@@ -1,5 +1,6 @@
 'use client';
 
+import { afterCommit } from '@/lib/ui/after-commit';
 import { useCallback, useEffect, useState } from 'react';
 import { readResponseJson } from '@/lib/safeResponseJson';
 import { labelMissingField, ownerSetupStatusLabel } from '@/lib/booking-ops/owner-object-setup-display';
@@ -61,9 +62,9 @@ export function CrmOwnerSetupPanel({ leadId }: Props) {
     }
   }, [leadId]);
 
-  useEffect(() => {
+  useEffect(() => afterCommit(() => {
     void load();
-  }, [load]);
+  }), [load]);
 
   async function runAction(
     action: string,

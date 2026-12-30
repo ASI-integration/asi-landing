@@ -1,5 +1,6 @@
 'use client';
 
+import { afterCommit } from '@/lib/ui/after-commit';
 import Link from 'next/link';
 import { type FormEvent, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -84,17 +85,17 @@ export function ReportsPageClient() {
     [searchParams],
   );
 
-  useEffect(() => {
+  useEffect(() => afterCommit(() => {
     const next = contextFromUrl ?? readStoredPendingReport();
     if (!next) return;
     const normalized = { ...next, status: next.status ?? 'payment_pending' } satisfies PendingLocationReportContext;
     setPendingReport(normalized);
     writeStoredPendingReport(normalized);
-  }, [contextFromUrl]);
+  }), [contextFromUrl]);
 
-  useEffect(() => {
+  useEffect(() => afterCommit(() => {
     if (pendingReport?.address) setFreeAddress(pendingReport.address);
-  }, [pendingReport?.address]);
+  }), [pendingReport?.address]);
 
   useEffect(() => {
     const requestId = pendingReport?.requestId;

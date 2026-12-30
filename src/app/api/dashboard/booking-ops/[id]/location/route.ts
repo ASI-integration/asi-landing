@@ -15,7 +15,7 @@ import { requireBookingOpsApiAccess } from '../../access';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-type RouteContext = { params: { id: string } };
+type RouteContext = { params: Promise<{ id: string }> };
 
 function bookingError(code: string): NextResponse | null {
   if (code === 'booking_not_found') {
@@ -61,7 +61,7 @@ export async function GET(_req: Request, context: RouteContext): Promise<NextRes
   const auth = await requireCrmOperatorSession();
   if ('error' in auth) return auth.error;
 
-  const access = await requireBookingOpsApiAccess(auth.session, context.params.id);
+  const access = await requireBookingOpsApiAccess(auth.session, (await context.params).id);
   if (!access.ok) return access.response;
 
   try {
@@ -91,7 +91,7 @@ export async function POST(_req: Request, context: RouteContext): Promise<NextRe
   const auth = await requireOpsAdminSession();
   if ('error' in auth) return auth.error;
 
-  const access = await requireBookingOpsApiAccess(auth.session, context.params.id);
+  const access = await requireBookingOpsApiAccess(auth.session, (await context.params).id);
   if (!access.ok) return access.response;
 
   try {

@@ -1,5 +1,6 @@
 'use client';
 
+import { afterCommit } from '@/lib/ui/after-commit';
 import { useEffect, useMemo, useState } from 'react';
 import { CabinetVoicePreview } from '@/components/ru/CabinetVoicePreview';
 import {
@@ -481,19 +482,19 @@ export default function CommunicationPage() {
     }
   }
 
-  useEffect(() => {
+  useEffect(() => afterCommit(() => {
     void loadReviews();
     void loadLifecycleItems();
-  }, []);
+  }), []);
 
-  useEffect(() => {
+  useEffect(() => afterCommit(() => {
     if (!selectedId) {
       setGuestMemory(null);
       setGuestMemoryError(null);
       return;
     }
     void loadGuestMemory(selectedId);
-  }, [selectedId]);
+  }), [selectedId]);
 
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -589,14 +590,14 @@ export default function CommunicationPage() {
     }
   }
 
-  useEffect(() => {
+  useEffect(() => afterCommit(() => {
     if (!selected) {
       setReplyDraft('');
       return;
     }
     setReplyDraft(selected.suggestedReply ?? '');
     setReplyState('idle');
-  }, [selected]);
+  }), [selected]);
 
   const quickFilterButtons: Array<{ key: QuickFilter; label: string; count: number }> = [
     { key: 'all', label: 'Все диалоги', count: summaryCounts.all },

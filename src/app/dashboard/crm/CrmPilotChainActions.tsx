@@ -1,5 +1,7 @@
 'use client';
 
+import { afterCommit } from '@/lib/ui/after-commit';
+import { useRenderTime } from '@/lib/ui/use-render-time';
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import type { CrmContact } from '@/lib/crm/types';
@@ -41,7 +43,7 @@ export function CrmPilotChainActions({ contact }: Props) {
     }
   }, [propertyId]);
 
-  useEffect(() => { void loadPilot(); }, [loadPilot]);
+  useEffect(() => afterCommit(() => { void loadPilot(); }), [loadPilot]);
 
   async function runPilotAction(action: 'derive_ready' | 'start_pilot' | 'complete_pilot') {
     if (!propertyId) return;
@@ -73,9 +75,10 @@ export function CrmPilotChainActions({ contact }: Props) {
     }
   }
 
+  const now = useRenderTime();
   if (actions.length === 0 && !propertyId) return null;
   const pilotEnded = pilotState?.timestamps.pilotEndsAt
-    ? new Date(pilotState.timestamps.pilotEndsAt).getTime() <= Date.now()
+    ? new Date(pilotState.timestamps.pilotEndsAt).getTime() <= now
     : false;
 
   return (

@@ -1,5 +1,6 @@
 'use client';
 
+import { afterCommit } from '@/lib/ui/after-commit';
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { readResponseJson } from '@/lib/safeResponseJson';
@@ -193,15 +194,15 @@ export default function DevelopmentConsoleClient() {
     };
   }, []);
 
-  useEffect(() => {
+  useEffect(() => afterCommit(() => {
     if (!repositoryId) return;
     void loadReadiness();
-  }, [repositoryId, loadReadiness]);
+  }), [repositoryId, loadReadiness]);
 
-  useEffect(() => {
+  useEffect(() => afterCommit(() => {
     if (!taskIdFromUrl) return;
     void loadTask(taskIdFromUrl);
-  }, [taskIdFromUrl, loadTask]);
+  }), [taskIdFromUrl, loadTask]);
 
   useDevelopmentTaskPolling({
     taskId: activeTaskId,

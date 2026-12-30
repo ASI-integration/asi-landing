@@ -31,7 +31,7 @@ vi.mock('@/lib/booking-ops/automation-engine', () => ({ planBookingOpsPreparatio
 import { POST as communicationsPOST } from '../[id]/communications/route';
 import { POST as recomputePOST } from '../[id]/recompute/route';
 
-const context = { params: { id: 'requested-ops' } };
+const context = { params: Promise.resolve({ id: 'requested-ops' }) };
 const expectedScope = { accountId: 'account-a', propertyId: 'property-a' };
 const access = { ok: true, bookingId: 'canonical-ops', ...expectedScope };
 const record = { id: 'canonical-ops', bookingId: 'source-a', propertyId: 'property-a', guestIntake: null };

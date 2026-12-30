@@ -1,5 +1,6 @@
 'use client';
 
+import { afterCommit } from '@/lib/ui/after-commit';
 import { useCallback, useEffect, useState } from 'react';
 import { readResponseJson } from '@/lib/safeResponseJson';
 import type { BookingLifecycleOrchestratorSnapshot } from '@/lib/booking-ops/lifecycle-orchestrator-types';
@@ -66,7 +67,7 @@ export function LifecycleOrchestratorPanel({ bookingId, isOpsAdmin }: { bookingI
     } finally { setLoading(false); }
   }, [bookingId]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => afterCommit(() => { void load(); }), [load]);
 
   async function run(nextAction: string, extra: Record<string, unknown> = {}) {
     setAction(nextAction); setMessage('');
