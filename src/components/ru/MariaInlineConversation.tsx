@@ -19,6 +19,8 @@ export default function Talk({product=''}:{product?:string}) {
   const lastTrigger = useRef<HTMLAnchorElement | null>(null);
   const panelId = useId();
   const titleId = useId();
+  const [dialogKey, setDialogKey] = useState(0);
+  const closeTimer = useRef<number | null>(null);
   const open = active !== null;
   useEffect(() => {
     if (!open) return;
@@ -26,7 +28,11 @@ export default function Talk({product=''}:{product?:string}) {
     if (!dialog) return;
     if (!dialog.open) dialog.showModal();
     closeButton.current?.focus({preventScroll:true});
-  }, [open]);
+    return () => {
+      if (closeTimer.current !== null) window.clearTimeout(closeTimer.current);
+      closeTimer.current = null;
+    };
+  }, [open, dialogKey]);
   useEffect(() => {
     if (!open) return;
     const origin = new URL(EMBED_URL).origin;
@@ -45,15 +51,23 @@ export default function Talk({product=''}:{product?:string}) {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     lastTrigger.current=event.currentTarget;
+    // A rapid reopen must use a fresh frame, even when React batches both clicks.
+    setDialogKey(key => key + 1);
     setActive(mode);
   }
   function setGuestMode(mode:'text'|'voice'|'close') {
     frame.current?.contentWindow?.postMessage({type:'asi-maria-mode-v1',mode},new URL(EMBED_URL).origin);
   }
   function close() {
+    const dialog = modal.current;
+    if (!dialog?.open) return;
     setGuestMode('close');
-    modal.current?.close();
-    setActive(null);
+    dialog.close();
+    // React 19 unmounts before an iframe can handle a queued postMessage.
+    // Hide immediately, allow a short delivery window, then force pagehide.
+    closeTimer.current = window.setTimeout(() => {
+      if (modal.current === dialog && !dialog.open) setActive(null);
+    }, 80);
     lastTrigger.current?.focus({preventScroll:true});
   }
   return <div className="conversation-modes" aria-label="Режим общения с Марией">
@@ -65,14 +79,14 @@ export default function Talk({product=''}:{product?:string}) {
       <span className="mic" aria-hidden="true"><svg aria-hidden="true" focusable="false" width="52" height="52" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0014 0v-2M12 19v3M9 22h6"/></svg></span>
       <span className="mode-copy"><strong>Говорить с Марией</strong><small>Открыть диалог и нажать микрофон</small></span><Arrow/>
     </a>
-    {open && <dialog ref={modal} id={panelId} className="maria-embedded-panel" aria-labelledby={titleId} onCancel={event => {event.preventDefault(); close();}} onClick={event => {if (event.target === event.currentTarget) {const rect=event.currentTarget.getBoundingClientRect(); if(event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) close();}}}>
+    {open && <dialog key={dialogKey} ref={modal} id={panelId} className="maria-embedded-panel" aria-labelledby={titleId} onCancel={event => {event.preventDefault(); close();}} onClick={event => {if (event.target === event.currentTarget) {const rect=event.currentTarget.getBoundingClientRect(); if(event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) close();}}}>
       <div className="maria-embedded-header"><h3 id={titleId}>Общение с Марией</h3><button ref={closeButton} type="button" className="maria-embedded-close" onClick={close}>Закрыть диалог <span aria-hidden="true">×</span></button></div>
       <div className="maria-embedded-modes" aria-label="Режим общения">
         <button type="button" aria-pressed={active === "voice"} onClick={() => {setActive("voice");setGuestMode("voice");}}>Говорить</button>
         <button type="button" aria-pressed={active === "text"} onClick={() => {setActive("text");setGuestMode("text");}}>Написать</button>
       </div>
       <p className="maria-embedded-hint">{active === "voice" ? "Нажмите микрофон, чтобы начать говорить." : "Напишите сообщение в поле под портретом."}</p>
-      <iframe data-testid="maria-embedded-dialogue" ref={frame} onLoad={() => setGuestMode(active??"close")} src={EMBED_URL+suffix} title="Мария — голосовой и текстовый диалог" allow="microphone https://app.asi-global.ru; autoplay https://app.asi-global.ru" referrerPolicy="no-referrer"/>
+      <iframe data-testid="maria-embedded-dialogue" ref={frame} onLoad={() => setGuestMode(modal.current?.open && active ? active : "close")} src={EMBED_URL+suffix} title="Мария — голосовой и текстовый диалог" allow="microphone https://app.asi-global.ru; autoplay https://app.asi-global.ru" referrerPolicy="no-referrer"/>
       <a className="maria-embedded-fallback" href={MARIA_CONVERSATION_HREF+suffix} target="_blank" rel="noopener noreferrer">Открыть в отдельной вкладке</a>
     </dialog>}
     <p className="mode-note">Общение без регистрации. Для голоса разрешите доступ к микрофону. Управление видимостью истории готовится.</p>
