@@ -1,5 +1,6 @@
 'use client';
 
+import { afterCommit } from '@/lib/ui/after-commit';
 import { useCallback, useEffect, useState } from 'react';
 import { readResponseJson } from '@/lib/safeResponseJson';
 import type { PilotAutorunScopeType, PilotAutorunStatus } from '@/lib/booking-ops/pilot-autorun-orchestrator';
@@ -22,7 +23,7 @@ export function PilotAutorunPanel({ scope, initialRef = '' }: { scope: PilotAuto
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => { if (initialRef) setRef(initialRef); }, [initialRef]);
+  useEffect(() => afterCommit(() => { if (initialRef) setRef(initialRef); }), [initialRef]);
 
   const loadStatus = useCallback(async () => {
     if (!ref.trim()) return;
@@ -31,7 +32,7 @@ export function PilotAutorunPanel({ scope, initialRef = '' }: { scope: PilotAuto
     if (payload.ok) setStatus(payload.status ?? null);
   }, [ref, scope]);
 
-  useEffect(() => { void loadStatus(); }, [loadStatus]);
+  useEffect(() => afterCommit(() => { void loadStatus(); }), [loadStatus]);
 
   async function run(dryRun: boolean, forceRecompute = false) {
     if (!ref.trim()) { setMessage(`Укажите ${SCOPE_LABELS[scope].toLowerCase()}.`); return; }

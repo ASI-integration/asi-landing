@@ -1,0 +1,640 @@
+[
+  {
+    "slug": "location",
+    "label": "Локация",
+    "title": "Оценка локации",
+    "en": "Location analysis",
+    "topic": "локаци|адрес|район|спрос|загрузк|доходност|location|neighbou?rhood|address|demand|occupanc|сравнить два дома|где выгоднее|выбрать квартир|выбираю квартир|choose a flat|which area",
+    "problem": "Стоит ли брать эту квартиру?",
+    "summary": "У метро ночь дороже. Если рядом с клиникой чаще останавливаются на неделю, за месяц вторая квартира может принести больше.",
+    "intro": "Если вы присмотрели квартиру или хотите понять, почему она простаивает, начните с гостей. Кому и в какие месяцы нужно жить именно здесь?",
+    "points": [
+      "Выберите два похожих объекта. Сопоставьте дорогу до мест притяжения, цены соседей и свободные даты в разные сезоны.",
+      "Сравните, сколько ночей нужно продать, чтобы покрыть аренду, уборку, комиссии и другие расходы.",
+      "Проверьте слабый месяц. Даже высокая цена за ночь может не покрыть постоянные затраты."
+    ],
+    "change": "Обычно в объявлениях видна цена ночи. В образце отчёта вы увидите окружение дома и сможете проверить свои предположения о спросе до подписания договора.",
+    "greeting": "У вас уже есть адрес или вы пока сравниваете районы?",
+    "helloEn": "Do you have an address in mind or are you comparing neighbourhoods?",
+    "steps": [
+      {
+        "key": "address",
+        "match": "нет адрес|без адрес|адреса нет|пока выбира|ищу|есть адрес|сравниваю|квартир[ауые] (уже )?есть|no address|have an address|comparing|still looking",
+        "ask": {
+          "ru": "Вы уже выбрали дом или пока ищете район?",
+          "en": "Have you picked a building or are you still looking?"
+        },
+        "choice": {
+          "ru": "Я пока выбираю район",
+          "en": "I am comparing areas, no address yet"
+        }
+      },
+      {
+        "key": "demand",
+        "match": "клиник|метро|вуз|командир|студент|район выбран|делов|турист|hospital|clinic|metro|university|business travel|touris",
+        "ask": {
+          "ru": "Что важнее для ваших гостей поблизости — транспорт, работа или лечение?",
+          "en": "What would bring guests here, transport, work or healthcare?"
+        },
+        "choice": {
+          "ru": "Рядом клиника",
+          "en": "There is a clinic nearby"
+        }
+      },
+      {
+        "key": "costs",
+        "match": "расход|ставк|затрат|арендная плата|бюджет|cost|expense|budget|rent is",
+        "ask": {
+          "ru": "Какие ежемесячные расходы уже известны? Можно взять учебные цифры.",
+          "en": "Which monthly costs do you know? Sample figures are fine."
+        },
+        "choice": {
+          "ru": "Возьмём учебные расходы",
+          "en": "Use sample costs"
+        }
+      }
+    ],
+    "example": "У метро или у клиники?",
+    "cases": [
+      {
+        "label": "У метро",
+        "headline": "12 000 ₽ остаётся",
+        "body": "16 ночей × 3 500 ₽ = 56 000 ₽ выручки. Вычитаем 44 000 ₽ расходов за месяц, включая аренду, уборку и комиссии."
+      },
+      {
+        "label": "У клиники",
+        "headline": "18 000 ₽ остаётся",
+        "body": "22 ночи × 2 900 ₽ = 63 800 ₽. При расходах 45 800 ₽ квартира с более низкой ценой за ночь даст на 6 000 ₽ больше."
+      },
+      {
+        "label": "Низкий сезон",
+        "headline": "2 300 ₽ убытка",
+        "body": "Если у клиники продать только 15 ночей по 2 900 ₽, получим 43 500 ₽. При тех же расходах 45 800 ₽ выручки уже не хватит."
+      }
+    ],
+    "demoEn": "At the metro, 16 nights at RUB 3,500 less RUB 44,000 costs leave RUB 12,000. Near a clinic, 22 nights at RUB 2,900 less RUB 45,800 leave RUB 18,000. At 15 nights the second flat loses RUB 2,300.",
+    "faq": [
+      {
+        "match": "гарант|обеща|точн[оы]|guarant|promise|accurat",
+        "question": {
+          "ru": "Можно гарантировать доход?",
+          "en": "Is income guaranteed?"
+        },
+        "answer": {
+          "ru": "Нет. Спрос меняется в течение года, а календарь соседа не показывает причины закрытия дат. Пересчитайте результат с меньшей загрузкой и заложите резерв на ремонт.",
+          "en": "No. Demand changes with the season and closed dates need not be paid bookings. Allow for repairs and test a lower occupancy."
+        }
+      },
+      {
+        "match": "ноч[ьи]|выручк|чист[аы]|nightly|revenue|net income",
+        "question": {
+          "ru": "Почему цены за ночь мало?",
+          "en": "Why is the nightly rate insufficient?"
+        },
+        "answer": {
+          "ru": "Умножьте её на оплаченные ночи. Это выручка. Вычтите аренду, комиссии, уборку, налоги и остальные затраты за тот же месяц.",
+          "en": "Multiply it by paid nights to get revenue. Deduct rent, fees, cleaning, taxes and other costs for the same month."
+        }
+      },
+      {
+        "match": "без адрес|адреса нет|нет адрес|no address|without an address",
+        "question": {
+          "ru": "А если адреса ещё нет?",
+          "en": "What if I have no address?"
+        },
+        "answer": {
+          "ru": "Сравните два района по цели поездки гостей. Начните с того, куда им нужно добираться пешком. Если решите обсудить конкретный дом, с вашего согласия можно уточнить улицу и тип жилья. Номер квартиры не нужен.",
+          "en": "Compare areas by the reason people travel and what they need within walking distance. If you choose a building, you can share a street and property type. No unit number is needed."
+        }
+      }
+    ],
+    "cta": {
+      "ru": "Обсудить оценку адреса в пилоте",
+      "en": "Discuss an address in a pilot"
+    },
+    "limit": "Цифры условные, расходы в примере заданы общей суммой. Подставьте свои расходы и налоги. Индивидуальный расчёт на сайте пока готовится.",
+    "brief": {
+      "ru": "Начните с причины поездки и оплаченных ночей. Из выручки вычтите все расходы за тот же месяц. Без адреса можно сравнить районы.",
+      "en": "Start with the reason for travel and paid nights. Subtract costs for the same month. You can compare areas without an address."
+    },
+    "saving": "До договора можно отсеять варианты, где даже при хорошей загрузке аренда и уборка съедают выручку. На осмотр останутся адреса, прошедшие первичное сравнение.",
+    "setup": "Для сравнения районов кабинет не нужен. Если объект уже выбран, подготовьте для настройки его описание и правила заселения."
+  },
+  {
+    "slug": "guest-communications",
+    "label": "Гости",
+    "title": "Общение с гостями",
+    "en": "Guest communication",
+    "topic": "гост(и|ями|ям|ь|я|ей)|переписк|сообщени|вай.?фай|wi.?fi|ночные звонки|guest|messages?|late check.?out|общени[ея]|пишут|иностранц|письма|заселени|communication|messaging|check.in instructions",
+    "problem": "Кто ответит гостю ночью?",
+    "summary": "Гость просит пароль от Wi-Fi и поздний выезд. Разберите, где достаточно правил квартиры, а где нужно ваше решение.",
+    "intro": "Когда гости каждый вечер спрашивают одно и то же, легко пропустить важную просьбу. Разделите ответы по правилам квартиры и вопросы, которые решаете только вы.",
+    "points": [
+      "Соберите проверенные правила заезда, пользования техникой и связи с дежурным.",
+      "Укажите, какие инструкции можно дать гостю после проверки его бронирования, на каком языке и по какому каналу.",
+      "Для нестандартной просьбы оставьте ответственного. Вопрос остаётся открытым, пока он не подтвердит решение."
+    ],
+    "change": "Вместо поиска в старой переписке ответ опирается на конкретную бронь и правила квартиры. В учебном примере видно, кто должен продолжить разговор.",
+    "greeting": "О чём вам чаще пишут после десяти вечера?",
+    "helloEn": "What do guests usually ask you after 10 pm?",
+    "steps": [
+      {
+        "key": "volume",
+        "match": "часто|кажд|сообщени|звон[ия]|редко|много|ночью|messages|each|every|night|often|rarely",
+        "ask": {
+          "ru": "Сколько сообщений в день вы обычно разбираете?",
+          "en": "How many messages do you handle each day?"
+        },
+        "choice": {
+          "ru": "Около 20 сообщений в день",
+          "en": "Around 20 messages per day"
+        }
+      },
+      {
+        "key": "languages",
+        "match": "англ|язык|русск|english|russian|languages?",
+        "ask": {
+          "ru": "На каких языках пишут гости?",
+          "en": "Which languages do your guests use?"
+        },
+        "choice": {
+          "ru": "На русском и английском",
+          "en": "Russian and English"
+        }
+      },
+      {
+        "key": "rules",
+        "match": "правил|памятк|инструкци|ключ[иа]|wifi|wi-fi|поздн|rules|guide|arrival|late check|keys",
+        "ask": {
+          "ru": "Где сейчас хранятся согласованные инструкции по заезду?",
+          "en": "Where do you keep approved arrival instructions?"
+        },
+        "choice": {
+          "ru": "У меня есть памятка гостю",
+          "en": "I have a guest guide"
+        }
+      }
+    ],
+    "example": "Один гость, три разных просьбы",
+    "cases": [
+      {
+        "label": "Заселение",
+        "headline": "«Я у двери. Как войти?»",
+        "body": "Сначала проверяем бронь и готовность квартиры. Если уборка ещё не подтверждена, связываемся с ответственным. Доступ до проверки не выдаём."
+      },
+      {
+        "label": "Wi-Fi",
+        "headline": "«Как подключиться к сети?»",
+        "body": "После проверки брони даём ответ из памятки этой квартиры. Например, «Откройте раздел Wi-Fi в инструкции на столе». Если инструкции нет, уточняем её у хозяина."
+      },
+      {
+        "label": "Поздний выезд",
+        "headline": "«Можно остаться до 15 часов?»",
+        "body": "Сверяем следующий заезд и уборку. Если правила не дают готового ответа, собственник получает просьбу вместе с контекстом. Гостю подтверждаем время только после решения."
+      }
+    ],
+    "demoEn": "Verify the booking and readiness before sharing arrival instructions. For Wi-Fi use the approved guide. A late check-out needs a schedule check and the owner’s approval before a promise.",
+    "faq": [
+      {
+        "match": "ошиб|выдум|неправ|ошибётся|mistake|hallucin|wrong",
+        "question": {
+          "ru": "Что, если Мария не знает ответа?",
+          "en": "What if Maria gets it wrong?"
+        },
+        "answer": {
+          "ru": "Когда правило отсутствует или сведения расходятся, потребуется человек. Добавьте в памятку проверенный ответ, прежде чем доверять такой вопрос автоматике.",
+          "en": "If a rule is missing or sources disagree, involve a person. Add a verified answer before enabling that reply."
+        }
+      },
+      {
+        "match": "пожар|протеч|прорв|авари|экстрен|дым|emergenc|flood|smoke|fire",
+        "question": {
+          "ru": "Кто поможет при аварии?",
+          "en": "What about an emergency?"
+        },
+        "answer": {
+          "ru": "При угрозе людям сначала обратитесь в местные экстренные службы. Затем свяжитесь с ответственным на месте. Не ждите ответа в чате.",
+          "en": "If anyone is in danger, call local emergency services first and contact your local responder. Do not wait for chat."
+        }
+      },
+      {
+        "match": "безопас|парол|код[аы ]|данны|privacy|password|access code",
+        "question": {
+          "ru": "Кому видны коды и личные данные?",
+          "en": "Are access codes safe?"
+        },
+        "answer": {
+          "ru": "В демонстрации нет настоящих кодов. Не отправляйте их в чат. До подключения согласуйте, кто проверяет бронь, когда разрешён доступ и каким способом передаются инструкции.",
+          "en": "This example contains no real codes. Keep them out of chat. Agree on identity checks, timing and a permitted delivery channel before setup."
+        }
+      }
+    ],
+    "cta": {
+      "ru": "Обсудить настройку сообщений",
+      "en": "Discuss message setup"
+    },
+    "limit": "Пример показывает порядок действий. Подключение канала, языки, правила и дежурного согласуют для конкретной квартиры.",
+    "brief": {
+      "ru": "Сначала проверьте бронь и памятку квартиры. По знакомому вопросу можно дать инструкцию. Исключения согласует человек.",
+      "en": "Check the booking and property guide. Routine questions can use approved instructions. A person decides on exceptions."
+    },
+    "saving": "Памятка избавляет от повторного набора ответов. Вам остаются исключения, например поздний выезд перед следующей бронью.",
+    "setup": "Подготовьте памятку по заезду и отметьте, какие просьбы гостя требуют вашего решения."
+  },
+  {
+    "slug": "booking-management",
+    "label": "Бронирования",
+    "title": "Управление бронированиями",
+    "en": "Booking management",
+    "topic": "брониров|бронь|бронью|уборк|заезд|возврат|выплат|отмен|booking|reservat|check.in|refund|payout|cleaning|календарь брон|сверк|оплат[ау]|приедет гость|подготовка квартир|reservation|turnover",
+    "problem": "Успеет ли квартира к заезду?",
+    "summary": "Гость выехал в полдень, следующий приедет в три. Проследите, кому поручили уборку и что останется сверить после выезда.",
+    "intro": "Если даты отмечены в календаре, а подтверждение уборки затерялось в чате, непонятно, можно ли заселять гостя. Посмотрите, как собрать весь путь брони в одной карточке.",
+    "points": [
+      "При подтверждении сверьте квартиру, даты, сумму и источник бронирования. Перед заездом проверьте готовность и отправку инструкций.",
+      "После выезда передайте задачу по уборке исполнителю. Отметьте, кто подтвердил результат и когда возможен следующий заезд.",
+      "Отдельно сверьте начисление, возвраты, комиссию и поступление в банк. Оставьте расхождения открытыми до проверки."
+    ],
+    "change": "Календарь показывает занятые даты. Карточка брони связывает их с действиями на месте и расчётами, чтобы вы видели, на каком этапе нужна помощь.",
+    "greeting": "Где чаще приходится всё перепроверять — перед заездом или когда приходит выплата?",
+    "helloEn": "Which needs more double-checking, arrivals or payouts?",
+    "steps": [
+      {
+        "key": "source",
+        "match": "таблиц|вручную|календар|блокнот|spreadsheet|manually|calendar|notebook",
+        "ask": {
+          "ru": "Где вы сейчас отмечаете даты брони?",
+          "en": "Where do you record booking dates?"
+        },
+        "choice": {
+          "ru": "Веду календарь вручную",
+          "en": "I use a manual calendar"
+        }
+      },
+      {
+        "key": "turnover",
+        "match": "уборк|клининг|горничн|готовност|clean|housekeep|readiness",
+        "ask": {
+          "ru": "Кто подтверждает готовность квартиры после выезда?",
+          "en": "Who confirms the flat is ready after check-out?"
+        },
+        "choice": {
+          "ru": "Уборку подтверждает горничная",
+          "en": "The cleaner confirms readiness"
+        }
+      },
+      {
+        "key": "finance",
+        "match": "банк|сверк|перевод|выплат|возврат|bank|transfer|payout|refund|reconcil",
+        "ask": {
+          "ru": "Как вы сейчас проверяете, что деньги за бронь поступили на счёт?",
+          "en": "How do you check that payment for a stay has arrived?"
+        },
+        "choice": {
+          "ru": "Сверяю выплату с банком",
+          "en": "I reconcile the payout with the bank"
+        }
+      }
+    ],
+    "example": "От брони до выписки по счёту",
+    "cases": [
+      {
+        "label": "До заезда",
+        "headline": "Выезд в 12, заезд в 15",
+        "body": "Предыдущий гость уехал. Из трёх часов на подготовку осталось сорок минут, а подтверждения уборки нет. Свяжитесь с исполнителем и предупредите гостя, если заселение задержится."
+      },
+      {
+        "label": "После выезда",
+        "headline": "К выплате 5 100 ₽",
+        "body": "Две ночи по 3 000 ₽ дают 6 000 ₽. Комиссия в нашем примере 900 ₽. В ведомости ожидаем 5 100 ₽. Отметить получение можно только после сверки с банком."
+      },
+      {
+        "label": "Возврат",
+        "headline": "Расхождение 320 ₽",
+        "body": "Условно вернули 780 ₽, комиссия осталась 900 ₽. Теперь ожидаем 4 320 ₽. Если банк показал 4 000 ₽, проверьте недостающие 320 ₽ по ведомости и номеру брони."
+      }
+    ],
+    "demoEn": "After check-out, confirm cleaning before the next arrival. RUB 6,000 less a 900 fee and 780 refund leaves 4,320 due. If the bank shows 4,000 the gap is 320.",
+    "faq": [
+      {
+        "match": "возврат|отмен|refund|cancel",
+        "question": {
+          "ru": "Что делать при отмене?",
+          "en": "What happens on cancellation?"
+        },
+        "answer": {
+          "ru": "Проверьте условия отмены, фактический возврат и пересчёт комиссии. Освобождайте даты после подтверждения отмены и сверяйте каждое изменение с ведомостью.",
+          "en": "Verify the policy, actual refund and revised commission. Release dates after confirmation and reconcile every change."
+        }
+      },
+      {
+        "match": "уборк|неготов|не готов|опозд|clean|not ready",
+        "question": {
+          "ru": "Что делать, если уборка задержалась?",
+          "en": "What if cleaning runs late?"
+        },
+        "answer": {
+          "ru": "Не подтверждайте заселение автоматически. Уточните время у исполнителя, предупредите гостя и согласуйте запасной вариант.",
+          "en": "Hold the readiness confirmation, check timing with the cleaner and arrange an alternative with the guest."
+        }
+      },
+      {
+        "match": "выплат|перевод|банк|поступ|payout|bank|transfer",
+        "question": {
+          "ru": "К выплате — значит деньги пришли?",
+          "en": "Is the payout already in the bank?"
+        },
+        "answer": {
+          "ru": "Нет. Сумма к выплате показывает, сколько вы ожидаете. Поступление подтверждает банковская выписка.",
+          "en": "No. A payout calculation is the expected amount. Only a bank statement confirms receipt."
+        }
+      },
+      {
+        "match": "двойн|две брони|double|overbook",
+        "question": {
+          "ru": "А если на одни даты две брони?",
+          "en": "What about double bookings?"
+        },
+        "answer": {
+          "ru": "Сверьте подтверждения обеих площадок и приостановите новые продажи на эти даты. Решение о переносе или отмене принимает ответственный.",
+          "en": "Check both confirmations and pause sales for those dates. A person approves any move or cancellation."
+        }
+      }
+    ],
+    "cta": {
+      "ru": "Разобрать первую бронь в пилоте",
+      "en": "Review a booking in a pilot"
+    },
+    "limit": "Цифры и события учебные. Реальных переводов нет. Правила отмены и сроки выплат зависят от договора с площадкой.",
+    "brief": {
+      "ru": "Сверяйте даты, заезд, выезд и уборку по одной брони. Расчёт к выплате проверяйте отдельно по выписке банка.",
+      "en": "Track dates, arrival, departure and cleaning under the same reservation. Check expected proceeds against the bank statement."
+    },
+    "saving": "Когда даты, уборка и выплата привязаны к одной брони, не приходится собирать её историю из нескольких чатов и таблиц.",
+    "setup": "Выберите одну бронь для проверки. Персональные данные гостя для знакомства не нужны."
+  },
+  {
+    "slug": "channel-manager",
+    "label": "Каналы",
+    "title": "Менеджер каналов",
+    "en": "Channel manager",
+    "topic": "канал|площадк|синхрон|островок|авито|суточно|интеграц|двойн|channel|listing|platform|sync|ota\\b|double booking|bnovo|realtycalendar|публикую|объявлени[яе]|дубли брон|где разместить|listing sites",
+    "problem": "Как закрыть даты на других площадках?",
+    "summary": "Пока вы вручную переносите бронь, свободные даты видны в другом объявлении. Посмотрите, как заметить задержку обновления.",
+    "intro": "Если квартира размещена на нескольких площадках, каждая показывает свой календарь. Для первой проверки достаточно выбрать одну квартиру и две площадки.",
+    "points": [
+      "Укажите, где уже размещена квартира. Сопоставьте объявления одной и той же квартиры и перенесите подтверждённые брони в общий календарь.",
+      "В примере новая бронь закрывает даты в общем календаре. Менеджер каналов передаёт изменения на совместимые площадки.",
+      "Проверьте ответ каждой площадки. Если подтверждения нет, уточните статус вручную, прежде чем открывать новые даты."
+    ],
+    "change": "Площадка приводит гостей. Менеджер каналов связывает её с календарём и другими площадками. Он входит в подписку ASI без доплаты. У каждой площадки остаётся своя комиссия.",
+    "greeting": "Где вы размещаете квартиру и чем сейчас пользуетесь для календаря?",
+    "helloEn": "Where do you list the flat and which calendar do you use?",
+    "steps": [
+      {
+        "key": "channels",
+        "match": "авито|островок|суточно|яндекс|дв[еу]|нескольк|площадк[аиу]|avito|ostrovok|two|several|platforms",
+        "ask": {
+          "ru": "На каких площадках уже есть объявления? Достаточно названий.",
+          "en": "Where are you listed? Names alone are enough."
+        },
+        "choice": {
+          "ru": "У меня две площадки",
+          "en": "I use two platforms"
+        }
+      },
+      {
+        "key": "calendar",
+        "match": "календар|таблиц|bnovo|realtycalendar|вручную|calendar|manual|spreadsheet",
+        "ask": {
+          "ru": "В каком календаре хранится актуальная версия броней?",
+          "en": "Which calendar is your source of truth?"
+        },
+        "choice": {
+          "ru": "Пока сверяю вручную",
+          "en": "I check them manually"
+        }
+      },
+      {
+        "key": "sync",
+        "match": "дат[ыау]|задерж|сбой|конфликт|синхрон|delay|sync|conflict|dates",
+        "ask": {
+          "ru": "Что проверить сначала — перенос будущих броней или задержку обновления дат?",
+          "en": "Should we check future reservations or a delayed update first?"
+        },
+        "choice": {
+          "ru": "Хочу разобрать задержку дат",
+          "en": "Check delayed dates"
+        }
+      }
+    ],
+    "example": "Одна квартира, две площадки",
+    "cases": [
+      {
+        "label": "Новая бронь",
+        "headline": "Площадка А приняла бронь",
+        "body": "Забронировали две ночи с 12-го по 14-е. В общем календаре заняты ночи 12-го и 13-го. Новая бронь на 14-е зависит от выезда и подготовки квартиры."
+      },
+      {
+        "label": "Есть подтверждение",
+        "headline": "Площадка Б закрыла обе ночи",
+        "body": "Менеджер передал изменения, площадка Б подтвердила закрытие. Сверяем квартиру и даты в обоих календарях."
+      },
+      {
+        "label": "Сбой связи",
+        "headline": "Ответ площадки Б не пришёл",
+        "body": "Даты могут оставаться открытыми. Уточните их на площадке Б и при необходимости закройте вручную. При конфликте сравните номера и время обеих броней."
+      }
+    ],
+    "demoEn": "A stay from the 12th to the 14th blocks two nights. Check the second platform’s acknowledgement. If it is missing, verify availability there manually before taking another booking.",
+    "faq": [
+      {
+        "match": "совмест|подключ|интеграц|работает с|авито|островок|суточно|connect|compatib|integrat|avito|ostrovok",
+        "question": {
+          "ru": "Моя площадка уже подключена?",
+          "en": "Is my platform connected?"
+        },
+        "answer": {
+          "ru": "Здесь показана учебная синхронизация. Для каждой площадки отдельно проверяют права, доступные операции, задержки и подтверждение обновления. До проверки подключение не подтверждено.",
+          "en": "The example simulates updates. Permissions, operations, delays and acknowledgement must be verified for each provider. No live integration is confirmed here."
+        }
+      },
+      {
+        "match": "комисси|доплат|fee|commission",
+        "question": {
+          "ru": "Комиссии тоже входят в подписку?",
+          "en": "Does the subscription cover commissions?"
+        },
+        "answer": {
+          "ru": "Менеджер каналов входит в подписку ASI. Комиссии за брони определяет и получает сама площадка.",
+          "en": "The manager is included. Each platform still sets and charges its own booking fees."
+        }
+      },
+      {
+        "match": "сбо[йя]|задерж|двойн|гарант|связ|delay|fail|double|guarant",
+        "question": {
+          "ru": "Можно исключить двойные брони?",
+          "en": "Can you rule out double bookings?"
+        },
+        "answer": {
+          "ru": "Полностью исключить риск нельзя. При задержке проверяют доступность вручную. Конфликтующие брони нельзя автоматически отменять без согласования.",
+          "en": "No. If updates lag, check availability manually and get approval before cancelling a conflicting booking."
+        }
+      },
+      {
+        "match": "переход|перенос|отключ|смен|миграц|migrat|switch|disconnect",
+        "question": {
+          "ru": "Когда отключать старый календарь?",
+          "en": "When can I switch?"
+        },
+        "answer": {
+          "ru": "Сначала сопоставьте все объявления и будущие брони. Проверьте обновления в обе стороны на согласованном объекте. Прежний менеджер сохраняйте до приёмки.",
+          "en": "Match listings and future bookings, then test both directions. Keep your current manager until acceptance."
+        }
+      }
+    ],
+    "cta": {
+      "ru": "Запросить проверку совместимости",
+      "en": "Request a compatibility check"
+    },
+    "limit": "Учебный обмен данными. Для реального объекта сначала проверьте совместимость. До этого сохраните текущего менеджера каналов.",
+    "brief": {
+      "ru": "Площадки принимают брони. Менеджер каналов связывает их с общим календарём. Перед переходом проверьте совместимость и подтверждение изменений.",
+      "en": "Platforms take reservations. A channel manager links them with a shared calendar. Check compatibility and acknowledgements before switching."
+    },
+    "saving": "Вместо обхода всех календарей после каждой брони можно сосредоточиться на площадках, от которых нет подтверждения. Сначала такой обмен нужно проверить.",
+    "setup": "Запишите названия площадок и текущего календаря. До проверки совместимости сохраните действующую схему работы."
+  },
+  {
+    "slug": "remote-management",
+    "label": "Удалённое управление недвижимостью",
+    "title": "Удалённое управление недвижимостью",
+    "en": "Remote management",
+    "topic": "удал[её]н|переез|переех|отъезд|уезжа|уехал|другом город|другой стран|из-за границ|релок|за границ|верну[тс]|abroad|remot|moving|another city|away|return home|отъезд|живу в другом|из другой|живу за|сдавать из|за рубеж|another country|relocating",
+    "problem": "Как сдавать квартиру из другого города?",
+    "summary": "До отъезда определите, кто сможет приехать на место. В поездке проверяйте работу и расходы, а к возвращению оставьте нужные даты себе.",
+    "intro": "Вы переезжаете или уже живёте в другой стране. Если хотите сохранить квартиру и сдавать её на время отсутствия, сначала проверьте, кто сможет открыть дверь, убрать и устранить поломку.",
+    "points": [
+      "До отъезда оцените спрос, отметьте личные даты, согласуйте доступ, запасного исполнителя и предел расходов на срочный выезд.",
+      "Пока вы в отъезде, проверяйте календарь площадок, брони, переписку и отчёт собственника. Сверяйте каждое поступление с выпиской и учитывайте уборку и ремонт.",
+      "Перед возвращением закройте нужные даты и проверьте уже подтверждённые брони. Договоритесь об осмотре и передаче ключей."
+    ],
+    "change": "Оценка адреса, каналы, бронирования и общение с гостями работают вместе. Вы управляете квартирой из кабинета, а уборку, осмотр и ремонт поручаете людям на месте.",
+    "greeting": "Вы ещё готовитесь к отъезду или квартира уже осталась в другом городе?",
+    "helloEn": "Are you planning to leave or are you already away?",
+    "steps": [
+      {
+        "key": "away",
+        "match": "уезжа|уехал|переез|переех|уже живу|в поездке|другом город|abroad|moving|away|moved",
+        "ask": {
+          "ru": "Когда планируете уехать или вы уже в другом городе?",
+          "en": "Are you leaving soon or already away?"
+        },
+        "choice": {
+          "ru": "Я уже уехал в другой город",
+          "en": "I am already away"
+        }
+      },
+      {
+        "key": "local",
+        "match": "никого|некому|есть человек|убор|клининг|на месте|сосед|исполнител|no one|nobody|local|cleaner|neighbou?r",
+        "ask": {
+          "ru": "Есть ли на месте человек, который сможет попасть в квартиру при поломке?",
+          "en": "Is there someone local who can enter if something breaks?"
+        },
+        "choice": {
+          "ru": "На месте пока никого нет",
+          "en": "Nobody is available locally"
+        }
+      },
+      {
+        "key": "access",
+        "match": "доступ|резерв|запасн|ключ|ремонт|расход|вернусь|limit|access|spare|keys|repair|budget",
+        "ask": {
+          "ru": "Что вы готовы поручить исполнителю без звонка вам?",
+          "en": "Which tasks could someone handle without calling you?"
+        },
+        "choice": {
+          "ru": "Только мелкий ремонт в пределах лимита",
+          "en": "Only repairs within a budget"
+        }
+      }
+    ],
+    "example": "Проверка квартиры перед отъездом",
+    "cases": [
+      {
+        "label": "Есть кому приехать",
+        "headline": "Проверьте запасной вариант",
+        "body": "Обговорите срок выезда и лимит на мелкий ремонт. На случай болезни основного исполнителя нужен запасной контакт. В кабинете проверяйте результат и расходы по задаче."
+      },
+      {
+        "label": "Некому приехать",
+        "headline": "Сначала найдите помощника",
+        "body": "Не открывайте календарь до проверки доступа, уборки и порядка действий при аварии. Дистанционно можно согласовать ремонт, но осмотр и работу на месте выполняет человек."
+      },
+      {
+        "label": "Пора домой",
+        "headline": "Оставьте даты для себя",
+        "body": "Если возвращаетесь 10-го числа, предусмотрите время для уборки и осмотра. Сначала сверьте принятые брони, затем закройте свободные даты на всех площадках."
+      }
+    ],
+    "demoEn": "Before opening dates, arrange a local responder and backup. While away, verify work and costs. Block your return dates after checking existing reservations.",
+    "faq": [
+      {
+        "match": "никого|некому|нет человек|без человек|без помощ|кто приед|nobody|no one|without help",
+        "question": {
+          "ru": "Можно начать, если рядом никого нет?",
+          "en": "Can I start with no local help?"
+        },
+        "answer": {
+          "ru": "Разобрать готовность можно уже сейчас. До приёма гостей нужен человек для уборки, доступа, ремонта и срочного выезда.",
+          "en": "You can check readiness now. Arrange cleaning, access, repairs and emergency cover before hosting."
+        }
+      },
+      {
+        "match": "верну|возвра[тщ]|сам[а ] пожить|return|come home",
+        "question": {
+          "ru": "Что делать, если вернусь раньше?",
+          "en": "Can I come home early?"
+        },
+        "answer": {
+          "ru": "Сначала проверьте подтверждённые брони. Закройте свободные даты на всех площадках. По уже принятым обязательствам потребуется отдельное решение.",
+          "en": "Check confirmed stays first. Block free dates on every platform and resolve existing commitments separately."
+        }
+      },
+      {
+        "match": "расход|контрол|провер|ремонт|клининг|repair|cost|control|check work",
+        "question": {
+          "ru": "Как контролировать расходы из-за границы?",
+          "en": "How do I control costs abroad?"
+        },
+        "answer": {
+          "ru": "Заранее определите лимит на ремонт. Сверяйте задачу с подтверждением исполнителя, расходным документом и движением денег. Выход за лимит согласуйте отдельно.",
+          "en": "Set a repair limit. Match the task with proof of work, receipts and the bank statement. Approve overruns separately."
+        }
+      },
+      {
+        "match": "протеч|пожар|авари|экстрен|дым|emergenc|flood|smoke|fire",
+        "question": {
+          "ru": "Кому звонить при аварии?",
+          "en": "Who handles emergencies?"
+        },
+        "answer": {
+          "ru": "При угрозе людям сначала звоните в местные экстренные службы. После этого свяжитесь с местным исполнителем и собственником.",
+          "en": "If anyone is in danger, call local emergency services first. Then notify the local responder and the owner."
+        }
+      }
+    ],
+    "cta": {
+      "ru": "Запросить оценку готовности квартиры",
+      "en": "Request a readiness review"
+    },
+    "limit": "Для бесплатного пилота заранее уточните, кто сможет приехать, какие работы входят в договорённость и сколько они стоят.",
+    "brief": {
+      "ru": "Пока вы в отъезде, сверяйте брони, выполненные задачи и поступления. Для доступа и уборки нужен человек на месте.",
+      "en": "While away, check reservations, completed tasks and payments. Arrange someone local for access and cleaning."
+    },
+    "saving": "Заранее согласованный лимит на мелкий ремонт сокращает число срочных звонков. Отчёт и подтверждение расходов помогают решить, когда действительно нужна поездка.",
+    "setup": "До отъезда определите ответственного и запасной контакт для доступа и уборки. Обсудите лимит расходов."
+  }
+]

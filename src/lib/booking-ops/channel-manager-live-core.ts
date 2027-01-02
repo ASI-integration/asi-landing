@@ -2740,6 +2740,15 @@ export function runChannelManagerIncrementalSync(input:Parameters<typeof runChan
 async function runChannelManagerInitialSyncRunning(input: {
   connectionId: string;
   snapshot?: ManualChannelSnapshot;
+  /** Server-side only. Binds a provider pull to the connection read before HTTP. */
+  expectedProviderPull?: {
+    scope: ChannelManagerCanonicalScope;
+    externalObjectId: string;
+    provider: ChannelManagerConnection['provider'];
+    sourceId: string;
+    providerAccountRef: string | null;
+    updatedAt: string;
+  };
   reuseImportedRows?: boolean;
   /** Trusted server-only normalized export; never forwarded from public request metadata. */
   providerImport?: Cm02ImportInput;
@@ -2765,6 +2774,18 @@ async function runChannelManagerInitialSyncRunning(input: {
 
   try {
     connectionScope = await resolveChannelManagerConnectionScope(connection);
+    const expectedPull = input.expectedProviderPull;
+    const assertPullIdentity = (current: ChannelManagerConnection, scope: ChannelManagerCanonicalScope, initial = false) => {
+      if (!expectedPull) return;
+      if (current.provider !== expectedPull.provider || current.sourceId !== expectedPull.sourceId
+        || current.providerAccountRef !== expectedPull.providerAccountRef
+        || (current.metadata.cm02ExternalObjectId != null && current.metadata.cm02ExternalObjectId !== expectedPull.externalObjectId)
+        || (initial && (!Number.isFinite(Date.parse(expectedPull.updatedAt)) || Date.parse(current.updatedAt) !== Date.parse(expectedPull.updatedAt)))
+        || (['connectionId','accountId','propertyId','propertySetupId','ownerSetupId'] as const).some(k => scope[k] !== expectedPull.scope[k])) {
+        throw connectionScopeMismatchError();
+      }
+    };
+    assertPullIdentity(connection, connectionScope, true);
     await assertChannelManagerConnectionScopeCurrent(connectionScope);
     const guard = await acquireChannelLiveSyncGuard(connection.id, { expectedScope: connectionScope });
     if (!guard.ok) {
@@ -2774,6 +2795,23 @@ async function runChannelManagerInitialSyncRunning(input: {
     propertyLock = await acquireImportPropertyLock(connectionScope, runId);
 
     connection = await getConnection(connection.id);
+    if (expectedPull) assertPullIdentity(connection, await resolveChannelManagerConnectionScope(connection));
+    const verifyPull = async () => {
+      if (!expectedPull) return;
+      const current = await getConnection(connection.id);
+      assertPullIdentity(current, await resolveChannelManagerConnectionScope(current));
+    };
+    if (expectedPull) {
+      // Refuse legacy multi-object connections rather than reassign their imports.
+      const { data: objects, error } = await supabase.from('booking_channel_imported_objects')
+        .select('external_object_id,matched_property_setup_id,matched_property_id').eq('connection_id', connection.id).limit(2);
+      if (error || !objects || objects.length > 1 || objects.some(row =>
+        row.external_object_id !== expectedPull.externalObjectId
+        || (row.matched_property_setup_id != null && row.matched_property_setup_id !== expectedPull.scope.propertySetupId)
+        || (row.matched_property_id != null && row.matched_property_id !== expectedPull.scope.propertyId))) {
+        throw connectionScopeMismatchError();
+      }
+    }
     stage = 'load_provider_data';
     await updateRunProgress(runId, { stage, counters });
     let adapter: ChannelManagerLiveCoreAdapter;
@@ -2815,6 +2853,13 @@ async function runChannelManagerInitialSyncRunning(input: {
     }
     if (input.snapshot) receipt = snapshotReceipt(input.snapshot, runId);
     const snapshot = await adapter.loadInitialSnapshot();
+    if (expectedPull && (snapshot.properties.length !== 1
+      || snapshot.properties[0].externalObjectId !== expectedPull.externalObjectId
+      || snapshot.properties[0].propertySetupId !== expectedPull.scope.propertySetupId
+      || snapshot.bookings.some(b => b.externalObjectId !== expectedPull.externalObjectId)
+      || snapshot.calendar.some(d => d.externalObjectId !== expectedPull.externalObjectId)
+      || snapshot.pricing.length !== 0
+      || (expectedPull.sourceId === 'sutochno' && snapshot.bookings.length !== 0))) throw connectionScopeMismatchError();
     if (input.providerImport) {
       receipt = snapshotReceipt(cm02ManualRows(snapshot), runId);
       const fence: OfflineWriteFence | null = offlineInitial?.revision != null
@@ -2833,16 +2878,19 @@ async function runChannelManagerInitialSyncRunning(input: {
 
     if (!skipRowImport) {
       await propertyLock.renew();
+      await verifyPull();
       stage = 'import_objects';
       await updateRunProgress(runId, { stage, counters, metadata: { cursorPlaceholder: cursors } });
       counters.objects = await importChannelObjects(connection.id, snapshot.properties.map(propertyToRow), { importRunId: runId });
 
       await propertyLock.renew();
+      await verifyPull();
       stage = 'import_bookings';
       await updateRunProgress(runId, { stage, counters, objects: counters.objects });
       bookingsImported = await importChannelBookings(connection.id, snapshot.bookings.map(bookingToRow), { importRunId: runId, authoritativeRevision:offlineInitial?.revision??undefined,trustedContactRevisions:Boolean(input.providerImport) });
 
       await propertyLock.renew();
+      await verifyPull();
       stage = 'import_calendar';
       await updateRunProgress(runId, { stage, counters, bookings: bookingsImported });
       counters.calendarDays = await importChannelCalendar(connection.id, snapshot.calendar.map(calendarToRow), { importRunId: runId });
@@ -2857,6 +2905,7 @@ async function runChannelManagerInitialSyncRunning(input: {
       counters.calendarDays = snapshot.calendar.length;
     }
 
+    await verifyPull();
     stage = 'reconcile_properties';
     await updateRunProgress(runId, {
       stage, counters, bookings: bookingsImported, calendarDays: counters.calendarDays, prices: counters.prices,
@@ -2864,10 +2913,12 @@ async function runChannelManagerInitialSyncRunning(input: {
     });
     await reconcileImportedObjects(connection.id,runId);
 
+    await verifyPull();
     stage = 'reconcile_bookings';
     await updateRunProgress(runId, { stage, counters });
     const reconciliation = await reconcileImportedBookings(connection.id, {
       importRunId:runId,
+      externalBookingIds: expectedPull ? snapshot.bookings.map(b => b.externalBookingId) : undefined,
       propertyId: connectionScope.propertyId,
       accountId: propertyLock.accountId,
     });
@@ -2885,6 +2936,7 @@ async function runChannelManagerInitialSyncRunning(input: {
 
     warnings.push(...await getChannelImportConflicts(connection.id));
     await propertyLock.renew();
+    await verifyPull();
     stage = 'process_bookings';
     await updateRunProgress(runId, { stage, counters, warnings });
     const preAuditWarnings = warnings.length;
@@ -2913,7 +2965,7 @@ async function runChannelManagerInitialSyncRunning(input: {
           reservationMetadata,
           injectFailureAfterBookingOpsCreate: input.injectFailureAfterBookingOpsCreate === true,
           scope: fenceScope,
-          externalBookingIds: input.providerImport ? snapshot.bookings.map(b => b.externalBookingId) : undefined,
+          externalBookingIds: input.providerImport || expectedPull ? snapshot.bookings.map(b => b.externalBookingId) : undefined,
           renewLease:propertyLock?.renew,
         },
       ));
@@ -2944,6 +2996,7 @@ async function runChannelManagerInitialSyncRunning(input: {
     }
 
     await propertyLock.renew();
+    await verifyPull();
     stage = 'persist_counters';
     if (!connectionScope) throw connectionScopeMismatchError();
     await assertChannelManagerConnectionScopeCurrent(connectionScope);

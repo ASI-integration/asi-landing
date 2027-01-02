@@ -1,5 +1,6 @@
 'use client';
 
+import { afterCommit } from '@/lib/ui/after-commit';
 import {
   createContext,
   useContext,
@@ -52,10 +53,10 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
   // Compute initial locale synchronously to avoid sticky EN fallback on `/ru`.
   const [locale, setLocaleState] = useState<Locale>(() => getLocaleFromUrl());
 
-  useEffect(() => {
+  useEffect(() => afterCommit(() => {
     // Re-evaluate after mount in case hydration path differs.
     setLocaleState(getLocaleFromUrl());
-  }, []);
+  }), []);
 
   useEffect(() => {
     if (typeof document !== 'undefined') {

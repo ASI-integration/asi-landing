@@ -10,7 +10,7 @@ import type { RuCommercialPilotReport } from '@/lib/ru-commercial-pilot/lifecycl
 const emptySessionPayload = { user: null, subscription: null, account: null, ruCommercialPilot: null };
 
 export async function GET() {
-  const cookieHeader = headers().get('cookie') || '';
+  const cookieHeader = (await headers()).get('cookie') || '';
   if (!isSessionSecretConfigured()) {
     console.warn('[Session] SESSION_SECRET is not configured; returning empty session');
     return NextResponse.json(emptySessionPayload);

@@ -169,7 +169,7 @@ describe('SP-02 pilot tasks API ownership', () => {
     );
     const { GET } = await import('@/app/api/pilot/tasks/[taskId]/route');
     const res = await GET(new Request(`http://localhost/api/pilot/tasks/${foreignTaskId}`), {
-      params: { taskId: foreignTaskId },
+      params: Promise.resolve({ taskId: foreignTaskId }),
     });
     const json = await res.json();
     expect(res.status).toBe(404);
@@ -202,7 +202,7 @@ describe('SP-02 pilot tasks API ownership', () => {
     });
     const { GET } = await import('@/app/api/pilot/tasks/[taskId]/route');
     const res = await GET(new Request(`http://localhost/api/pilot/tasks/${taskId}`), {
-      params: { taskId },
+      params: Promise.resolve({ taskId }),
     });
     const json = await res.json();
     expect(res.status).toBe(200);
@@ -247,7 +247,7 @@ describe('SP-04 Pilot Console API contract', () => {
     });
     const { GET } = await import('@/app/api/pilot/tasks/[taskId]/route');
     const res = await GET(new Request(`http://localhost/api/pilot/tasks/${taskId}`), {
-      params: { taskId },
+      params: Promise.resolve({ taskId }),
     });
     const json = await res.json();
     expect(res.status).toBe(200);

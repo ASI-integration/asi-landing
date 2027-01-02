@@ -1,5 +1,7 @@
 'use client';
 
+import { useLayoutEffect } from 'react';
+import { afterCommit } from '@/lib/ui/after-commit';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -482,7 +484,7 @@ export default function CrmQueuePageClient() {
   const archivableTestGuestIdsRef = useRef<string[]>([]);
   const canArchiveRef = useRef(false);
   const canArchive = session?.isCrmOperator === true;
-  canArchiveRef.current = canArchive;
+  useLayoutEffect(() => { canArchiveRef.current = canArchive; }, [canArchive]);
 
   const loadQueue = useCallback(async (options?: { silent?: boolean }) => {
     const silent = options?.silent ?? false;
@@ -526,9 +528,9 @@ export default function CrmQueuePageClient() {
     }
   }, [filter]);
 
-  useEffect(() => {
+  useEffect(() => afterCommit(() => {
     void loadQueue();
-  }, [loadQueue]);
+  }), [loadQueue]);
 
   const removeArchivedItemFromState = useCallback(
     (contactId: string) => {
@@ -575,7 +577,7 @@ export default function CrmQueuePageClient() {
     if (!data || !canArchive) return [];
     return collectArchivableTestGuestContactIds(data);
   }, [canArchive, data]);
-  archivableTestGuestIdsRef.current = archivableTestGuestIds;
+  useLayoutEffect(() => { archivableTestGuestIdsRef.current = archivableTestGuestIds; }, [archivableTestGuestIds]);
 
   const runArchiveTestGuests = useCallback(async (contactIds: string[]) => {
     if (contactIds.length === 0) return;

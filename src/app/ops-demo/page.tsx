@@ -1,6 +1,7 @@
 // ORPHAN PAGE — no incoming nav links. Candidate for removal once confirmed unused externally.
 'use client';
 
+import Link from 'next/link';
 import { useState } from 'react';
 
 interface ScenarioResult {
@@ -440,7 +441,7 @@ export default function OpsDemoPage() {
 
       {/* Home return — large, prominent, at the very top */}
       <div style={{ marginBottom: 28 }}>
-        <a
+        <Link prefetch={false}
           href="/"
           style={{
             display: 'inline-flex',
@@ -458,7 +459,7 @@ export default function OpsDemoPage() {
           }}
         >
           ← ASI — На главную
-        </a>
+        </Link>
       </div>
 
       <h1 style={{ fontSize: 24, fontWeight: 700, marginBottom: 4, color: '#111827' }}>OPS: Движок операционных решений</h1>

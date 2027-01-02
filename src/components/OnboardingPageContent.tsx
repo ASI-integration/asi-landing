@@ -1,6 +1,7 @@
 /** Shared onboarding body for `/connect` and related auth entry flows. */
 'use client';
 
+import { afterCommit } from '@/lib/ui/after-commit';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useSearchParams } from 'next/navigation';
@@ -29,12 +30,12 @@ const SELECTED_PLAN_STORAGE_KEY = 'asi.selectedPlan';
 export default function OnboardingPageContent({ rental = false }: { rental?: boolean }) {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
-  const [mode, setMode] = useState<'signup' | 'login'>('signup');
+  const searchParams = useSearchParams();
+  const [mode, setMode] = useState<'signup' | 'login'>(searchParams.get('mode') === 'login' ? 'login' : 'signup');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [googleStatus, setGoogleStatus] = useState<string>('');
-  const searchParams = useSearchParams();
   const isMountedRef = useRef(true);
 
   // OAuth redirect flow depends on SERVER env (client id + secret), not on build-time NEXT_PUBLIC_*.
@@ -125,7 +126,7 @@ export default function OnboardingPageContent({ rental = false }: { rental?: boo
   }, [debugGoogle]);
 
   const googleErrorParam = useMemo(() => (searchParams.get('google_error') || '').trim(), [searchParams]);
-  useEffect(() => {
+  useEffect(() => afterCommit(() => {
     if (!googleErrorParam) return;
     if (googleErrorParam === 'not_configured') {
       setError('Вход через Google сейчас недоступен (не настроено). Используйте email.');
@@ -138,7 +139,7 @@ export default function OnboardingPageContent({ rental = false }: { rental?: boo
     } else {
       setError('Вход через Google не удался. Используйте email.');
     }
-  }, [googleErrorParam]);
+  }), [googleErrorParam]);
 
   useEffect(() => {
     if (!selectedPlan) return;
@@ -228,7 +229,7 @@ export default function OnboardingPageContent({ rental = false }: { rental?: boo
                 setError(data.error || 'Ошибка входа через Google.');
                 return;
               }
-              router.push(afterAuthRedirect);
+              window.location.assign(afterAuthRedirect);
             } catch {
               if (isCurrent()) setError('Не удалось завершить вход через Google. Проверьте соединение.');
             } finally {
@@ -309,7 +310,7 @@ export default function OnboardingPageContent({ rental = false }: { rental?: boo
         setError(rental && res.status === 401 ? 'Неверный email или пароль.' : rental && !data.message ? 'Не удалось войти. Проверьте данные и попробуйте ещё раз.' : msg);
         return;
       }
-      router.push(afterAuthRedirect);
+      window.location.assign(afterAuthRedirect);
     } catch {
       setError('Ошибка сети. Попробуйте ещё раз.');
     } finally {

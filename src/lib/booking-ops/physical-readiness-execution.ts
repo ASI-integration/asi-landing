@@ -520,8 +520,9 @@ export async function createMaintenanceTicket(bookingId: string, body: Record<st
   if (!title) throw new Error('maintenance_title_required');
   const now = new Date().toISOString();
   if (expectedScope) await requireBookingOpsRecordScope(record.id, expectedScope);
+  const createdTicketId = randomUUID();
   const { error } = await supabase.from('booking_maintenance_tickets').insert({
-    id: randomUUID(), booking_id: record.id, property_id: record.propertyId, title,
+    id: createdTicketId, booking_id: record.id, property_id: record.propertyId, title,
     description: text(body.description) || null, priority: ['low', 'normal', 'high', 'critical'].includes(text(body.priority)) ? text(body.priority) : 'normal',
     is_blocking: Boolean(body.isBlocking ?? body.is_blocking), status: 'open',
     assigned_to_name: text(body.assignedToName) || null, assigned_to_phone: text(body.assignedToPhone) || null,
@@ -530,7 +531,7 @@ export async function createMaintenanceTicket(bookingId: string, body: Record<st
     created_at: now, updated_at: now,
   });
   if (error) throw new Error(error.message);
-  return recomputePhysicalReadiness(record.id, expectedScope);
+  return Object.assign(await recomputePhysicalReadiness(record.id, expectedScope), { createdTicketId });
 }
 
 export async function updateMaintenanceTicket(bookingId: string, body: Record<string, unknown>, expectedScope?: ExpectedScope): Promise<PhysicalReadiness> {
@@ -584,23 +585,36 @@ export async function createPhysicalCoordinationDraft(bookingId: string, body: R
   return recomputePhysicalReadiness(record.id, expectedScope);
 }
 
-export async function approveFinalPhysicalReadiness(bookingId: string, approvedBy: unknown, expectedScope?: ExpectedScope): Promise<PhysicalReadiness> {
+export async function approveFinalPhysicalReadiness(
+  bookingId: string, approvedBy: unknown, expectedScope?: ExpectedScope, taskKey?: unknown,
+): Promise<PhysicalReadiness> {
   const record = await requireRecord(bookingId, expectedScope);
+  if (!expectedScope || !expectedScope.accountId || !expectedScope.propertyId) throw new Error('booking_scope_mismatch');
   const operator = text(approvedBy, 200);
   if (!operator) throw new Error('approved_by_required');
-  const current = await recomputePhysicalReadiness(record.id, expectedScope);
-  assertPhysicalApprovalAllowed(current.operationalBlockers);
-  if (current.finalReady) return current;
-  const now = new Date().toISOString();
-  if (expectedScope) await requireBookingOpsRecordScope(record.id, expectedScope);
-  const { error } = await supabase.from('booking_physical_readiness').update({ approved_at: now, approved_by: operator, updated_at: now }).eq('booking_id', record.id);
-  if (error) throw new Error(error.message);
-  const readiness = await recomputePhysicalReadiness(record.id, expectedScope);
-  await recordPhysicalEvent({ expectedScope, bookingId: record.id, propertyId: record.propertyId ?? null,
-    type: 'final_property_readiness_approved', key: String(readiness.approvedAt),
-    payload: { bookingId: record.id, propertyId: record.propertyId, finalReady: true } });
+  if (typeof taskKey !== 'string' || !taskKey.trim() || taskKey.length > 300) throw new Error('approval_conflict');
+  const eventId = durableEventId('physical_readiness', record.id, 'final_approval', '', '', taskKey);
+  await requireBookingOpsRecordScope(record.id, expectedScope);
+  const {data, error} = await supabase.rpc('booking_final_approval_v1', {
+    p_booking:record.id, p_account:expectedScope.accountId, p_property:expectedScope.propertyId,
+    p_actor:operator, p_task:taskKey, p_event:eventId, p_ready:durableEventId(eventId, 'property.ready'),
+    p_audit:durableEventId('physical_readiness',record.id,'final_property_readiness_approved',eventId),
+  });
+  if (error) {
+    if (['PT409','23505','P0002','40001','40P01','55P03'].includes(error.code)) throw new Error('approval_conflict');
+    if (error.code === '42501') throw new Error('booking_scope_mismatch');
+    throw new Error('approval_unconfirmed');
+  }
+  if (data?.ok !== true || data.eventId !== eventId || data.taskKey !== taskKey || !data.approvedAt) throw new Error('approval_unconfirmed');
+  // Ancillary operator work follows the single commit. Never replay a possibly committed RPC.
+  await requireBookingOpsRecordScope(record.id, expectedScope);
+  const readiness = await readPhysicalReadiness(record.id, expectedScope);
+  if (!readiness?.finalReady || !readiness.approvedAt || Date.parse(readiness.approvedAt)!==Date.parse(data.approvedAt)) {
+    throw new Error('approval_conflict');
+  }
+  await syncPhysicalReadinessClosure({record,expectedScope,previousStatus:'ready_for_review',previousApprovedAt:null,computed:readiness});
   const { recomputeBookingCheckinReadiness } = await import('./pre-checkin-control-center');
-  if (expectedScope) await requireBookingOpsRecordScope(record.id, expectedScope);
+  await requireBookingOpsRecordScope(record.id, expectedScope);
   await recomputeBookingCheckinReadiness(record.id, { expectedScope });
   return readiness;
 }

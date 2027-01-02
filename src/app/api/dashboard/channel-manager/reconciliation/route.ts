@@ -11,6 +11,9 @@ import {
 } from '@/lib/booking-ops/channel-manager-reconciliation';
 import { hashCommittedIncrementalCursor } from '@/lib/booking-ops/channel-manager-live-core';
 import { getChannelManagerConnectionStatus } from '@/lib/booking-ops/channel-manager-access-import';
+import { resolveChannelManagerConnectionScope } from '@/lib/booking-ops/channel-manager-scope';
+import { assertProviderActorScope, runReadOnlyFinancialStatementReconcile, type FinancialCoverage } from '@/lib/booking-ops/provider-integration-kit';
+import type { BatchPayment, ExpectedStay, OtaLine, PayoutSplit } from '@/lib/booking-ops/ota-settlement';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -174,6 +177,39 @@ export async function POST(req: Request): Promise<NextResponse> {
             && currentCursorHash !== report.committedCursorHashAtPreview,
         }),
       });
+    }
+
+    if (action === 'preview_financial_statement_reconcile') {
+      if (Object.keys(body).some(k => !['action','connectionId','asOf','coverage','expectedRows','statementRows','statementCsv','allocationRows','allocationCsv','bankRows','bankCsv'].includes(k))) {
+        return NextResponse.json({ ok: false, code: 'statement_client_scope_forbidden' }, { status: 400 });
+      }
+      const connection = await getChannelManagerConnectionStatus(connectionId);
+      if (!connection) {
+        return NextResponse.json({ ok: false, message: 'Подключение не найдено.' }, { status: 404 });
+      }
+      const scope = await resolveChannelManagerConnectionScope(connection);
+      if (!scope.accountId || !scope.propertyId) {
+        return NextResponse.json({ ok: false, code: 'connection_scope_unbound', message: 'Для подключения не привязаны accountId и propertyId.' }, { status: 409 });
+      }
+      await assertProviderActorScope(scope);
+      const report = runReadOnlyFinancialStatementReconcile({
+        coverage: body.coverage as FinancialCoverage,
+        scope: {
+          accountId: scope.accountId,
+          propertyId: scope.propertyId,
+          channel: connection.provider === 'other' ? connection.sourceId : connection.provider,
+          currency: 'RUB',
+        },
+        asOf: String(body.asOf ?? ''),
+        expectedRows: body.expectedRows as ExpectedStay[],
+        statementRows: body.statementRows as OtaLine[] | undefined,
+        statementCsv: body.statementCsv as string | undefined,
+        allocationRows: body.allocationRows as PayoutSplit[] | undefined,
+        allocationCsv: body.allocationCsv as string | undefined,
+        bankRows: body.bankRows as BatchPayment[] | undefined,
+        bankCsv: body.bankCsv as string | undefined,
+      });
+      return NextResponse.json({ ok: true, report });
     }
 
     if (action === 'list_recent') {

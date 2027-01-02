@@ -1,5 +1,6 @@
 'use client';
 
+import { useLayoutEffect } from 'react';
 import { useEffect, useRef } from 'react';
 import { createDevelopmentPollScheduler } from '@/lib/development/poll-scheduler';
 import {
@@ -20,7 +21,7 @@ export function usePilotTaskPolling(options: {
 }) {
   const { taskId, consoleStatus, enabled, intervalMs = 4000, onPoll } = options;
   const onPollRef = useRef(onPoll);
-  onPollRef.current = onPoll;
+  useLayoutEffect(() => { onPollRef.current = onPoll; }, [onPoll]);
 
   useEffect(() => {
     if (!enabled || !taskId || !consoleStatus) return;
@@ -49,7 +50,7 @@ export function usePilotListPolling(options: {
 }) {
   const { enabled, hasActiveTasks, intervalMs = 5000, onPoll } = options;
   const onPollRef = useRef(onPoll);
-  onPollRef.current = onPoll;
+  useLayoutEffect(() => { onPollRef.current = onPoll; }, [onPoll]);
 
   useEffect(() => {
     if (!enabled || !hasActiveTasks) return;

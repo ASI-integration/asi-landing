@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'node:crypto';
 import { NextResponse } from 'next/server';
 
 import { processSupportBotUpdate } from '@/lib/communication/telegram-support-bot';
@@ -8,18 +9,26 @@ function getHeader(req: Request, name: string): string | null {
   return req.headers.get(name);
 }
 
+function constantTimeSecretEqual(received: string | null, expected: string): boolean {
+  if (!received) return false;
+  const a = Buffer.from(received, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
 export async function POST(req: Request): Promise<Response> {
   const secretExpected = process.env.TELEGRAM_SUPPORT_WEBHOOK_SECRET;
   const secretGot =
     getHeader(req, 'x-telegram-bot-api-secret-token') ??
     getHeader(req, 'X-Telegram-Bot-Api-Secret-Token');
 
-  if (!secretExpected?.trim()) {
-    console.error('[tg:support-webhook] 503 webhook secret is not configured');
+  const trimmedSecret = secretExpected?.trim() ?? '';
+  if (trimmedSecret.length < 24) {
+    console.error('[tg:support-webhook] 503 webhook secret is missing or too short');
     return NextResponse.json({ ok: false, error: 'service_unavailable' }, { status: 503 });
   }
 
-  if (secretGot !== secretExpected) {
+  if (!constantTimeSecretEqual(secretGot, trimmedSecret)) {
     console.warn('[tg:support-webhook] 403 secret mismatch', {
       hasSecretHeader: Boolean(secretGot),
     });

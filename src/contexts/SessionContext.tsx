@@ -1,5 +1,6 @@
 'use client';
 
+import { afterCommit } from '@/lib/ui/after-commit';
 import { createContext, useContext, useState, useCallback, useEffect } from 'react';
 import { readResponseJson } from '@/lib/safeResponseJson';
 import type { RuCommercialPilotReport } from '@/lib/ru-commercial-pilot/lifecycle';
@@ -68,9 +69,9 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  useEffect(() => {
+  useEffect(() => afterCommit(() => {
     refresh().finally(() => setLoading(false));
-  }, [refresh]);
+  }), [refresh]);
 
   return (
     <SessionContext.Provider value={{ session, loading, refresh }}>

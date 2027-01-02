@@ -12,10 +12,13 @@ type Variant = 'full' | 'compact';
 export function RuComplianceFooter({
   tone: _tone = 'theme',
   variant = 'full',
+  showMascot = true,
 }: {
   tone?: Tone;
   /** Compact homepage footer: one block with required journey copy + merchant identity. */
   variant?: Variant;
+  /** Optional marketing mascot; legal links and merchant identity are always retained. */
+  showMascot?: boolean;
 }) {
   // Tone kept for call-site compatibility; shared brand footer is navy.
   void _tone;
@@ -85,10 +88,12 @@ export function RuComplianceFooter({
               </p>
               <p className="mt-1">Самозанятая · ИНН {ruCompliance.inn}</p>
             </div>
-            <div className="flex items-center gap-3">
-              <BrandShiro size={36} dark />
-              <p className="text-xs text-asi-ivory/55">Shiro — официальный маскот ASI Global</p>
-            </div>
+            {showMascot && (
+              <div className="flex items-center gap-3">
+                <BrandShiro size={36} dark />
+                <p className="text-xs text-asi-ivory/55">Shiro — официальный маскот ASI Global</p>
+              </div>
+            )}
           </div>
         </div>
       </div>

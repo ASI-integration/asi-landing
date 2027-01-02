@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
-  scope: vi.fn(), from: vi.fn(), createTask: vi.fn(), updateTask: vi.fn(),
+  rpc: vi.fn(), scope: vi.fn(), from: vi.fn(), createTask: vi.fn(), updateTask: vi.fn(),
   block: vi.fn(), complete: vi.fn(), progress: vi.fn(), audit: vi.fn(), checkin: vi.fn(),
 }));
 vi.mock('../repository', () => ({ getBookingOpsRecord: vi.fn(), requireBookingOpsRecordScope: mocks.scope }));
-vi.mock('@/lib/supabase', () => ({ supabase: { from: mocks.from } }));
+vi.mock('@/lib/supabase', () => ({ supabase: { rpc: mocks.rpc, from: mocks.from } }));
 vi.mock('../tasks', () => ({ createBookingOpsTask: mocks.createTask, updateBookingOpsTask: mocks.updateTask }));
 vi.mock('../lifecycle', () => ({ blockGate: mocks.block, completeGate: mocks.complete, markGateInProgress: mocks.progress }));
 vi.mock('../lifecycle-autopilot-service', () => ({
@@ -47,7 +47,7 @@ const actions = [
   ['maintenance creation', () => physical.createMaintenanceTicket(id, { title: 'review' }, scope)],
   ['maintenance update', () => physical.updateMaintenanceTicket(id, { ticketId: ticket, status: 'resolved' }, scope)],
   ['coordination draft', () => physical.createPhysicalCoordinationDraft(id, { taskType: 'cleaning' }, scope)],
-  ['approval', () => physical.approveFinalPhysicalReadiness(id, 'operator', scope)],
+  ['approval', () => physical.approveFinalPhysicalReadiness(id, 'operator', scope, id+':inspector')],
 ] as const;
 function operationallyReady() {
   for (const table of ['booking_cleaning_tasks', 'booking_linen_tasks', 'booking_supplies_tasks']) rows[table][0].status = 'verified';
@@ -82,9 +82,16 @@ describe('physical readiness canonical mutation scope', () => {
     await expect(physical.ensurePhysicalTasks(id, scope)).rejects.toThrow('booking_scope_mismatch');
     expect(writes.map(write => write.table)).toEqual(['booking_cleaning_tasks']);
   });
-  it('propagates scope to operator task creation and completion during approval', async () => {
+  it('R01 propagates scope to operator task creation and completion during approval', async () => {
+    mocks.rpc.mockImplementation(async (name,args)=>{
+      expect(name).toBe('booking_final_approval_v1');
+      expect(args).toMatchObject({p_account:scope.accountId,p_property:scope.propertyId,p_booking:id,p_task:id+':inspector'});
+      const approvedAt='2027-01-01T10:00:00Z';
+      Object.assign(rows.booking_physical_readiness[0],{approved_at:approvedAt,approved_by:'operator',final_ready:true,status:'approved'});
+      return {data:{ok:true,eventId:args.p_event,taskKey:args.p_task,approvedAt}};
+    });
     operationallyReady();
-    await physical.approveFinalPhysicalReadiness(id, 'operator', scope);
+    await physical.approveFinalPhysicalReadiness(id, 'operator', scope, id+':inspector');
     expect(mocks.createTask).toHaveBeenCalledWith(expect.objectContaining({ bookingOpsRecordId: id }), { expectedScope: scope });
     expect(mocks.updateTask).toHaveBeenCalledWith(id, ticket, { status: 'completed' }, { expectedScope: scope });
     expect(mocks.checkin).toHaveBeenCalledWith(id, { expectedScope: scope });
@@ -109,20 +116,26 @@ describe('physical readiness canonical mutation scope', () => {
     expect(mocks.block).not.toHaveBeenCalled();
     expect(mocks.audit).not.toHaveBeenCalled();
   });
-  it('revalidates after recompute before granting final approval', async () => {
-    operationallyReady(); rows.booking_physical_readiness[0].status = 'ready_for_review';
-    mocks.progress.mockImplementation(async () => {
-      mocks.scope.mockRejectedValue(new Error('booking_scope_mismatch'));
-    });
-    await expect(physical.approveFinalPhysicalReadiness(id, 'operator', scope)).rejects.toThrow('booking_scope_mismatch');
-    expect(writes.some(write => 'approved_by' in write.patch && write.patch.approved_by === 'operator')).toBe(false);
+  it('R01 revalidates scope before the transaction',async()=>{
+    mocks.scope.mockResolvedValueOnce(record).mockRejectedValue(new Error('booking_scope_mismatch'));
+    await expect(physical.approveFinalPhysicalReadiness(id,'operator',scope,id+':inspector')).rejects.toThrow('booking_scope_mismatch');
+    expect(mocks.rpc).not.toHaveBeenCalled();
   });
-  it('revalidates after approval audit before nested check-in recompute', async () => {
-    operationallyReady();
-    mocks.audit.mockImplementation(async event => {
-      if (event.type === 'final_property_readiness_approved') mocks.scope.mockRejectedValue(new Error('booking_scope_mismatch'));
+  it('R01 revalidates scope after commit before any downstream work',async()=>{
+    mocks.rpc.mockImplementation(async (_name,args)=>{
+      mocks.scope.mockRejectedValue(new Error('booking_scope_mismatch'));
+      return {data:{ok:true,eventId:args.p_event,taskKey:args.p_task,approvedAt:'2027-01-01T10:00:00Z'}};
     });
-    await expect(physical.approveFinalPhysicalReadiness(id, 'operator', scope)).rejects.toThrow('booking_scope_mismatch');
+    await expect(physical.approveFinalPhysicalReadiness(id,'operator',scope,id+':inspector')).rejects.toThrow('booking_scope_mismatch');
+    expect(mocks.checkin).not.toHaveBeenCalled();
+    expect(mocks.complete).not.toHaveBeenCalled();
+  });
+  it.each(['PT409','23505','55P03','PGRST202'])('R01 %s never falls back to split writes',async code=>{
+    mocks.rpc.mockResolvedValue({error:{code}});
+    await expect(physical.approveFinalPhysicalReadiness(id,'operator',scope,id+':inspector')).rejects.toThrow(code==='PGRST202'?'approval_unconfirmed':'approval_conflict');
+    expect(mocks.rpc).toHaveBeenCalledTimes(1);
+    expect(writes).toEqual([]);
+    expect(mocks.audit).not.toHaveBeenCalled();
     expect(mocks.checkin).not.toHaveBeenCalled();
   });
 });

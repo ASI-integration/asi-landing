@@ -1,5 +1,6 @@
 'use client';
 
+import { afterCommit } from '@/lib/ui/after-commit';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { readResponseJson } from '@/lib/safeResponseJson';
 import type {
@@ -248,13 +249,13 @@ export default function MissionControlClient() {
     }
   }, []);
 
-  useEffect(() => {
+  useEffect(() => afterCommit(() => {
     void load(false);
     const timer = window.setInterval(() => {
       void load(true);
     }, POLL_MS);
     return () => window.clearInterval(timer);
-  }, [load]);
+  }), [load]);
 
   const counters = useMemo(() => {
     const fresh = projects.filter((project) => !project.stale);

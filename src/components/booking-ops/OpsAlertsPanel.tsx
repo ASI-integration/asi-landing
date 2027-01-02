@@ -1,5 +1,6 @@
 'use client';
 
+import { afterCommit } from '@/lib/ui/after-commit';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { OperatorAlert } from '@/lib/booking-ops/operator-alerts';
 import type { OperatorAlertAction, OperatorAlertControl } from '@/lib/booking-ops/operator-exception-actions';
@@ -82,7 +83,7 @@ export function OpsAlertsPanel() {
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Не удалось загрузить уведомления.'); }
     finally { setLoading(false); }
   }, []);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => afterCommit(() => { void load(); }), [load]);
 
   const groups = useMemo(() => [
     { title: 'Срочно', items: alerts.filter((item) => item.status !== 'resolved' && item.severity === 'critical') },

@@ -12,8 +12,8 @@ vi.mock('@/lib/communication/voice/product-salute-tts',()=>({synthesizeProductSa
 vi.mock('@/lib/communication/voice/cabinet-product-voice',()=>({resolveCabinetProductVoice:m.finance}));
 vi.mock('@/lib/communication/voice/product-cloud-whisper-stt',()=>({transcribeProductCloudWhisper:m.productStt}));
 let POST:typeof import('../route').POST;
-const audioCall=(origin='https://example.test',body=new Uint8Array([1,2,3]))=>POST(new Request('https://example.test/api/preview',{method:'POST',headers:{origin,'Content-Type':'application/octet-stream'},body}),{params:{reviewId:'r1'}});
-const call=(text='До скольки выезд?',origin='https://example.test')=>POST(new Request('https://example.test/api/preview',{method:'POST',headers:{origin,'Content-Type':'application/json'},body:JSON.stringify({text})}),{params:{reviewId:'r1'}});
+const audioCall=(origin='https://example.test',body=new Uint8Array([1,2,3]))=>POST(new Request('https://example.test/api/preview',{method:'POST',headers:{origin,'Content-Type':'application/octet-stream'},body}),{params:Promise.resolve({reviewId:'r1'})});
+const call=(text='До скольки выезд?',origin='https://example.test')=>POST(new Request('https://example.test/api/preview',{method:'POST',headers:{origin,'Content-Type':'application/json'},body:JSON.stringify({text})}),{params:Promise.resolve({reviewId:'r1'})});
 beforeEach(async()=>{
  vi.resetModules();vi.resetAllMocks();vi.stubEnv('COMM_CABINET_PRODUCT_VOICE_ENABLED','0');vi.stubEnv('VOICE_REPLY_ENABLED','1');vi.stubGlobal('fetch',vi.fn(()=>{throw Error('no network');}));
  m.auth.mockResolvedValue({session:{userId:'owner'}});m.owner.mockResolvedValue('a1');m.review.mockReturnValue({reviewId:'r1',accountId:'a1',channel:'telegram',role:'guest',targetId:'42',actorId:'42',source:{guest_id:'g1'},propertyId:'p1',reservationId:'b1'});
@@ -39,7 +39,7 @@ describe('cabinet voice preview: authorized account, scoped guest, real decision
  it.each(['Bonjour','你好','12345'])('clarifies unsupported typed language: %s',async(text)=>{
    const r=await call(text);expect(r.status).toBe(200);const d=await r.json();expect(d.action).toBe('needs_context');expect(d.reply).toContain('available in Russian and English');expect(m.memory).not.toHaveBeenCalled();expect(m.tts).not.toHaveBeenCalled();
  });
- it('supports authorized typed preview and clarifies foreign text without STT, memory or TTS',async()=>{const r=await POST(new Request('https://example.test/api/preview',{method:'POST',headers:{origin:'https://example.test','Content-Type':'application/json'},body:JSON.stringify({text:'Bonjour, quelle heure est le checkout?'})}),{params:{reviewId:'r1'}});expect(r.status).toBe(200);const d=await r.json();expect(d.action).toBe('needs_context');expect(d.reply).toContain('available in Russian and English');expect(m.stt).not.toHaveBeenCalled();expect(m.memory).not.toHaveBeenCalled();expect(m.tts).not.toHaveBeenCalled();});
+ it('supports authorized typed preview and clarifies foreign text without STT, memory or TTS',async()=>{const r=await POST(new Request('https://example.test/api/preview',{method:'POST',headers:{origin:'https://example.test','Content-Type':'application/json'},body:JSON.stringify({text:'Bonjour, quelle heure est le checkout?'})}),{params:Promise.resolve({reviewId:'r1'})});expect(r.status).toBe(200);const d=await r.json();expect(d.action).toBe('needs_context');expect(d.reply).toContain('available in Russian and English');expect(m.stt).not.toHaveBeenCalled();expect(m.memory).not.toHaveBeenCalled();expect(m.tts).not.toHaveBeenCalled();});
  it('answers English checkout in English despite Russian memory',async()=>{const r=await call('Hello, what time is checkout?');expect(r.status).toBe(200);const d=await r.json();expect(d.reply).toContain('Checkout is by 12:00');expect(d.reply).not.toMatch(/[А-Яа-яЁё]/);expect(m.tts).not.toHaveBeenCalled();});
  it('localizes English escalation without sending anything',async()=>{const r=await call('I cannot open the door, please help urgently');expect(r.status).toBe(200);const d=await r.json();expect(d.reply).not.toMatch(/[А-Яа-яЁё]/);expect(d.action).toBe('escalate');expect(m.tts).not.toHaveBeenCalled();});
  it('rejects unauthenticated request before voice processing',async()=>{m.auth.mockResolvedValue({error:new Response(null,{status:401})});expect((await call()).status).toBe(401);expect(m.stt).not.toHaveBeenCalled();});
@@ -88,14 +88,14 @@ it('propagates the HTTP signal to admitted voice composition',async()=>{
  vi.stubEnv('COMM_CABINET_PRODUCT_VOICE_ENABLED','1');
  const c=new AbortController();
  const req=new Request('https://example.test/api/preview',{method:'POST',headers:{origin:'https://example.test','Content-Type':'application/octet-stream'},body:new Uint8Array([1,2,3]),signal:c.signal});
- await POST(req,{params:{reviewId:'r1'}});
+ await POST(req,{params:Promise.resolve({reviewId:'r1'})});
  expect(m.finance).toHaveBeenCalledWith(expect.objectContaining({signal:req.signal}));
 });
 it('cancels a stalled audio upload after its total read deadline without finance',async()=>{
  vi.stubEnv('COMM_CABINET_PRODUCT_VOICE_ENABLED','1');vi.useFakeTimers();
  try{
   const req=new Request('https://example.test/api/preview',{method:'POST',headers:{origin:'https://example.test','Content-Type':'application/octet-stream'},body:new ReadableStream<Uint8Array>({start(){}}),duplex:'half'} as RequestInit);
-  const pending=POST(req,{params:{reviewId:'r1'}});
+  const pending=POST(req,{params:Promise.resolve({reviewId:'r1'})});
   await vi.advanceTimersByTimeAsync(11000);
   const r=await pending;expect(r.status).toBe(400);expect(m.finance).not.toHaveBeenCalled();
  }finally{vi.useRealTimers();}

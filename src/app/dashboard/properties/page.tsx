@@ -1,5 +1,6 @@
 'use client';
 
+import { afterCommit } from '@/lib/ui/after-commit';
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { CrmAccessGuard } from '@/components/CrmAccessGuard';
@@ -50,9 +51,9 @@ function PropertiesPageInner() {
     }
   }, [showTest]);
 
-  useEffect(() => {
+  useEffect(() => afterCommit(() => {
     void load();
-  }, [load]);
+  }), [load]);
 
   async function syncOps() {
     setSyncing(true);

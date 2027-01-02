@@ -6,11 +6,12 @@ import { RuBottomQuickLinks } from '../../components/ru/RuBottomQuickLinks';
 import { RuComplianceFooter } from '../../components/ru/RuComplianceFooter';
 import { RuLegalTrustBlock } from '../../components/ru/RuLegalTrustBlock';
 
-export default async function ConnectPage({ searchParams = {} }: { searchParams?: Record<string, string | string[] | undefined> }) {
+export default async function ConnectPage({ searchParams }: { searchParams?: Promise<Record<string, string | string[] | undefined>> }) {
   if (await getIsRuHost()) {
+    const query = await searchParams;
     const params = new URLSearchParams();
-    for (const key of ['redirect', 'google_error']) {
-      const value = searchParams[key];
+    for (const key of ['redirect', 'google_error', 'mode']) {
+      const value = query?.[key];
       if (typeof value === 'string') params.set(key, value);
     }
     redirect(`/ru/connect${params.size ? `?${params}` : ''}`);

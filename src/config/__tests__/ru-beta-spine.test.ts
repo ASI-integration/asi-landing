@@ -17,23 +17,23 @@ function readSrc(relativePath: string): string {
 
 describe('RU-02/RU-03 closed-beta spine + pilot boundary', () => {
   it('homepage primary acquisition path points to RU self-service connection', () => {
-    const home = readSrc('src/app/ru/page.tsx');
+    const home = readSrc('src/components/ru/MariaNinePages.tsx');
     const cta = readSrc('src/components/ru/ConnectCta.tsx');
 
     expect(cta).toContain("RU_CONNECT_HREF = '/ru/connect'");
     expect(cta).toContain("RU_SPECIAL_OFFER_HREF = '#special-offer'");
     expect(home).toContain('RU_CONNECT_HREF');
-    expect(home).toContain('RU_SPECIAL_OFFER_HREF');
-    expect(home.match(/<ConnectCta\b/g) ?? []).toHaveLength(4);
-    expect(home).toContain('id="how-it-works"');
+    expect(home).toContain('href={RU_CONNECT_HREF}');
+    expect(home).toContain('href="/ru/early-access"');
+    expect(home).toContain('id="directions"');
     expect(home).toContain('id="special-offer"');
     expect(home).not.toContain('id="pricing"');
     expect(home).toContain('id="pilot-form"');
-    expect(home).toContain('RuCommercialTimeline');
-    expect(home).toContain('Без оплаты на старте');
+    expect(home).toContain('Условия пилота и тарифы');
+    expect(home).toContain('Подключение и настройка — 0 ₽');
     expect(home).not.toContain('COMMUNICATION_PILOT_PRICE_RUB');
-    expect(home).toContain('location-precheck');
-    expect(home).toContain('Анализ локации до вложения денег');
+    expect(home).toContain('location-reception');
+    expect(home).toContain('Индивидуальный анализ пока готовится');
   });
 
   it('routes RU acquisition and login CTAs to /ru/connect without moving Пилот or legal/location', () => {
@@ -58,9 +58,9 @@ describe('RU-02/RU-03 closed-beta spine + pilot boundary', () => {
     expect(how.match(/<BrandPrimaryCta href=\{RU_CONNECT_HREF\}>/g) ?? []).toHaveLength(2);
     expect(how).not.toContain("PILOT_HREF = '/ru/early-access'");
 
-    const home = readSrc('src/app/ru/page.tsx');
-    expect(home).toContain('`/ru${RU_SPECIAL_OFFER_HREF}`');
-    expect(home).toContain("primaryCta={{ href: RU_CONNECT_HREF, label: 'Подключиться' }}");
+    const home = readSrc('src/components/ru/MariaNinePages.tsx');
+    expect(home).toContain('href="/#residential"');
+    expect(home).toContain('href={RU_CONNECT_HREF}>Перейти к настройке объекта');
 
     expect(ruNavMainLinks).toContainEqual({ href: '/ru/early-access', label: 'Пилот' });
     expect(ruNavMainLinks.map((link) => link.href)).toEqual([
@@ -156,7 +156,7 @@ describe('RU-02/RU-03 closed-beta spine + pilot boundary', () => {
     expect(COMMUNICATION_PILOT_PAYMENT_DESCRIPTION).toContain('1 объект');
     expect(COMMUNICATION_PILOT_PAYMENT_DESCRIPTION).toContain('1 месяц');
 
-    const home = readSrc('src/app/ru/page.tsx');
+    const home = readSrc('src/components/ru/MariaNinePages.tsx');
     const early = readSrc('src/app/ru/early-access/page.tsx');
     expect(home).not.toContain('COMMUNICATION_PILOT_PRICE_RUB');
     expect(early).not.toContain('COMMUNICATION_PILOT_PRICE_RUB');

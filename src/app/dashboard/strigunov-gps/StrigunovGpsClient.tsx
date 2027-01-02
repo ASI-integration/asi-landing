@@ -1,5 +1,6 @@
 'use client';
 
+import { afterCommit } from '@/lib/ui/after-commit';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { acceptedPrefix, physicallyAccepted } from '@/lib/strigunov-gps/acceptance';
 
@@ -52,7 +53,7 @@ export default function StrigunovGpsClient() {
         setError('Источник недоступен. Последний снимок может быть устаревшим; новых подтверждений нет.');
     } finally { if (ticket === seq.current) setBusy(false); }
   }, []);
-  useEffect(() => {
+  useEffect(() => afterCommit(() => {
     void load();
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible') void load();
@@ -63,7 +64,7 @@ export default function StrigunovGpsClient() {
       window.clearInterval(timer);
       window.removeEventListener('focus', onFocus);
     };
-  }, [load]);
+  }), [load]);
   const stages: Stage[] = data?.stages ?? ids.map((id, i) =>
     ({id, title: fallbackTitles[i], status: 'UNKNOWN', proofCount: 0, acceptance: []}));
   const trusted = data?.serverEvidence?.verifiedStages ?? [];

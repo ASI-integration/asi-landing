@@ -1,13 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextResponse } from 'next/server';
 const mocks = vi.hoisted(() => ({
-  auth: vi.fn(), access: vi.fn(), lifecycle: vi.fn(),
+  readState: vi.fn(), auth: vi.fn(), access: vi.fn(), lifecycle: vi.fn(),
   flow: Object.fromEntries([
     'ensurePhysicalTasks', 'recomputePhysicalReadiness', 'updateCleaningTask', 'updateLinenTask',
     'updateSuppliesTask', 'createMaintenanceTicket', 'updateMaintenanceTicket',
     'createPhysicalCoordinationDraft', 'approveFinalPhysicalReadiness', 'getPhysicalReadiness',
   ].map(name => [name, vi.fn()])),
 }));
+vi.mock('@/lib/supabase', () => ({ supabase: { from: () => ({select: () => ({eq: () => ({
+  maybeSingle: mocks.readState,
+})})}) } }));
 vi.mock('@/lib/crm/api-auth', () => ({
   requireCrmOperatorSession: mocks.auth, requireOpsAdminSession: mocks.auth,
 }));
@@ -22,7 +25,6 @@ const actions = [
   ['update_cleaning', 'updateCleaningTask'], ['update_linen', 'updateLinenTask'],
   ['update_supplies', 'updateSuppliesTask'], ['create_maintenance', 'createMaintenanceTicket'],
   ['update_maintenance', 'updateMaintenanceTicket'], ['create_draft', 'createPhysicalCoordinationDraft'],
-  ['final_approval', 'approveFinalPhysicalReadiness'],
 ] as const;
 function request(action = 'ensure_tasks') {
   return new Request('http://localhost/api/dashboard/booking-ops/physical-readiness', {
@@ -33,6 +35,7 @@ function request(action = 'ensure_tasks') {
 describe('physical readiness protected canonical API', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    mocks.readState.mockResolvedValue({data:{state:{tasks:[{role:'inspector',key:'canonical-booking:inspector',status:'pending'}]}}});
     mocks.auth.mockResolvedValue({ session: { userId: 'operator', email: 'operator@asi.test' } });
     mocks.access.mockResolvedValue(canonical);
   });
@@ -55,6 +58,28 @@ describe('physical readiness protected canonical API', () => {
   it('binds the physical snapshot read to canonical scope', async () => {
     expect((await GET(new Request('http://localhost/?bookingId=request-booking'))).status).toBe(200);
     expect(mocks.flow.getPhysicalReadiness).toHaveBeenCalledWith(canonical.bookingId, scope);
+  });
+  const current='canonical-booking:reinspection:repair-2:inspector';
+  const approval=(taskKey?:string)=>POST(new Request('http://localhost/',{method:'POST',
+    body:JSON.stringify({action:'final_approval',bookingId:'request-booking',taskKey,accountId:'other'})}));
+  it.each([undefined,'',' '.repeat(2),'x'.repeat(301)])('R01 no unbound approval %s',async k=>{
+    expect((await approval(k)).status).toBe(409);
+    expect(mocks.flow.approveFinalPhysicalReadiness).not.toHaveBeenCalled();
+    expect(mocks.lifecycle).not.toHaveBeenCalled();
+  });
+  it('R01 uses only canonical scope and the clicked task without a second event',async()=>{
+    mocks.flow.approveFinalPhysicalReadiness.mockResolvedValue({finalReady:true});
+    expect((await approval(current)).status).toBe(200);
+    expect(mocks.flow.approveFinalPhysicalReadiness).toHaveBeenCalledWith(canonical.bookingId,'operator@asi.test',scope,current);
+    expect(mocks.lifecycle).not.toHaveBeenCalled();
+    expect(mocks.readState).not.toHaveBeenCalled();
+  });
+  it.each([['approval_conflict',409],['booking_scope_mismatch',403],['approval_unconfirmed',503]] as const)(
+    'R01 never retries %s',async(reason,status)=>{
+    mocks.flow.approveFinalPhysicalReadiness.mockRejectedValue(new Error(reason));
+    expect((await approval(current)).status).toBe(status);
+    expect(mocks.flow.approveFinalPhysicalReadiness).toHaveBeenCalledTimes(1);
+    expect(mocks.lifecycle).not.toHaveBeenCalled();
   });
   it.each([403, 409])('rejects cross-account/unbound mutations (%s)', async code => {
     mocks.access.mockResolvedValue({ ok: false, response: NextResponse.json({ ok: false }, { status: code }) });

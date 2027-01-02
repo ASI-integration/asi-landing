@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import type { FormEvent, ReactNode } from 'react';
 import type { PilotConsoleStatus } from '@/lib/pilot/status';
 import {
@@ -482,9 +483,9 @@ export function PilotConsoleShell(props: {
             <p className="text-xs font-medium uppercase tracking-wide text-slate-500">ASI Pilot</p>
             <h1 className="text-lg font-semibold tracking-tight text-slate-900">Pilot Console</h1>
           </div>
-          <a href="/" className="text-sm font-medium text-slate-600 hover:text-slate-900">
+          <Link prefetch={false} href="/" className="text-sm font-medium text-slate-600 hover:text-slate-900">
             ASI
-          </a>
+          </Link>
         </div>
       </header>
       <main className="mx-auto max-w-5xl px-4 py-6 sm:px-6 sm:py-8">{props.children}</main>

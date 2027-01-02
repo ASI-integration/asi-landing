@@ -1,5 +1,6 @@
 'use client';
 
+import { afterCommit } from '@/lib/ui/after-commit';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import OpsPilotParticipantsSection from './OpsPilotParticipantsSection';
@@ -110,9 +111,9 @@ export default function OpsPageClient() {
     }
   }, [listFilter]);
 
-  useEffect(() => {
+  useEffect(() => afterCommit(() => {
     void loadTasks(listFilter);
-  }, [listFilter, loadTasks]);
+  }), [listFilter, loadTasks]);
 
   const changeFilter = useCallback((filter: OpsV1ListFilter) => {
     setListFilter(filter);

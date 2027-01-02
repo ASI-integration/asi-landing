@@ -1,5 +1,6 @@
 'use client';
 
+import { afterCommit } from '@/lib/ui/after-commit';
 import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import { CrmAccessGuard } from '@/components/CrmAccessGuard';
 import { ObjectSetupReadinessPanel } from '@/components/booking-ops/ObjectSetupReadinessPanel';
@@ -868,13 +869,13 @@ function BookingOpsPageInner() {
     }
   }, [selectedId]);
 
-  useEffect(() => {
+  useEffect(() => afterCommit(() => {
     void load();
-  }, [load]);
+  }), [load]);
 
-  useEffect(() => {
+  useEffect(() => afterCommit(() => {
     setPanelLoadIssues({});
-  }, [selectedId]);
+  }), [selectedId]);
 
   useEffect(() => {
     if (selectedId || records.length !== 1) return;
@@ -888,7 +889,7 @@ function BookingOpsPageInner() {
     if (requestedRecord) selectRecord(requestedRecord);
   }, [records, selectedId]);
 
-  useEffect(() => {
+  useEffect(() => afterCommit(() => {
     if (!selectedId) {
       setTelegramDrafts([]);
       return;
@@ -916,9 +917,9 @@ function BookingOpsPageInner() {
     return () => {
       cancelled = true;
     };
-  }, [selectedId]);
+  }), [selectedId]);
 
-  useEffect(() => {
+  useEffect(() => afterCommit(() => {
     if (!selectedId) { setGuestIntakeRelease(null); return; }
     let cancelled = false;
     setGuestIntakeReleaseLoading(true);
@@ -936,9 +937,9 @@ function BookingOpsPageInner() {
       })
       .finally(() => { if (!cancelled) setGuestIntakeReleaseLoading(false); });
     return () => { cancelled = true; };
-  }, [selectedId, setPanelLoadIssue]);
+  }), [selectedId, setPanelLoadIssue]);
 
-  useEffect(() => {
+  useEffect(() => afterCommit(() => {
     if (!selectedId) {
       setPhysicalReadiness(null);
       return;
@@ -959,9 +960,9 @@ function BookingOpsPageInner() {
       })
       .finally(() => { if (!cancelled) setPhysicalReadinessLoading(false); });
     return () => { cancelled = true; };
-  }, [selectedId, setPanelLoadIssue]);
+  }), [selectedId, setPanelLoadIssue]);
 
-  useEffect(() => {
+  useEffect(() => afterCommit(() => {
     if (!selectedId) {
       setTimelineEvents([]);
       return;
@@ -986,9 +987,9 @@ function BookingOpsPageInner() {
     return () => {
       cancelled = true;
     };
-  }, [selectedId]);
+  }), [selectedId]);
 
-  useEffect(() => {
+  useEffect(() => afterCommit(() => {
     if (!selectedId) {
       setOpsTasks([]);
       return;
@@ -1013,9 +1014,9 @@ function BookingOpsPageInner() {
     return () => {
       cancelled = true;
     };
-  }, [selectedId]);
+  }), [selectedId]);
 
-  useEffect(() => {
+  useEffect(() => afterCommit(() => {
     if (!selectedId) {
       setCommunications([]);
       return;
@@ -1042,9 +1043,9 @@ function BookingOpsPageInner() {
     return () => {
       cancelled = true;
     };
-  }, [selectedId]);
+  }), [selectedId]);
 
-  useEffect(() => {
+  useEffect(() => afterCommit(() => {
     if (!selectedId) {
       setLifecycle(null);
       return;
@@ -1073,9 +1074,9 @@ function BookingOpsPageInner() {
     return () => {
       cancelled = true;
     };
-  }, [selectedId, setPanelLoadIssue]);
+  }), [selectedId, setPanelLoadIssue]);
 
-  useEffect(() => {
+  useEffect(() => afterCommit(() => {
     if (!selectedId) {
       setLegalPayment(null);
       setGuestLegal(null);
@@ -1117,9 +1118,9 @@ function BookingOpsPageInner() {
     return () => {
       cancelled = true;
     };
-  }, [selectedId, setPanelLoadIssue]);
+  }), [selectedId, setPanelLoadIssue]);
 
-  useEffect(() => {
+  useEffect(() => afterCommit(() => {
     if (!selectedId) {
       setPreCheckin(null);
       return;
@@ -1148,9 +1149,9 @@ function BookingOpsPageInner() {
     return () => {
       cancelled = true;
     };
-  }, [selectedId, setPanelLoadIssue]);
+  }), [selectedId, setPanelLoadIssue]);
 
-  useEffect(() => {
+  useEffect(() => afterCommit(() => {
     if (!selectedId) {
       setCheckinExecution(null);
       return;
@@ -1179,9 +1180,9 @@ function BookingOpsPageInner() {
     return () => {
       cancelled = true;
     };
-  }, [selectedId, setPanelLoadIssue]);
+  }), [selectedId, setPanelLoadIssue]);
 
-  useEffect(() => {
+  useEffect(() => afterCommit(() => {
     if (!selectedId) {
       setInstayCheckout(null);
       return;
@@ -1208,7 +1209,7 @@ function BookingOpsPageInner() {
     return () => {
       cancelled = true;
     };
-  }, [selectedId]);
+  }), [selectedId]);
 
   function selectRecord(record: BookingOpsRecord) {
     setSelectedId(record.id);
@@ -3256,7 +3257,7 @@ const PHYSICAL_STATUS_LABELS_RU: Record<string, string> = {
 function PhysicalReadinessCard({
   readiness, loading, isOpsAdmin, activeAction, onAction,
 }: {
-  readiness: PhysicalReadiness | null;
+  readiness: (PhysicalReadiness & { currentInspectionKey?: string | null }) | null;
   loading: boolean;
   isOpsAdmin: boolean;
   activeAction: string | null;
@@ -3333,7 +3334,7 @@ function PhysicalReadinessCard({
           <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-3">
             <p className="font-medium text-slate-900">Блокеры готовности</p>
             {readiness.blockers.length ? <ul className="mt-2 list-disc space-y-1 pl-5 text-xs text-red-900">{readiness.blockers.map((item) => <li key={item.key}>{item.reason}</li>)}</ul> : <p className="mt-1 text-xs text-emerald-700">Все физические условия подтверждены.</p>}
-            {isOpsAdmin ? <div className="mt-3 flex flex-wrap gap-2"><button type="button" disabled={busy} onClick={() => draft('operator')} className="rounded border border-sky-300 bg-sky-50 px-2 py-1 text-xs text-sky-800 disabled:opacity-50">Черновик оператору</button><button type="button" disabled={busy || readiness.operationalBlockers.length > 0 || readiness.finalReady} onClick={() => onAction('final_approval')} className="rounded bg-emerald-700 px-2.5 py-1.5 text-xs font-medium text-white disabled:opacity-40">Подтвердить финальную готовность</button></div> : null}
+            {isOpsAdmin ? <div className="mt-3 flex flex-wrap gap-2"><button type="button" disabled={busy} onClick={() => draft('operator')} className="rounded border border-sky-300 bg-sky-50 px-2 py-1 text-xs text-sky-800 disabled:opacity-50">Черновик оператору</button><button type="button" disabled={busy || readiness.operationalBlockers.length > 0 || readiness.finalReady || !readiness.currentInspectionKey} onClick={() => onAction('final_approval', {taskKey: readiness.currentInspectionKey})} className="rounded bg-emerald-700 px-2.5 py-1.5 text-xs font-medium text-white disabled:opacity-40">Подтвердить финальную готовность</button></div> : null}
             <p className="mt-2 text-xs text-slate-500">Черновиков: {readiness.drafts.length}. Они не меняют статус выполнения.</p>
           </div>
         </>
@@ -3758,11 +3759,11 @@ function AutoSendOperationsCard({
     if (response.ok && payload.ok) setStatus(payload);
   }, [isOpsAdmin]);
 
-  useEffect(() => { void loadStatus(); }, [loadStatus]);
-  useEffect(() => {
+  useEffect(() => afterCommit(() => { void loadStatus(); }), [loadStatus]);
+  useEffect(() => afterCommit(() => {
     if (scopeType === 'booking') setScopeRef(record.bookingId ?? record.id);
     if (scopeType === 'property') setScopeRef(record.propertyId ?? '');
-  }, [record.bookingId, record.id, record.propertyId, scopeType]);
+  }), [record.bookingId, record.id, record.propertyId, scopeType]);
 
   async function mutate(path: string, body: Record<string, unknown>) {
     setBusy(true);

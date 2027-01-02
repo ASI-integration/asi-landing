@@ -12,7 +12,7 @@ describe('RU homepage metadata source', () => {
     request.host = 'asi-global.ru';
     expect(metadata).toBe(RU_HOME_METADATA);
     expect(await generateMetadata()).toMatchObject(RU_HOME_METADATA);
-    expect(metadata.title).toBe('ASI сама ведёт рутину ваших объектов');
+    expect(metadata.title).toBe('ASI Global — управление недвижимостью с Марией');
     for (const term of ['Подключение и настройка', '0 ₽', '14 дней полноценной работы бесплатно', 'только по вашему решению']) expect(metadata.description).toContain(term);
     expect(metadata.description).not.toMatch(/1(?:[\s\u00a0])?000 ₽|12 месяцев|Стригунова/);
   });
@@ -25,9 +25,9 @@ describe('RU homepage metadata source', () => {
     vi.stubEnv('HOST_VARIANT', '');
     request.host = 'guestautopilot.com';
     const result = await generateMetadata();
-    expect(result.title).toBe('ASI Global — Operations on autopilot. Humans on exceptions.');
-    expect(result.description).toContain('ASI coordinates routine operational workflows across physical businesses');
-    expect(result.description).toContain('people handle exceptions and unsupported external steps');
+    expect(result.title).toBe('ASI Global — ASI Cabins. One idea. Many formats. Worldwide.');
+    expect(result.description).toContain('ASI Cabins is a worldwide modular private-room concept for suitable existing buildings');
+    expect(result.description).toContain('with five accommodation formats and one ASI operating platform');
     expect(result.alternates).not.toHaveProperty('languages');
   });
 });

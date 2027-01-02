@@ -1,5 +1,6 @@
 'use client';
 
+import { useLayoutEffect } from 'react';
 import { useEffect, useRef } from 'react';
 import {
   createDevelopmentPollScheduler,
@@ -23,7 +24,7 @@ export function useDevelopmentTaskPolling(options: {
 }) {
   const { taskId, status, enabled, intervalMs = 3000, onPoll } = options;
   const onPollRef = useRef(onPoll);
-  onPollRef.current = onPoll;
+  useLayoutEffect(() => { onPollRef.current = onPoll; }, [onPoll]);
 
   useEffect(() => {
     if (!enabled || !taskId) return;

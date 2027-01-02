@@ -3,13 +3,17 @@ import { useEffect, useState } from 'react';
 
 type Task = { id: string; assigned_role: string; assigned_person_id: string | null; status: string };
 
+function expiresAfterAssignment() {
+  return new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString();
+}
+
 export function WorkerAssignmentPanel({ bookingId, isOpsAdmin }: { bookingId: string; isOpsAdmin: boolean }) {
   const [tasks, setTasks] = useState<Task[]>([]); const [link, setLink] = useState(''); const [linkId, setLinkId] = useState(''); const [message, setMessage] = useState('');
   useEffect(() => { if (!isOpsAdmin) return; void fetch(`/api/dashboard/booking-ops/${bookingId}/worker-links`, { cache: 'no-store' }).then((r) => r.json()).then((data) => setTasks(data.tasks ?? [])); }, [bookingId, isOpsAdmin]);
   if (!isOpsAdmin) return null;
   const issue = async (task: Task) => {
     const personId = window.prompt('Имя или код исполнителя', task.assigned_person_id ?? '') ?? '';
-    const expiresAt = new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString();
+    const expiresAt = expiresAfterAssignment();
     const response = await fetch(`/api/dashboard/booking-ops/${bookingId}/worker-links`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ taskId: task.id, role: task.assigned_role, personId, expiresAt }) });
     const data = await response.json(); if (!response.ok) { setMessage(data.message); return; }
     const absolute = `${window.location.origin}${data.link}`; setLink(absolute); setLinkId(data.linkId); await navigator.clipboard.writeText(absolute); setMessage('Ссылка создана и скопирована.');

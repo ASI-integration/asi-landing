@@ -1,5 +1,6 @@
 'use client';
 
+import { afterCommit } from '@/lib/ui/after-commit';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { RuPilotReportSummary } from '@/app/dashboard/RuPilotReportSummary';
@@ -39,7 +40,7 @@ export function RentalConnectionFlow({slot}:{slot?:string}={}) {
     } catch (e) { setError(e instanceof Error ? e.message : 'Не удалось загрузить данные.'); }
     finally { setLoading(false); }
   }, [router,apiPath,slot]);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => afterCommit(() => { void load(); }), [load]);
   useEffect(() => { if (!loading) headingRef.current?.focus(); }, [step, loading]);
 
   const patch = (values: Partial<RentalConnectionDraft>) => setDraft((current) => ({ ...current, ...values }));

@@ -75,7 +75,7 @@ describe('PATCH /api/operator/escalation-reviews/[reviewId] acknowledge → lock
       headers: { 'content-type': 'application/json' },
     });
 
-    const res = await PATCH(req, { params: { reviewId } });
+    const res = await PATCH(req, { params: Promise.resolve({ reviewId }) });
     const body = await res.json();
 
     expect(res.status).toBe(200);
@@ -108,9 +108,9 @@ describe('PATCH /api/operator/escalation-reviews/[reviewId] acknowledge → lock
         headers: { 'content-type': 'application/json' },
       });
 
-    const first = await PATCH(makeReq(), { params: { reviewId } });
+    const first = await PATCH(makeReq(), { params: Promise.resolve({ reviewId }) });
     const firstBody = await first.json();
-    const second = await PATCH(makeReq(), { params: { reviewId } });
+    const second = await PATCH(makeReq(), { params: Promise.resolve({ reviewId }) });
     const secondBody = await second.json();
 
     expect(first.status).toBe(200);
@@ -145,9 +145,9 @@ describe('PATCH /api/operator/escalation-reviews/[reviewId] acknowledge → lock
       body: JSON.stringify({ action: 'send_reply', replyText: 'Мастер придёт после 18:00.' }),
       headers: { 'content-type': 'application/json' },
     });
-    const first = await PATCH(request(), { params: { reviewId } });
+    const first = await PATCH(request(), { params: Promise.resolve({ reviewId }) });
     const firstBody = await first.json();
-    const second = await PATCH(request(), { params: { reviewId } });
+    const second = await PATCH(request(), { params: Promise.resolve({ reviewId }) });
     const secondBody = await second.json();
 
     expect(firstBody).toMatchObject({
@@ -199,7 +199,7 @@ describe('operator review tenant and store safety', () => {
       headers: { 'content-type': 'application/json' },
     });
 
-    const res = await PATCH(req, { params: { reviewId } });
+    const res = await PATCH(req, { params: Promise.resolve({ reviewId }) });
     expect(res.status).toBe(404);
     expect(mocks.sendMessage).not.toHaveBeenCalled();
   });
@@ -213,7 +213,7 @@ describe('operator review tenant and store safety', () => {
     });
     const { GET } = await import('../route');
     const res = await GET(new NextRequest('http://localhost/api/operator/escalation-reviews/' + reviewId), {
-      params: { reviewId },
+      params: Promise.resolve({ reviewId }),
     });
     expect(res.status).toBe(404);
   });
@@ -231,7 +231,7 @@ describe('operator review tenant and store safety', () => {
 
     const { GET } = await import('../route');
     const res = await GET(new NextRequest('http://localhost/api/operator/escalation-reviews/' + reviewId), {
-      params: { reviewId },
+      params: Promise.resolve({ reviewId }),
     });
     expect(res.status).toBe(503);
   });

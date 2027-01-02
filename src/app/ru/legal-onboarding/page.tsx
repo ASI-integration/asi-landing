@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import RentalTopic from '@/components/ru/RentalTopic';
 import { redirect } from 'next/navigation';
 import { BrandLogoMark, BrandPageShell } from '@/components/brand';
 import { RuLegalOnboardingClient } from '@/components/ru/RuLegalOnboardingClient';
@@ -36,7 +37,7 @@ export default async function RuLegalOnboardingPage() {
         <span className="text-sm text-asi-navy/60">Юридическое подключение</span>
       </header>
       <main className="mx-auto w-full max-w-6xl flex-1 px-5 py-10 sm:px-8 sm:py-14">
-        <RuLegalOnboardingClient
+        <RentalTopic /><RuLegalOnboardingClient
           initialState={state}
           offer={RU_OFFER_DOCUMENT}
           consent={RU_PD_CONSENT_DOCUMENT}

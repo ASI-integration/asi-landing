@@ -1,4 +1,5 @@
 'use client';
+import { afterCommit } from '@/lib/ui/after-commit';
 import { useEffect, useState } from 'react';
 import { onboardingSteps, type OnboardingData, type OnboardingStep } from '@/lib/ops-v17/types';
 
@@ -8,7 +9,7 @@ type Workspace = { onboarding: { data: OnboardingData; current_step: OnboardingS
 export default function OpsV17Workspace() {
   const [workspace, setWorkspace] = useState<Workspace | null>(null); const [step, setStep] = useState<OnboardingStep>('business'); const [draft, setDraft] = useState<OnboardingData>({}); const [busy, setBusy] = useState(false); const [message, setMessage] = useState('');
   const load = async () => { const res = await fetch('/api/dashboard/ops-v17', { cache: 'no-store' }); const body = await res.json(); if (body.workspace) { setWorkspace(body.workspace); setDraft(body.workspace.onboarding.data); setStep(body.workspace.onboarding.current_step); } };
-  useEffect(() => { void load(); }, []);
+  useEffect(() => afterCommit(() => { void load(); }), []);
   const patch = (value: Partial<OnboardingData>) => setDraft((current) => ({ ...current, ...value }));
   const save = async () => { setBusy(true); setMessage(''); const res = await fetch('/api/dashboard/ops-v17', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ step, data: draft }) }); setBusy(false); setMessage(res.ok ? 'Сохранено. Можно продолжить позже.' : 'Не удалось сохранить.'); if (res.ok) await load(); };
   const activate = async () => { setBusy(true); const res = await fetch('/api/dashboard/ops-v17/action', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'activate' }) }); setBusy(false); setMessage(res.ok ? 'Рабочая готовность подтверждена.' : 'Запуск пока недоступен. Проверьте блокеры.'); await load(); };

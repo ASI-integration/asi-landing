@@ -1,5 +1,6 @@
 'use client';
 
+import { afterCommit } from '@/lib/ui/after-commit';
 import {
   type FormEvent,
   useCallback,
@@ -244,10 +245,10 @@ export default function PilotConsoleClient() {
     };
   }, [checkSession, loadTasks, loadReadiness]);
 
-  useEffect(() => {
+  useEffect(() => afterCommit(() => {
     if (access !== 'ready' || !selectedTaskId) return;
     void loadTaskDetail(selectedTaskId);
-  }, [access, selectedTaskId, loadTaskDetail]);
+  }), [access, selectedTaskId, loadTaskDetail]);
 
   const selectedConsoleStatus: PilotConsoleStatus | null =
     selectedTask?.consoleStatus

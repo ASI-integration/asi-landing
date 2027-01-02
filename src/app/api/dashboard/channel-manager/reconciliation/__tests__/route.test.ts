@@ -1,4 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+// Vitest runs in Node, while this API route is server-only in Next.js.
+vi.mock('server-only', () => ({}));
 import { APPLY_CHANNEL_MANAGER_RECONCILIATION_SAFE_REPAIRS } from '@/lib/booking-ops/channel-manager-reconciliation';
 
 const {

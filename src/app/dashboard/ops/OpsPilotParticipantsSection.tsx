@@ -1,5 +1,6 @@
 'use client';
 
+import { afterCommit } from '@/lib/ui/after-commit';
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { readResponseJson } from '@/lib/safeResponseJson';
@@ -49,9 +50,9 @@ function ParticipantCard({
   const [note, setNote] = useState(participant.operatorNote);
   const isActing = acting === participant.contactId;
 
-  useEffect(() => {
+  useEffect(() => afterCommit(() => {
     setNote(participant.operatorNote);
-  }, [participant.operatorNote]);
+  }), [participant.operatorNote]);
 
   return (
     <article className="rounded-lg border border-slate-200 bg-white p-4">
@@ -178,9 +179,9 @@ export default function OpsPilotParticipantsSection() {
     }
   }, []);
 
-  useEffect(() => {
+  useEffect(() => afterCommit(() => {
     void loadParticipants();
-  }, [loadParticipants]);
+  }), [loadParticipants]);
 
   const runAction = useCallback(
     async (contactId: string, action: OpsPilotOperatorAction, note?: string) => {

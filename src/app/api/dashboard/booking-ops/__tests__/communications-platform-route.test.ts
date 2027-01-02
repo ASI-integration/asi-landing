@@ -122,7 +122,7 @@ describe('Booking Ops communications PlatformDecision GET', () => {
   it('returns account-scoped advisory decisions only for guest intents', async () => {
     const route = await import('../[id]/communications/route');
     const response = await route.GET(new Request('https://asi.test'), {
-      params: { id: 'ops-route' },
+      params: Promise.resolve({ id: 'ops-route' }),
     });
     const payload = await response.json();
 
@@ -165,7 +165,7 @@ describe('Booking Ops communications PlatformDecision GET', () => {
     mocks.scope.mockRejectedValueOnce(new Error('booking_scope_mismatch'));
     const route = await import('../[id]/communications/route');
     const response = await route.GET(new Request('https://asi.test'), {
-      params: { id: 'ops-route' },
+      params: Promise.resolve({ id: 'ops-route' }),
     });
     const payload = await response.json();
 
@@ -204,7 +204,7 @@ describe('Booking Ops communications PlatformDecision GET', () => {
 
       const route = await import('../[id]/communications/route');
       const response = await route.GET(new Request('https://asi.test'), {
-        params: { id: 'ops-route' },
+        params: Promise.resolve({ id: 'ops-route' }),
       });
       const payload = await response.json();
 
@@ -269,7 +269,7 @@ describe('Booking Ops communications PlatformDecision GET', () => {
 
     const route = await import('../[id]/communications/route');
     const payload = await (await route.GET(new Request('https://asi.test'), {
-      params: { id: 'ops-route' },
+      params: Promise.resolve({ id: 'ops-route' }),
     })).json();
 
     expect(payload.platformDecisions[0].decision).toMatchObject({

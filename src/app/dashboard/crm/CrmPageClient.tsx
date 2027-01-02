@@ -1,5 +1,6 @@
 'use client';
 
+import { afterCommit } from '@/lib/ui/after-commit';
 import Link from 'next/link';
 import { PilotAutorunPanel } from '@/components/booking-ops/PilotAutorunPanel';
 import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
@@ -167,14 +168,14 @@ export default function CrmPageClient() {
     }
   }, [params]);
 
-  useEffect(() => {
+  useEffect(() => afterCommit(() => {
     void loadContacts();
     void loadPilotSummary();
-  }, [loadContacts, loadPilotSummary]);
+  }), [loadContacts, loadPilotSummary]);
 
-  useEffect(() => {
+  useEffect(() => afterCommit(() => {
     void loadSuggestionContacts();
-  }, [loadSuggestionContacts]);
+  }), [loadSuggestionContacts]);
 
   const nameSuggestions = useMemo(
     () => getCrmSuggestions(suggestionContacts, 'name', draft.name),

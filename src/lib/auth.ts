@@ -42,11 +42,20 @@ export function isSessionSecretConfigured(
   return getSessionSecret(env).length >= 32;
 }
 
+export function getSessionCookieName(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): string {
+  const explicit = (env.ASI_SESSION_COOKIE_NAME || '').trim();
+  if (explicit) return explicit;
+  if (env.NEXT_PUBLIC_ASI_QA_RU === '1') return '__Host-asi_cab01';
+  return 'asi_session';
+}
+
 export async function getSession() {
   const cookieStore = await cookies();
   return getIronSession<SessionData>(cookieStore, {
     password: getSessionSecret(),
-    cookieName: 'asi_session',
+    cookieName: getSessionCookieName(),
     cookieOptions: getSessionCookieOptions(),
   });
 }

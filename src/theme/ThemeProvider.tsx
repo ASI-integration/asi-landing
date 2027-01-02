@@ -1,5 +1,6 @@
 'use client';
 
+import { afterCommit } from '@/lib/ui/after-commit';
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { DEFAULT_THEME, isThemeId, THEME_STORAGE_KEY, type ThemeId } from './theme';
 
@@ -23,7 +24,7 @@ export function ThemeProvider({
 }) {
   const [theme, setThemeState] = useState<ThemeId>(defaultTheme);
 
-  useEffect(() => {
+  useEffect(() => afterCommit(() => {
     try {
       const stored = window.localStorage.getItem(storageKey);
       if (stored === 'soft-blue') {
@@ -35,7 +36,7 @@ export function ThemeProvider({
     } catch {
       // ignore storage errors (private mode / denied)
     }
-  }, [storageKey]);
+  }), [storageKey]);
 
   const setTheme = (t: ThemeId) => {
     setThemeState(t);

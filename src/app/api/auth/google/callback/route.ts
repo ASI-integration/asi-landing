@@ -5,16 +5,17 @@ import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
 import { supabase } from '@/lib/supabase';
 import { getSession } from '@/lib/auth';
-import { getGoogleOAuthRedirectUri, safeAuthRedirectPath } from '@/lib/auth/app-url';
+import { getGoogleOAuthRedirectUri, getTrustedAppOrigin, safeAuthRedirectPath } from '@/lib/auth/app-url';
 import { ensureAccountForUser } from '@/lib/accounts';
 
 export const runtime = 'nodejs';
 
-function getRequestOrigin(req: Request): string {
-  const u = new URL(req.url);
-  const proto = req.headers.get('x-forwarded-proto') || u.protocol.replace(':', '');
-  const host = req.headers.get('x-forwarded-host') || req.headers.get('host') || u.host;
-  return `${proto}://${host}`;
+function connectUrl() {
+  const origin = getTrustedAppOrigin();
+  const ru = process.env.HOST_VARIANT === 'ru' || new URL(origin).hostname.endsWith('.ru');
+  const url = new URL(ru ? '/ru/connect' : '/connect', origin);
+  url.searchParams.set('mode','login');
+  return url;
 }
 
 async function exchangeCodeForTokens(opts: {
@@ -59,10 +60,10 @@ export async function GET(req: Request) {
   const debug = url.searchParams.get('debug') === '1';
   const googleRedirectUri = getGoogleOAuthRedirectUri();
 
-  const origin = getRequestOrigin(req);
+  const origin = getTrustedAppOrigin();
   let redirectPath = '/dashboard';
   const fail = (reason: string) => {
-    const u = new URL('/connect', origin);
+    const u = connectUrl();
     u.searchParams.set('google_error', reason);
     u.searchParams.set('redirect', redirectPath);
     if (debug) u.searchParams.set('debugGoogle', '1');
@@ -77,12 +78,11 @@ export async function GET(req: Request) {
     xfProto: req.headers.get('x-forwarded-proto'),
     xfHost: req.headers.get('x-forwarded-host'),
     host: req.headers.get('host'),
-    referer: req.headers.get('referer'),
     userAgent: req.headers.get('user-agent'),
     hasCookieHeader: Boolean(req.headers.get('cookie')),
   });
 
-  if (!code || !state) return fail('missing_params');
+  if (!state) return fail('missing_params');
 
   const clientId = (process.env.GOOGLE_CLIENT_ID || process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || '').trim();
   const clientSecret = (process.env.GOOGLE_CLIENT_SECRET || '').trim();
@@ -103,6 +103,8 @@ export async function GET(req: Request) {
   await session.save();
 
   if (!expectedState || expectedState !== state) return fail('bad_state');
+  if (url.searchParams.has('error')) return fail('cancelled');
+  if (!code) return fail('missing_params');
 
   try {
     const tokenResp = await exchangeCodeForTokens({
@@ -122,6 +124,7 @@ export async function GET(req: Request) {
 
     const email = payload?.email?.toLowerCase();
     if (!email) return fail('email_missing');
+    if (payload?.email_verified !== true) return fail('email_unverified');
 
     const { data: existing, error: lookupErr } = await supabase
       .from('users')
@@ -144,35 +147,20 @@ export async function GET(req: Request) {
       // Registration never starts the pilot clock.
     }
 
-    session.userId = userId!;
-    session.email = email;
-    await session.save();
-
-    console.info('[GoogleOAuth][callback] session created', {
-      userId,
-      email,
-      hasCookieHeaderAfterSave: Boolean(req.headers.get('cookie')),
-    });
-
     await ensureAccountForUser(
       { userId: userId!, email, selectedPlan: plan, ...(await getIsRuHost() ? { ruCommercial: true } : { deferTrial: true }) }
     );
 
+    session.userId = userId!;
+    session.email = email;
+    await session.save();
+
     console.info('[GoogleOAuth][callback] redirecting to dashboard', {
-      userId,
       hasCookieHeader: Boolean(req.headers.get('cookie')),
       redirectPath,
     });
     return NextResponse.redirect(new URL(redirectPath, origin));
-  } catch (err) {
-    console.error('[GoogleOAuth][callback]', err);
-    if (debug) {
-      const u = new URL('/connect', origin);
-      u.searchParams.set('google_error', 'callback_failed');
-      u.searchParams.set('debugGoogle', '1');
-      u.searchParams.set('details', err instanceof Error ? err.message : String(err ?? 'unknown_error'));
-      return NextResponse.redirect(u);
-    }
+  } catch {
     return fail('callback_failed');
   }
 }

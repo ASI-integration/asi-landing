@@ -34,15 +34,15 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Invalid email or password' }, { status: 401 });
     }
 
-    const session = await getSession();
-    session.userId = user.id;
-    session.email = user.email;
-    await session.save();
-
     // Login never starts or resets a pilot; readiness owns that transition.
     await ensureAccountForUser(
       { userId: user.id, email: user.email, selectedPlan: plan, ...(await getIsRuHost() ? { ruCommercial: true } : { deferTrial: true }) }
     );
+
+    const session = await getSession();
+    session.userId = user.id;
+    session.email = user.email;
+    await session.save();
 
     return NextResponse.json({ ok: true, userId: user.id });
   } catch (err) {

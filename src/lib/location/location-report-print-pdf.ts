@@ -139,6 +139,9 @@ export async function checkLocationReportPdfChromium(): Promise<LocationReportPd
       headless: true,
       executablePath,
       args: [...CHROMIUM_LAUNCH_ARGS],
+      ...(process.env.ASI_DEPLOY_ENV === 'staging' ? {
+        env: { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' },
+      } : {}),
     });
     await browser.close();
     return { ok: true, executablePath };
@@ -157,6 +160,9 @@ export async function renderLocationReportPdfFromPrintUrl(printUrl: string): Pro
       headless: true,
       executablePath,
       args: [...CHROMIUM_LAUNCH_ARGS],
+      ...(process.env.ASI_DEPLOY_ENV === 'staging' ? {
+        env: { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' },
+      } : {}),
     });
   } catch (err) {
     const detail = err instanceof Error ? err.message : String(err);
@@ -168,8 +174,24 @@ export async function renderLocationReportPdfFromPrintUrl(printUrl: string): Pro
 
   try {
     const page = await browser.newPage();
+    if (process.env.ASI_DEPLOY_ENV === 'staging') {
+      // Only the requested local print page and its own static assets.
+      const target = new URL(printUrl);
+      if (target.origin !== 'http://127.0.0.1:' + process.env.PORT ||
+          !/^\/ru\/location-report\/[a-zA-Z0-9_-]+\/print\/?$/.test(target.pathname)) {
+        throw new LocationReportPdfError('print_page_failed', 'Unexpected QA print origin or route');
+      }
+      await page.route('**/*', route => {
+        const u = new URL(route.request().url());
+        const allowed = u.origin === target.origin && route.request().method() === 'GET' &&
+          (u.href === target.href || u.pathname.startsWith('/_next/static/') ||
+           u.pathname.startsWith('/brand/') || u.pathname.startsWith('/fonts/'));
+        return allowed ? route.continue() : route.abort();
+      });
+    }
     try {
-      await page.goto(printUrl, { waitUntil: 'load', timeout: 90_000 });
+      const response = await page.goto(printUrl, { waitUntil: 'load', timeout: 90_000 });
+      if (!response?.ok()) throw new Error('Print page unavailable');
       await page.waitForSelector('.premium-location-report-pdf, .premium-location-report-pdf-root', {
         timeout: 30_000,
         state: 'attached',

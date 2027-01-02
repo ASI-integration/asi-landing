@@ -1,16 +1,17 @@
 'use client';
+import { afterCommit } from '@/lib/ui/after-commit';
 import {useEffect,useState} from 'react';
 import {SUTOCHNO_FEED_URL,type LocalOfferSummary,type MarketRadius,type OfferCategory} from '@/lib/location/market-offers';
 const money=(n:number)=>n.toLocaleString('ru-RU',{maximumFractionDigits:0})+' ₽';
 export function LocationMarketOffers({lat,lon,radius,onSummary}:{lat:number;lon:number;radius:MarketRadius;onSummary?:(data:LocalOfferSummary|null)=>void}){
  const [category,setCategory]=useState<OfferCategory>('flat'),[rooms,setRooms]=useState('1');
  const [data,setData]=useState<LocalOfferSummary|null>(null),[status,setStatus]=useState<'loading'|'unavailable'|'ready'>('loading');
- useEffect(()=>{
+ useEffect(() => afterCommit(()=>{
    setData(null);onSummary?.(null);setStatus('loading');const c=new AbortController();
    const p=new URLSearchParams({lat:String(lat),lon:String(lon),radius:String(radius),category,rooms});
    fetch('/api/location-market-offers?'+p,{signal:c.signal}).then(async res=>{if(!res.ok)throw Error();return await res.json();}).then(r=>{if(c.signal.aborted)return;if(r.status==='available'||r.status==='limited_sample'){setData(r);onSummary?.(r);setStatus('ready');}else setStatus('unavailable');}).catch(()=>{if(!c.signal.aborted)setStatus('unavailable');});
    return ()=>c.abort();
- },[lat,lon,radius,category,rooms,onSummary]);
+ }),[lat,lon,radius,category,rooms,onSummary]);
  return <section aria-label="Рынок аренды вокруг объекта" className="space-y-3 border-t border-slate-800 pt-4">
   <h3 className="text-lg font-semibold text-slate-100">Рыночные цены и конкуренция</h3>
   <div className="flex flex-wrap gap-2 text-sm text-slate-300">

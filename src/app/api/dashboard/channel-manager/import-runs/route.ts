@@ -18,6 +18,10 @@ import {
   toSafeIncrementalRunSummary,
   type ManualChannelIncrementalDelta,
 } from '@/lib/booking-ops/channel-manager-live-core';
+import {
+  pullAvitoReadOnlyToLiveCore,
+  pullSutochnoIcalReadOnlyToLiveCore,
+} from '@/lib/booking-ops/provider-integration-kit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -56,6 +60,31 @@ export async function POST(req: Request): Promise<NextResponse> {
       const result=await runReviewedRentalImport({propertyId:String(body.propertyId??''),source:body.source,
         providerAccountRef:body.providerAccountRef,externalObjectId:body.externalObjectId,snapshot:body.snapshot});
       return NextResponse.json({ok:result.status!=='failed',...result},{status:result.status==='failed'?409:200});
+    }
+    if (action === 'run_avito_readonly_pull') {
+      if (Object.keys(body).some(k => !['action', 'connectionId', 'dateStart', 'dateEnd'].includes(k))) {
+        return NextResponse.json({ ok: false, code: 'provider_client_binding_forbidden' }, { status: 400 });
+      }
+      if (process.env.ASI_AVITO_READ_ONLY_PILOT_ENABLED !== 'true') {
+        return NextResponse.json({ ok: false, code: 'avito_read_admission_closed', message: 'Read-only пилот Авито закрыт до отдельного GO.' }, { status: 403 });
+      }
+      const result = await pullAvitoReadOnlyToLiveCore({
+        connectionId: String(body.connectionId ?? ''),
+        dateStart: String(body.dateStart ?? ''),
+        dateEnd: String(body.dateEnd ?? ''),
+      });
+      return NextResponse.json({ ok: result.syncResult.status !== 'failed', ...result }, { status: result.syncResult.status === 'failed' ? 400 : 200 });
+    }
+    if (action === 'run_sutochno_ical_readonly_pull') {
+      if (Object.keys(body).some(k => !['action', 'connectionId'].includes(k))) {
+        return NextResponse.json({ ok: false, code: 'provider_client_binding_forbidden' }, { status: 400 });
+      }
+      if (process.env.ASI_SUTOCHNO_ICAL_READ_ONLY_ENABLED !== 'true') {
+        return NextResponse.json({ ok: false, code: 'sutochno_ical_read_admission_closed', message: 'Read-only импорт Суточно iCal закрыт до отдельного GO.' }, { status: 403 });
+      }
+      const connectionId = String(body.connectionId ?? '');
+      const result = await pullSutochnoIcalReadOnlyToLiveCore({ connectionId });
+      return NextResponse.json({ ok: result.syncResult.status !== 'failed', ...result }, { status: result.syncResult.status === 'failed' ? 400 : 200 });
     }
     if (action === 'upload_manual_snapshot') {
       const result = await registerManualChannelSnapshot(String(body.connectionId ?? ''), body.snapshot as ManualChannelSnapshot, body.metadata as Record<string, unknown> | undefined);

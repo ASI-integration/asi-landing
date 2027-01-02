@@ -1,5 +1,6 @@
 'use client';
 
+import { afterCommit } from '@/lib/ui/after-commit';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import type { EngineLiveStatus, EnginePrStatus } from '@/lib/engine-progress/live-contract';
@@ -68,13 +69,13 @@ export default function EngineLiveClient() {
     }
   },[]);
   useEffect(()=>{
-    void refresh();
+    const cancelFirstRead = afterCommit(() => { void refresh(); });
     const timer=window.setInterval(()=>{
       if(document.visibilityState==='visible')void refresh();
     },15000);
     const onFocus=()=>void refresh();
     window.addEventListener('focus',onFocus);
-    return()=>{window.clearInterval(timer);window.removeEventListener('focus',onFocus);++generation.current;};
+    return()=>{ cancelFirstRead(); window.clearInterval(timer);window.removeEventListener('focus',onFocus);++generation.current;};
   },[refresh]);
 
   const workers=data?.workers??[];

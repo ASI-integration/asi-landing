@@ -1,5 +1,6 @@
 'use client';
 
+import { afterCommit } from '@/lib/ui/after-commit';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { readResponseJson } from '@/lib/safeResponseJson';
 
@@ -42,8 +43,8 @@ export function AvailabilityOverbookingPanel(props: Props) {
   const [message, setMessage] = useState('');
   const [loading, setLoading] = useState(false);
 
-  useEffect(() => { if (props.initialDateFrom) setDateFrom(dateOnly(props.initialDateFrom)); }, [props.initialDateFrom]);
-  useEffect(() => { if (props.initialDateTo) setDateTo(dateOnly(props.initialDateTo)); }, [props.initialDateTo]);
+  useEffect(() => afterCommit(() => { if (props.initialDateFrom) setDateFrom(dateOnly(props.initialDateFrom)); }), [props.initialDateFrom]);
+  useEffect(() => afterCommit(() => { if (props.initialDateTo) setDateTo(dateOnly(props.initialDateTo)); }), [props.initialDateTo]);
 
   const params = useCallback(() => {
     const query = new URLSearchParams();
@@ -66,7 +67,7 @@ export function AvailabilityOverbookingPanel(props: Props) {
     } finally { setLoading(false); }
   }, [params, props.bookingId, props.propertyId, props.propertySetupId]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => afterCommit(() => { void load(); }), [load]);
 
   async function action(name: string, extra: Record<string, unknown> = {}) {
     setLoading(true); setMessage('');

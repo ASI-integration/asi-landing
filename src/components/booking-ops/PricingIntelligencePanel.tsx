@@ -1,5 +1,6 @@
 'use client';
 
+import { afterCommit } from '@/lib/ui/after-commit';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { readResponseJson } from '@/lib/safeResponseJson';
 import type { PricingProfile } from '@/lib/booking-ops/pricing-intelligence-autopilot';
@@ -111,12 +112,12 @@ export function PricingIntelligencePanel() {
     if (payload.ok) setGridDays(payload.days ?? []);
   }, []);
 
-  useEffect(() => { void load(); }, [load]);
-  useEffect(() => {
+  useEffect(() => afterCommit(() => { void load(); }), [load]);
+  useEffect(() => afterCommit(() => {
     if (setupId) void loadAudience(setupId);
     const p = profiles.find((item) => item.propertySetupId === setupId);
     if (p) void loadGrid(p.id);
-  }, [setupId, profiles, loadAudience, loadGrid]);
+  }), [setupId, profiles, loadAudience, loadGrid]);
 
   async function action(actionName: string, extra: Record<string, unknown> = {}) {
     setBusy(true);
@@ -314,7 +315,7 @@ function MarketSignalsPanel({ propertySetupId }: { propertySetupId: string }) {
     if (!payload.ok) setMessage(payload.message ?? 'Не удалось загрузить сигналы.');
   }, [propertySetupId]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => afterCommit(() => { void load(); }), [load]);
 
   async function marketAction(action: string, extra: Record<string, unknown> = {}) {
     setBusy(true); setMessage('');

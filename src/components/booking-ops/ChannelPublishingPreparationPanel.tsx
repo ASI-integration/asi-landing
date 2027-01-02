@@ -1,5 +1,6 @@
 'use client';
 
+import { afterCommit } from '@/lib/ui/after-commit';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { readResponseJson } from '@/lib/safeResponseJson';
 import type { PublicationPackage } from '@/lib/booking-ops/channel-publishing-preparation';
@@ -53,7 +54,7 @@ export function ChannelPublishingPreparationPanel() {
     }
   }, []);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => afterCommit(() => { void load(); }), [load]);
   const selected = packages.find((pkg) => pkg.id === selectedId) ?? packages[0] ?? null;
   const selectedChannels = useMemo(() => selected?.channels.filter((channel) => channel.selected) ?? [], [selected]);
 

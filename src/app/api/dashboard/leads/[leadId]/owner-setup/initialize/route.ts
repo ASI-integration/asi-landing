@@ -5,7 +5,7 @@ import { initializeOwnerSetupFromLead } from '@/lib/booking-ops/owner-object-set
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-type RouteContext = { params: { leadId: string } };
+type RouteContext = { params: Promise<{ leadId: string }> };
 
 export async function POST(req: Request, context: RouteContext): Promise<NextResponse> {
   const auth = await requireOpsAdminSession();
@@ -22,7 +22,7 @@ export async function POST(req: Request, context: RouteContext): Promise<NextRes
   }
 
   try {
-    const result = await initializeOwnerSetupFromLead(context.params.leadId, metadata);
+    const result = await initializeOwnerSetupFromLead((await context.params).leadId, metadata);
     return NextResponse.json({ ok: true, ...result });
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Не удалось инициализировать настройку.';

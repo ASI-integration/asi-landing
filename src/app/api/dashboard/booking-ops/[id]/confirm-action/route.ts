@@ -6,7 +6,7 @@ import { applyBookingOpsOperatorAction } from '@/lib/booking-ops/action-template
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-type RouteContext = { params: { id: string } };
+type RouteContext = { params: Promise<{ id: string }> };
 
 export async function POST(req: Request, context: RouteContext): Promise<NextResponse> {
   const auth = await requireOpsAdminSession();
@@ -24,12 +24,12 @@ export async function POST(req: Request, context: RouteContext): Promise<NextRes
     return NextResponse.json({ ok: false, message: 'Укажите действие (actionId).' }, { status: 400 });
   }
 
-  const access = await requireBookingOpsApiAccess(auth.session, context.params.id);
+  const access = await requireBookingOpsApiAccess(auth.session, (await context.params).id);
   if (!access.ok) return access.response;
   const expectedScope = { accountId: access.accountId, propertyId: access.propertyId };
 
   const result = await applyBookingOpsOperatorAction(
-    context.params.id,
+    (await context.params).id,
     actionId,
     { expectedScope },
   );
