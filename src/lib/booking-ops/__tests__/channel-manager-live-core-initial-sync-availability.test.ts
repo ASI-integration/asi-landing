@@ -555,3 +555,45 @@ describe('Live Core initial sync calendar self-conflict regression', () => {
     expect(rows('booking_ops_records').filter((row) => row.booking_id === 'book-1')).toHaveLength(1);
   });
 });
+
+describe('FIX1 pinned provider expected scope in actual Live Core (in-memory DB fixture)', () => {
+  async function providerConnection() {
+    const c = await initializeChannelManagerConnection(PROPERTY_ID, 'other', { accountId: ACCOUNT_ID });
+    const row = rows('booking_channel_manager_connections').find(r => r.id === c.id)!;
+    Object.assign(row, { source_id: 'sutochno', provider_account_ref: 'pilot' });
+    return { c, row, expected: {
+      scope: { connectionId: c.id, accountId: ACCOUNT_ID, propertyId: 'prop-a', propertySetupId: PROPERTY_ID, ownerSetupId: OWNER_ID },
+      provider: 'other' as const, sourceId: 'sutochno', providerAccountRef: 'pilot',
+      externalObjectId: 'sutochno:101', updatedAt: c.updatedAt,
+    } };
+  }
+  const iCalSnapshot = { objects: [{external_object_id:'sutochno:101',property_setup_id:PROPERTY_ID,title:'Test'}], bookings: [], pricing: [],
+    calendar: [{external_object_id:'sutochno:101', date:'2026-07-10', availability_status:'blocked'}] };
+  it('rejects stale provider identity before import', async () => {
+    const { c, expected } = await providerConnection();
+    const res = await runChannelManagerInitialSync({connectionId:c.id,snapshot:iCalSnapshot,expectedProviderPull:{...expected,providerAccountRef:'wrong'}});
+    expect(res.status).toBe('failed');
+    expect(rows('booking_channel_imported_objects')).toHaveLength(0);
+    expect(rows('booking_channel_calendar_snapshots')).toHaveLength(0);
+    expect(processInboundBookingRequest).not.toHaveBeenCalled();
+  });
+  it('rejects legacy multi-object connection rather than reassigning it', async () => {
+    const { c, expected } = await providerConnection();
+    rows('booking_channel_imported_objects').push({id:'old', connection_id:c.id, external_object_id:'sutochno:202', matched_property_setup_id:PROPERTY_ID, matched_property_id:'prop-a'});
+    const res = await runChannelManagerInitialSync({connectionId:c.id,snapshot:iCalSnapshot,expectedProviderPull:expected});
+    expect(res.status).toBe('failed');
+    expect(rows('booking_channel_imported_objects').map(r=>r.external_object_id)).toEqual(['sutochno:202']);
+    expect(rows('booking_channel_calendar_snapshots')).toHaveLength(0);
+    expect(processInboundBookingRequest).not.toHaveBeenCalled();
+  });
+  it('actual iCal Live Core imports blocked days without making reservations', async () => {
+    const { c, expected } = await providerConnection();
+    const res = await runChannelManagerInitialSync({connectionId:c.id,snapshot:iCalSnapshot,expectedProviderPull:expected});
+    // No invented pricing: existing Live Core reports the missing price warning.
+    expect(res.status).toBe('completed_with_warnings');
+    expect(res.warnings.map(w => w.type)).toEqual(['price_missing']);
+    expect(rows('booking_channel_imported_bookings')).toHaveLength(0);
+    expect(rows('booking_channel_calendar_snapshots').map(r=>r.availability_status)).toEqual(['blocked']);
+    expect(processInboundBookingRequest).not.toHaveBeenCalled();
+  });
+});

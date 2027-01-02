@@ -41,7 +41,14 @@ export async function emitPhysicalLifecycle(input: { bookingId: string; action: 
   if (input.action === 'final_approval') type = 'inspection.completed';
   if (!type) return null;
   if (input.expectedScope) await requireBookingOpsRecordScope(input.bookingId, input.expectedScope);
-  const event = { id: durableEventId('physical_readiness', input.bookingId, input.action, String(input.body.id ?? ''), status), bookingId: input.bookingId, type, actorType: 'operator' as const, actorId: input.actorId, source: 'physical_readiness', correlationId: durableEventId('physical_readiness', input.bookingId, input.action), payload: { action: input.action, status } };
+  const ticketId = type === 'damage.reported' || type === 'maintenance.task_completed'
+    ? String(input.body.ticketId ?? input.body.ticket_id ?? '').trim() : '';
+  const key = input.body.taskKey;
+  const scoped = (type === 'inspection.completed' || type === 'maintenance.task_completed') && key !== undefined;
+  if (scoped && (typeof key !== 'string' || !key || key.length > 300)) throw new Error('invalid_task_key');
+  const identity = ['physical_readiness', input.bookingId, input.action, ticketId || String(input.body.id ?? ''), status];
+  if (scoped) identity.push(String(key));
+  const event = { id: durableEventId(...identity), bookingId: input.bookingId, type, actorType: 'operator' as const, actorId: input.actorId, source: 'physical_readiness', correlationId: durableEventId('physical_readiness', input.bookingId, input.action), payload: { action: input.action, status, ...(ticketId ? { ticketId } : {}), ...(scoped ? { taskKey: key } : {}) } };
   return input.expectedScope
     ? recordAndProcessBookingEvent(event, input.expectedScope)
     : recordAndProcessBookingEvent(event);

@@ -14,7 +14,9 @@ export function DashboardAuthGuard({ children }: { children: React.ReactNode }) 
     if (!session?.user) {
       const query = typeof window !== 'undefined' ? window.location.search.replace(/^\?/, '') : '';
       const redirect = `${pathname || '/dashboard'}${query ? `?${query}` : ''}`;
-      router.replace(`/connect?redirect=${encodeURIComponent(redirect)}`);
+      const ru = process.env.NEXT_PUBLIC_ASI_QA_RU === '1' || window.location.hostname.endsWith('.ru');
+      const path = ru ? '/ru/connect' : '/connect';
+      router.replace(`${path}?mode=login&redirect=${encodeURIComponent(redirect)}`);
     }
   }, [session, loading, router, pathname]);
 

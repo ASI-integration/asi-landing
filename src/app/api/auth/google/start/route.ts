@@ -1,20 +1,16 @@
 import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { getSession, isSessionSecretConfigured } from '@/lib/auth';
-import { getGoogleOAuthRedirectUri, safeAuthRedirectPath } from '@/lib/auth/app-url';
+import { getGoogleOAuthRedirectUri, getTrustedAppOrigin, safeAuthRedirectPath } from '@/lib/auth/app-url';
 
 export const runtime = 'nodejs';
 
-function getRequestOrigin(req: Request): string {
-  const u = new URL(req.url);
-  const proto =
-    (req.headers.get('x-forwarded-proto') || u.protocol.replace(':', '') || 'https').split(',')[0]?.trim() ||
-    'https';
-  const host = (req.headers.get('x-forwarded-host') || req.headers.get('host') || u.host || '')
-    .split(',')[0]
-    ?.trim();
-  if (!host) return u.origin;
-  return `${proto}://${host}`;
+function connectUrl() {
+  const origin = getTrustedAppOrigin();
+  const ru = process.env.HOST_VARIANT === 'ru' || new URL(origin).hostname.endsWith('.ru');
+  const url = new URL(ru ? '/ru/connect' : '/connect', origin);
+  url.searchParams.set('mode','login');
+  return url;
 }
 
 function googleAuthUrl(params: Record<string, string>): string {
@@ -32,7 +28,7 @@ export async function GET(req: Request) {
   const googleRedirectUri = getGoogleOAuthRedirectUri();
 
   if (!clientId || !clientSecret) {
-    const url = new URL('/connect', getRequestOrigin(req));
+    const url = connectUrl();
     url.searchParams.set('redirect', redirectPath);
     url.searchParams.set('google_error', 'not_configured');
     if (debug) url.searchParams.set('debugGoogle', '1');
@@ -40,14 +36,14 @@ export async function GET(req: Request) {
   }
 
   if (!isSessionSecretConfigured()) {
-    const url = new URL('/connect', getRequestOrigin(req));
+    const url = connectUrl();
     url.searchParams.set('redirect', redirectPath);
     url.searchParams.set('google_error', 'session_not_configured');
     if (debug) url.searchParams.set('debugGoogle', '1');
     return NextResponse.redirect(url);
   }
 
-  const origin = getRequestOrigin(req);
+  const origin = getTrustedAppOrigin();
   const state = crypto.randomBytes(16).toString('hex');
 
   const session = await getSession();

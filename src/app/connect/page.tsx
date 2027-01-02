@@ -10,7 +10,7 @@ export default async function ConnectPage({ searchParams }: { searchParams?: Pro
   if (await getIsRuHost()) {
     const query = await searchParams;
     const params = new URLSearchParams();
-    for (const key of ['redirect', 'google_error']) {
+    for (const key of ['redirect', 'google_error', 'mode']) {
       const value = query?.[key];
       if (typeof value === 'string') params.set(key, value);
     }

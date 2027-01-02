@@ -1,3 +1,4 @@
+import { safeLoginRedirect } from '../auth-redirect';
 /**
  * Trusted public app origin for OAuth redirects and related server-side URLs.
  * Prefer NEXT_PUBLIC_APP_URL (fallback NEXT_PUBLIC_URL). When unset, preserve
@@ -53,5 +54,5 @@ export function resolveSessionCookieDomain(
 /** Path-only post-login redirect; blocks open redirects. */
 export function safeAuthRedirectPath(value: string | null | undefined): string {
   if (!value || !value.startsWith('/') || value.startsWith('//') || /[\\\x00-\x20]/.test(value)) return '/dashboard';
-  return value;
+  return safeLoginRedirect(value);
 }

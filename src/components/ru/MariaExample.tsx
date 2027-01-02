@@ -58,7 +58,7 @@ export default function MariaExample({product:p}:{product:(typeof content)[numbe
     <div id="questions" className="story-lead">
       <div className="kicker">Условия и ограничения</div>
       <h2>Что стоит уточнить</h2>
-      <p><a href="#maria">Задать свой вопрос Марии</a></p>
+      <p><a href="#terms">Перейти к условиям подключения</a></p>
     </div>
     <div className="story-faq">
       {p.faq.map((item,i)=><details key={item.question.ru} onToggle={event=>{
@@ -86,7 +86,7 @@ export default function MariaExample({product:p}:{product:(typeof content)[numbe
         <p>{p.setup}</p><p>В кабинете можно начать настройку. Если хотите сначала обсудить задачу, оставьте заявку на пилот.</p>
         <Link prefetch={false} className="small-link" href="/#residential">Посмотреть условия для своего объекта</Link>
       </div>
-      <div><a className="button" href="/ru/connect" onClick={()=>{stage.current='decision';rememberTopic(slug);count(slug,'decision','step')}}>Создать кабинет или войти</a>
+      <div><a className="button" href={'/ru/connect#topic='+slug} onClick={()=>{stage.current='decision';rememberTopic(slug);count(slug,'decision','step')}}>Создать кабинет или войти</a>
         <a className="small-link" href="/ru/early-access" onClick={()=>{stage.current='decision';selectPilot(slug)}}>{p.cta.ru}</a>
 
       </div>

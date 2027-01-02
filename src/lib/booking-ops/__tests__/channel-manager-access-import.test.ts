@@ -1,6 +1,9 @@
 import {fixtureEntityMutation,fixturePropertyLease,fixtureManualLease,manualLeaseRpcNames} from './channel-manager-entity-fence-fixture';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+// Vitest runs in Node, while this API route is server-only in Next.js.
+vi.mock('server-only', () => ({}));
+
 type Row = Record<string, any>;
 const { processInboundBookingRequest, canAutoSendCommunicationIntent } = vi.hoisted(() => ({
   processInboundBookingRequest: vi.fn(), canAutoSendCommunicationIntent: vi.fn(),

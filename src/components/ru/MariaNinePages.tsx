@@ -8,7 +8,7 @@ import { STR_OWNER_HREF } from '@/config/strProductShowcase';
 import { telegramSupportBotUrl } from '@/config/telegramBots';
 import content from './mariaNineContent.json';
 import MariaExample from './MariaExample';
-import Talk from './MariaInlineConversation';
+import MariaMobileMenu from './MariaMobileMenu';
 import './MariaNinePages.css';
 
 /** Approved nine-page public RU presentation. No guest data, auth, billing or voice operations. */
@@ -32,9 +32,9 @@ function Header({ route }: { route: string }) {
       </Link>
       <nav aria-label="Основное меню"><MenuLinks route={route} /></nav>
       <div className="actions"><Telegram/><a className="login" href={STR_OWNER_HREF}>Войти в кабинет</a></div>
-      <details className="menu" key={route}><summary aria-label="Открыть меню"><svg aria-hidden="true" focusable="false" className="open-icon" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"><path d="M3 5.5h18M3 12h18M3 18.5h18"/></svg><svg aria-hidden="true" focusable="false" className="close-icon" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"><path d="M5 5l14 14M19 5 5 19"/></svg></summary>
+      <MariaMobileMenu key={route}><summary aria-label="Открыть меню"><svg aria-hidden="true" focusable="false" className="open-icon" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"><path d="M3 5.5h18M3 12h18M3 18.5h18"/></svg><svg aria-hidden="true" focusable="false" className="close-icon" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"><path d="M5 5l14 14M19 5 5 19"/></svg></summary>
         <nav aria-label="Мобильное меню"><MenuLinks route={route}/><Telegram/></nav>
-      </details>
+      </MariaMobileMenu>
     </div></header>
   </>;
 }
@@ -46,10 +46,10 @@ function Portrait() {
     <img className="portrait" src="/brand/asi-global-maria.webp" alt="Мария, виртуальный помощник ASI Global" width="1200" height="900" decoding="async"/>
   </picture>;
 }
-function Profile({ greeting, audience, slug }: { greeting: string; audience?: string; slug?:string }) {
+function Profile({ audience }: { greeting: string; audience?: string; slug?:string }) {
   return <section id="maria" className="profile" aria-label="Общение с Марией"><Portrait/><div className="profile-copy">
     {audience ? <><div className="kicker">{audience}</div><h1>Мария</h1></> : <div className="profile-heading"><h2>Мария</h2><span>Ваш консультант ASI Global</span></div>}
-    <p>{greeting}</p><Talk product={slug}/>
+        <p><strong>Голосовая консультация временно недоступна.</strong> Изучить условия и зарегистрироваться можно самостоятельно.</p>
   </div></section>;
 }
 const entries = [
@@ -78,10 +78,10 @@ function Process({ detailed = false }: {detailed?:boolean}) {
   return <section className={detailed?'process detailed':'process compact'} id="process" aria-label="Единый процесс управления недвижимостью">
     <h2>{detailed?'От первого адреса до отчёта':'Одна система — от оценки адреса до управления'}</h2>
     {detailed ? <>
-      <p className="process-lead">Все этапы связаны вокруг вашей недвижимости. Мария помогает начать работу с ASI; реальные подключения проверяем в пилоте.</p>
+      <p className="process-lead">Все этапы связаны вокруг вашей недвижимости — реальные подключения проверяем в пилоте.</p>
       <ol className="unified-stages">{stages.map(stage=><li key={stage.title}><div><strong>{stage.title}</strong><span>{stage.text}</span></div></li>)}</ol>
-      <div className="strategy-note"><h3>Какой формат аренды выгоднее?</h3><p>Готовим сравнение посуточной, среднесрочной и долгосрочной аренды по конкретному объекту: спрос, загрузка, расходы и ожидаемая чистая прибыль. Вы сможете обсудить варианты с Марией. Расчёт — ориентир, а не гарантия дохода.</p></div>
-      <p className="process-consult"><Link className="button" href="/#maria">Начать с Марии</Link></p>
+      <div className="strategy-note"><h3>Какой формат аренды выгоднее?</h3><p>Готовим сравнение посуточной, среднесрочной и долгосрочной аренды по конкретному объекту: спрос, загрузка, расходы и ожидаемая чистая прибыль. Расчёт — ориентир, а не гарантия дохода.</p></div>
+      <p className="process-consult"><Link className="button" href="/#maria">О консультации</Link></p>
     </> : <p className="process-lead">Оценка недвижимости, подключение, бронирования, работа с гостями и контроль результатов — части одного процесса. <Link className="small-link" href="/ru/about#process">Как работает ASI <Arrow/></Link></p>}
   </section>;
 }
@@ -90,9 +90,9 @@ export function MariaNineHome() {
     <div className="hero"><h1>УПРАВЛЕНИЕ ЖИЛОЙ И КОММЕРЧЕСКОЙ НЕДВИЖИМОСТЬЮ</h1><div className="offer">БЕЗ ОТДЕЛЬНОГО ШТАТА БРОНИСТОВ, АДМИНИСТРАТОРОВ И УПРАВЛЯЮЩИХ</div></div>
     <section id="maria" className="intro" aria-label="Знакомство с Марией"><figure><Portrait/></figure>
       <div className="intro-copy"><div className="intro-title"><h2>Мария — ваш консультант ASI Global</h2></div>
-        <p><strong>С Марией можно разговаривать естественно, как с Алисой.</strong> Её специализация — недвижимость и автоматизация бизнеса. Она поможет выбрать квартиру, разобрать бронь и пройти настройку. Собственник сам управляет объектом через ASI. Уборку, осмотр и ремонт выполняют люди на месте.</p>
+        <p><strong>Голосовая консультация временно недоступна.</strong> Изучить условия и зарегистрироваться можно самостоятельно.</p>
         <p>Хотите разобраться самостоятельно? <a href="#directions" className="small-link">Читать о пяти продуктах и стоимости <Arrow/></a></p>
-        <Talk/><div className="privacy"><svg aria-hidden="true" focusable="false" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M7 10V7a5 5 0 0110 0v3M12 14v3"/></svg><span>Для знакомства с ASI достаточно общих сведений. Указывайте только данные, которыми готовы поделиться. Не сообщайте пароли, реквизиты карт и данные гостей. <Link href="/ru/privacy">Политика конфиденциальности</Link></span></div>
+        <div className="privacy"><svg aria-hidden="true" focusable="false" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M7 10V7a5 5 0 0110 0v3M12 14v3"/></svg><span>Для знакомства с ASI достаточно общих сведений. Указывайте только данные, которыми готовы поделиться. Не сообщайте пароли, реквизиты карт и данные гостей. <Link href="/ru/privacy">Политика конфиденциальности</Link></span></div>
       </div>
     </section>
     <Directions/><section className="choices" id="residential" aria-label="Выберите свой вход"><h2>Жилая недвижимость</h2><div className="entrances" id="pilot-form">
@@ -107,7 +107,7 @@ export function MariaNineAbout() {
   return <Frame route="/ru/about"><div className="route"><div className="spread about"><article className="copy"><div className="kicker">О нас</div><h1>ASI Global</h1>
     <p className="lead">ASI Global помогает собственникам и управляющим на всём пути работы с недвижимостью — от оценки адреса до повседневных операций и финансовых результатов.</p>
     <p className="about-text"><strong>Как это работает.</strong> Вы задаёте правила объекта, а ASI связывает повторяющиеся операции. На учебной квартире показываем, как бронирования, общение с гостями, заезды и уборка становятся единым процессом. Спорные вопросы остаются за вами.</p>
-    <p className="about-text"><strong>С чего начать.</strong> Напишите Марии, если хотите понять возможности системы, оценить адрес или подготовиться к подключению. Индивидуальный расчёт и перенос карточки в кабинет пока готовятся.</p>
+    <p className="about-text"><strong>С чего начать.</strong> Выберите направление и изучите пример и условия подключения.</p>
     <p className="about-text">Коммерческая недвижимость — следующее направление ASI Global.</p>
 
   </article><Profile greeting="Здравствуйте! Расскажите, какой недвижимостью вы управляете и на что уходит больше всего времени. Подскажу, с чего начать знакомство с ASI."/></div><Process detailed/></div></Frame>;
@@ -126,7 +126,7 @@ export function MariaNineProduct({ slug }: {slug: string}) {
     <div className="story-links"><a className="button" href="#example">{product.example} <Arrow/></a>
       <a className="small-link" href="#questions">Частые вопросы</a>
       <a className="small-link" href="#terms">Стоимость и регистрация</a>
-      <a className="small-link" href="#maria">Спросить Марию</a></div>
+      <a className="small-link" href="#maria">О консультации</a></div>
     <section className="difference"><h2>Чем отличается ASI</h2><p>{product.change}</p></section>
     {slug==='location' && <><p className="about-text" data-testid="location-reception">Сейчас можно изучить готовый отчёт. Индивидуальный анализ пока готовится. Планируем открывать его после подтверждения аккаунта.</p><Link className="small-link" href="/ru/location-report/sample/print">Посмотреть готовый пример отчёта <Arrow/></Link></>}
     <p className="about-text">На странице показана демонстрация. Подключение вашего объекта проверим отдельно.</p>
@@ -147,7 +147,7 @@ export function MariaNineAudience({ audience }: { audience:'strigunov'|'owners' 
     <Profile audience={community?'Участникам сообщества Ярослава Стригунова':'Собственникам и управляющим'} greeting={community?'Здравствуйте! Вы уже сдаёте жильё, управляете объектами или только ищете квартиру? Расскажите, с чего хотите начать. Можете написать интересующий адрес.':'Здравствуйте! Вы собственник, управляете чужими объектами или пока выбираете недвижимость? Расскажите о вашей задаче. Можете написать интересующий адрес.'}/>
     <div className="audience-support">
       <p>{community?'Участие в сообществе «Субарендатор» подтверждает администратор. Автоматическая проверка в Telegram пока не подключена.':'Перед подключением проверим, с каких площадок можно получать брони, как отправлять сообщения гостям и кому поручать уборку.'}</p>
-      <p className="shared-note">Оба входа ведут в общий диалог Марии — голосом или текстом.</p>
+      <p className="shared-note">Выберите свой раздел, чтобы посмотреть условия подключения.</p>
       <details className="offers"><summary>Условия пилота и тарифы</summary>
         <p><strong>Подключение и настройка — 0 ₽.</strong> Время настройки не входит в бесплатный период.</p>
         <p><strong>14 дней бесплатно.</strong> Отсчёт начинается, когда объект готов и дата старта согласована с вами.</p>

@@ -28,6 +28,7 @@ export type LifecycleTask = {
 export type LifecycleState = {
   stage: BookingLifecycleStage; completed: BookingLifecycleStage[]; tasks: LifecycleTask[];
   readiness: 'blocked' | 'ready'; blockers: string[]; maintenanceRequired: boolean;
+  openRepairIds?: string[];
   inspectionRequired: boolean; audit: Array<{ eventId: string; decision: string }>;
 };
 
@@ -54,16 +55,55 @@ function ensureTask(state: LifecycleState, role: WorkerTaskRole, bookingId: stri
 
 function finishTask(state: LifecycleState, event: LifecycleEvent, fallbackKey: string) {
   const payloadTaskKey = typeof event.payload.taskKey === 'string' ? event.payload.taskKey : undefined;
-  const current = state.tasks.find((item) => item.key === (payloadTaskKey ?? fallbackKey) && item.status !== 'cancelled');
-  if (current) { current.status = 'completed'; current.checklist = current.checklist.map((item) => ({ ...item, completed: true })); }
+  if (payloadTaskKey !== undefined && payloadTaskKey !== fallbackKey) return false;
+  const current = state.tasks.find((item) => item.key === fallbackKey && item.status !== 'cancelled');
+  if (!current || current.status === 'completed' || current.status === 'blocked') return false;
+  current.status = 'completed';
+  current.checklist = current.checklist.map((item) => ({ ...item, completed: true }));
+  return true;
+}
+
+// Task order in the persisted reducer is creation order. Never fall back to
+// an older completed task when the latest task was cancelled or is blocked.
+function latest(state: LifecycleState, role: WorkerTaskRole) {
+  return [...state.tasks].reverse().find(t => t.role === role && !t.key.endsWith(':checkout:inspector'));
+}
+
+export function inspectionIsCurrent(state: LifecycleState): boolean {
+  const inspection = latest(state, 'inspector');
+  if (state.openRepairIds?.length || !inspection || inspection.status !== 'completed' || state.inspectionRequired) return false;
+  if (!state.maintenanceRequired) return true;
+  const repair = latest(state, 'maintenance_technician');
+  return repair?.status === 'completed' && inspection.key.includes(':reinspection:') &&
+    state.tasks.indexOf(inspection) > state.tasks.indexOf(repair);
+}
+
+export function approvalTarget(state: LifecycleState, bookingId: string, key: unknown) {
+  const inspection = latest(state, 'inspector');
+  if (state.openRepairIds?.length || !inspection || !['pending','assigned','in_progress'].includes(inspection.status)) return null;
+  if (key !== undefined && key !== inspection.key) return null;
+  if (state.maintenanceRequired) {
+    const repair = latest(state, 'maintenance_technician');
+    // A replay of an old keyless final_approval cannot attest to a later repair.
+    if (repair?.status !== 'completed' || key !== inspection.key ||
+        !inspection.key.startsWith(bookingId + ':reinspection:') ||
+        state.tasks.indexOf(inspection) <= state.tasks.indexOf(repair)) return null;
+  } else if (inspection.key !== bookingId + ':inspector') return null;
+  return inspection.key;
 }
 
 function recompute(state: LifecycleState) {
   const required: WorkerTaskRole[] = ['cleaner', 'linen_worker', 'consumables', 'inspector'];
   if (state.maintenanceRequired) required.push('maintenance_technician');
-  state.blockers = required.filter((role) => !state.tasks.some((item) => item.role === role && item.status === 'completed'));
+  state.blockers = required.filter(role => role === 'inspector' ? !inspectionIsCurrent(state) : latest(state, role)?.status !== 'completed');
   if (state.inspectionRequired) state.blockers.push('reinspection_required');
   state.readiness = state.blockers.length === 0 ? 'ready' : 'blocked';
+  if (state.readiness !== 'ready') {
+    state.completed = state.completed.filter(s => s !== 'property_ready' && s !== 'checkin_released');
+    if (state.stage === 'property_ready' || state.stage === 'checkin_released') {
+      state.stage = state.completed.at(-1) ?? 'booking_received';
+    }
+  }
 }
 
 function legalGatesComplete(state: LifecycleState) {
@@ -72,15 +112,17 @@ function legalGatesComplete(state: LifecycleState) {
 }
 
 function ensureTurnover(state: LifecycleState, bookingId: string, created: LifecycleTask[], emitted: string[]) {
-  if (!legalGatesComplete(state)) return;
-  for (const role of ['cleaner', 'linen_worker', 'consumables', 'inspector'] as WorkerTaskRole[]) ensureTask(state, role, bookingId, created);
+  if (!legalGatesComplete(state) || state.completed.includes('turnover_created')) return;
+  for (const role of ['cleaner', 'linen_worker', 'consumables', 'inspector'] as WorkerTaskRole[]) {
+    if (role !== 'inspector' || !state.maintenanceRequired) ensureTask(state, role, bookingId, created);
+  }
   complete(state, 'turnover_created');
   emitted.push('turnover.tasks_created');
 }
 
 /** Pure, deterministic transition function. Persistence supplies event-id idempotency. */
 export function reduceLifecycle(previous: LifecycleState, event: LifecycleEvent, processedEventIds: ReadonlySet<string> = new Set()): LifecycleDecision {
-  if (processedEventIds.has(event.id)) return { state: previous, tasksToCreate: [], eventsToEmit: [], duplicate: true };
+  if (processedEventIds.has(event.id) || previous.audit.some(entry => entry.eventId === event.id)) return { state: previous, tasksToCreate: [], eventsToEmit: [], duplicate: true };
   const state: LifecycleState = structuredClone(previous);
   const created: LifecycleTask[] = [];
   const emitted: string[] = [];
@@ -101,25 +143,58 @@ export function reduceLifecycle(previous: LifecycleState, event: LifecycleEvent,
     case 'mvd.completed': case 'mvd.not_required':
       complete(state, 'mvd_completed');
       ensureTurnover(state, event.bookingId, created, emitted); audit('MVD gate completed'); break;
-    case 'cleaner.task_completed': finishTask(state, event, `${event.bookingId}:cleaner`); complete(state, 'cleaning_completed'); audit('cleaning completed'); break;
-    case 'linen.task_completed': finishTask(state, event, `${event.bookingId}:linen_worker`); complete(state, 'linen_completed'); audit('linen completed'); break;
-    case 'consumables.task_completed': finishTask(state, event, `${event.bookingId}:consumables`); complete(state, 'consumables_completed'); audit('consumables completed'); break;
-    case 'inspection.completed': finishTask(state, event, `${event.bookingId}:inspector`); state.inspectionRequired = false; complete(state, 'inspection_completed'); audit('inspection completed'); break;
+    case 'cleaner.task_completed': if (!finishTask(state, event, `${event.bookingId}:cleaner`)) { audit('stale cleaner ignored'); break; } complete(state, 'cleaning_completed'); audit('cleaning completed'); break;
+    case 'linen.task_completed': if (!finishTask(state, event, `${event.bookingId}:linen_worker`)) { audit('stale linen_worker ignored'); break; } complete(state, 'linen_completed'); audit('linen completed'); break;
+    case 'consumables.task_completed': if (!finishTask(state, event, `${event.bookingId}:consumables`)) { audit('stale consumables ignored'); break; } complete(state, 'consumables_completed'); audit('consumables completed'); break;
+    case 'inspection.completed': {
+      const key = approvalTarget(state, event.bookingId, event.payload.taskKey);
+      if (!key || !finishTask(state, event, key)) { audit('stale or unbound inspection ignored'); break; }
+      state.inspectionRequired = false;
+      complete(state, 'inspection_completed'); audit('inspection completed'); break;
+    }
     case 'damage.reported':
-      state.maintenanceRequired = true; state.inspectionRequired = true; ensureTask(state, 'maintenance_technician', event.bookingId, created);
+      if (typeof event.payload.ticketId === 'string') {
+        state.openRepairIds = [...new Set([...(state.openRepairIds ?? []), event.payload.ticketId])];
+      }
+      state.maintenanceRequired = true; state.inspectionRequired = true;
+      for (const t of state.tasks) {
+        if (t.role === 'inspector' && !t.key.endsWith(':checkout:inspector') && t.status !== 'completed') t.status = 'cancelled';
+      }
+      {
+        const previousRepair = latest(state, 'maintenance_technician');
+        if (previousRepair && !['completed','cancelled'].includes(previousRepair.status)) { audit('repair already pending'); break; }
+        ensureTask(state, 'maintenance_technician', previousRepair ? event.bookingId + ':repair:' + event.id : event.bookingId, created);
+      }
       emitted.push('maintenance.task_created'); audit('damage blocks readiness; maintenance created'); break;
     case 'maintenance.task_completed': {
-      finishTask(state, event, `${event.bookingId}:maintenance_technician`); state.inspectionRequired = true;
+      const repair = latest(state, 'maintenance_technician');
+      const ticket = event.payload.ticketId;
+      if (state.openRepairIds?.length) {
+        if (typeof ticket !== 'string' || !state.openRepairIds.includes(ticket) ||
+            !repair || (event.payload.taskKey !== undefined && event.payload.taskKey !== repair.key)) {
+          audit('stale repair ticket ignored'); break;
+        }
+        if (state.openRepairIds.length > 1) {
+          state.openRepairIds = state.openRepairIds.filter(id => id !== ticket);
+          audit('other repairs pending, completion ignored'); break;
+        }
+      } else if (repair && repair.key !== event.bookingId + ':maintenance_technician' &&
+          event.payload.taskKey !== repair.key) { audit('unbound repair ignored'); break; }
+      if (!repair || !state.maintenanceRequired || !finishTask(state, event, repair.key)) {
+        audit('stale or missing repair ignored'); break;
+      }
+      state.inspectionRequired = true;
+      state.openRepairIds = [];
       const reinspection = task('inspector', `${event.bookingId}:reinspection:${event.id}`);
       state.tasks.push(reinspection); created.push(reinspection);
       complete(state, 'maintenance_completed'); emitted.push('inspection.reinspection_requested'); audit('maintenance completed; returned to inspection'); break;
     }
-    case 'property.ready': case 'property.readiness_changed': if (event.type === 'property.ready' || event.payload.ready === true) { recompute(state); if (state.readiness === 'ready') { complete(state, 'property_ready'); emitted.push('checkin.instructions_requested'); } } audit('readiness recalculated'); break;
+    case 'property.ready': case 'property.readiness_changed': if (event.type === 'property.ready' || event.payload.ready === true) { recompute(state); if (state.readiness === 'ready' && !state.completed.includes('property_ready')) { complete(state, 'property_ready'); emitted.push('checkin.instructions_requested'); } } audit('readiness recalculated'); break;
     case 'checkin.instructions_released': recompute(state); if (state.readiness === 'ready') complete(state, 'checkin_released'); else audit('release rejected by blocking gate'); break;
     case 'guest.checked_in': if (state.completed.includes('checkin_released')) complete(state, 'checked_in'); audit('check-in recorded'); break;
     case 'stay.started': complete(state, 'in_stay'); audit('in-stay started'); break;
     case 'checkout.started': complete(state, 'checkout_started'); ensureTask(state, 'inspector', `${event.bookingId}:checkout`, created); audit('checkout inspection created'); break;
-    case 'checkout.inspection_completed': finishTask(state, event, `${event.bookingId}:checkout:inspector`); complete(state, 'checkout_inspected'); emitted.push('deposit.return_requested'); audit('checkout inspection completed'); break;
+    case 'checkout.inspection_completed': if (!finishTask(state, event, `${event.bookingId}:checkout:inspector`)) { audit('stale checkout:inspector ignored'); break; } complete(state, 'checkout_inspected'); emitted.push('deposit.return_requested'); audit('checkout inspection completed'); break;
     case 'deposit.return_completed': if (state.completed.includes('checkout_inspected')) { complete(state, 'deposit_returned'); emitted.push('booking.close_requested'); } audit('deposit returned'); break;
     case 'booking.closed': if (state.completed.includes('checkout_inspected') && state.completed.includes('deposit_returned')) complete(state, 'closed'); audit('booking closure evaluated'); break;
     case 'alert.acknowledged': audit('alert acknowledged; lifecycle unchanged'); break;

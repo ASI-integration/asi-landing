@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+// Vitest runs in Node, while this API route is server-only in Next.js.
+vi.mock('server-only', () => ({}));
+
 const {
   requireOpsAdminSession,
   requireCrmOperatorSession,

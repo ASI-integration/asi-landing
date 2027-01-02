@@ -103,7 +103,7 @@ export function RuPublicNavHeader({
           ) : null}
           {showLogin ? (
             <Link
-              href={RU_CONNECT_HREF}
+              href={RU_CONNECT_HREF+'?mode=login&redirect=%2Fdashboard'}
               className="text-sm font-sans text-asi-navy/65 hover:text-asi-navy transition-colors"
             >
               Войти
@@ -168,7 +168,7 @@ export function RuPublicNavHeader({
           ) : null}
           {showLogin ? (
             <Link
-              href={RU_CONNECT_HREF}
+              href={RU_CONNECT_HREF+'?mode=login&redirect=%2Fdashboard'}
               onClick={() => setOpen(false)}
               className="mt-3 text-sm font-sans text-asi-navy/65"
             >

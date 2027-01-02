@@ -1,7 +1,8 @@
 export const STR_DEMO_HREF = '/demo/residential.html';
 export const STR_REMOTE_HREF = '/ru/remote-management';
 // Existing customers sign in on the RU app host. New requests and setup stay separate.
-export const STR_OWNER_HREF = 'https://app.asi-global.ru/login?redirect=%2Fdashboard';
+const privateRuQA = process.env.NEXT_PUBLIC_ASI_QA_RU === '1';
+export const STR_OWNER_HREF = privateRuQA ? '/ru/connect?mode=login&redirect=%2Fdashboard' : 'https://app.asi-global.ru/login?redirect=%2Fdashboard';
 
 // One existing conversation, no embedding, no credentials or auto-submitted messages.
 export const MARIA_CONVERSATION_HREF = 'https://app.asi-global.ru/julia-v8/guest';
